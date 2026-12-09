@@ -86,6 +86,9 @@ window.__ModuleLoader__.load({
           }),
         );
         ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: id, locale: namespace }, Pane));
+        ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+          ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: id, locale: namespace }, () => t('title')),
+        );
         ctx.slots.inject(shellSlot, () => ctx.slots.register({ name: shellSlot, id: namespace }, ShellWallpaper));
         ctx.slots.inject(settingsSlot, () =>
           ctx.slots.register(

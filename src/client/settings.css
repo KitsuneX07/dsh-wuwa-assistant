@@ -55,6 +55,43 @@
 .ww-settings button:disabled { cursor: default; opacity: .5; }
 .ww-settings .ww-primary { font-weight: 600; }
 
+.ww-settings .ww-file {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.ww-settings .ww-file-button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ww-settings .ww-file:hover .ww-file-button { background: var(--dsw-alias-interactive-bg-hover); }
+.ww-settings .ww-file:focus-within .ww-file-button {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+/* Hide the native control: its button and "no file chosen" text follow the browser locale. */
+.ww-settings .ww-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .ww-settings iframe {
   width: 100%;
   height: 360px;

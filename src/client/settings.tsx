@@ -219,9 +219,13 @@ export function createSettings(
           </label>
           {themeState.theme && (
             <>
-              <label>
-                {t('themeImportBackground')}
+              <label className="ww-file">
+                <span>{t('themeImportBackground')}</span>
+                <span className="ww-file-button" aria-hidden="true">
+                  {t('chooseImage')}
+                </span>
                 <input
+                  className="ww-file-input"
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   disabled={themeState.pending}

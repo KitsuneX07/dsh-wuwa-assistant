@@ -6,6 +6,7 @@
 - Treat the sidebar pane as a read-only summary and the wuwa Helper settings section as the place to act: sign in, bind a role, disconnect, choose a theme, and set the wallpaper. The pane never duplicates those controls; without a bound role it names the settings path instead.
 - Start with the narrow dock. Use 8 px within groups, 12 px between groups, and 16 px for panel insets as a starting point. Keep the summary in one row while it fits, then move the two metrics together below the identity. Let long names and translated labels wrap without obscuring either the UID or the metric values.
 - Put one clear primary action in each task state, and a separate low-emphasis action for disconnect. Keep visible keyboard focus, disabled states, and text for errors. Route product copy through the Client locale service.
+- Localize every visible string, including names the host caches: register the tab title in `sidebar.right.pane.tab.title` so it follows a language switch without reopening the tab. Native browser controls keep the browser's own language, so render a localized button and hide the native file input instead of showing its "Choose file" text.
 
 ## Account summary
 
