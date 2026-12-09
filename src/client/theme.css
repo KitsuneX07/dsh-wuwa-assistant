@@ -1,0 +1,54 @@
+/* The layout owns the overlay slot, but the frame below all columns paints the image. */
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) {
+  --ww-shell-tint: 67%;
+  background-color: var(--dsw-alias-bg-base);
+  background-image: radial-gradient(
+      ellipse closest-side at center,
+      transparent 60%,
+      color-mix(in srgb, var(--dsw-alias-bg-base) 60%, transparent) 95%,
+      var(--dsw-alias-bg-base) 116%
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--dsw-alias-bg-base) var(--ww-shell-tint), transparent) 18%,
+      color-mix(in srgb, var(--dsw-alias-bg-base) 93%, transparent) 100%
+    ),
+    var(--ww-shell-image);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+body[data-ds-dark-theme] :has(> [data-shell-overlay] [data-ww-shell-wallpaper]) {
+  --ww-shell-tint: 76%;
+}
+
+/* Match the DSH 0.2.2 layout columns and the sidebar root inside its slot wrapper. */
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]):not([data-sidebar-drawer]) > [class$='_sidebarCol'] {
+  background: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 25%, transparent);
+}
+
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]):not([data-sidebar-drawer])
+  > [class$='_sidebarCol']
+  :is([class$='_root'], [class*='_root ']),
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) > [class$='_centerCol'],
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) > [data-rightbar-col],
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) [data-phase]:has([data-conversation-scroll]),
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper])
+  [data-rightbar-col]
+  :is([data-dockkit-content]:not([data-dockkit-float]), [data-dockkit-empty]),
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) [data-testid='task-manager-page'] {
+  background-color: transparent;
+}
+
+/* A fullscreen dock covers the conversation and, except on Windows, the left column. */
+[data-rightbar-fullscreen]:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) > [class$='_centerCol'],
+html:not([data-windows-titlebar])
+  [data-rightbar-fullscreen]:has(> [data-shell-overlay] [data-ww-shell-wallpaper])
+  > [class$='_sidebarCol'] {
+  visibility: hidden;
+}
+
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) [data-plugin-bar]::before {
+  background-color: color-mix(in srgb, var(--dsw-alias-bg-base) 70%, transparent);
+}

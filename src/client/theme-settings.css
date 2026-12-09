@@ -1,0 +1,61 @@
+.ww-theme-controls {
+  display: grid;
+  gap: 12px;
+  padding: 16px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.ww-theme-controls label,
+.ww-theme-custom-background {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.ww-theme-controls select,
+.ww-theme-controls button,
+.ww-theme-controls input::file-selector-button {
+  padding: 4px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  color: inherit;
+  font: inherit;
+}
+
+.ww-theme-controls input {
+  max-width: 100%;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+}
+
+.ww-theme-controls input::file-selector-button {
+  margin-inline-end: 8px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.ww-theme-custom-background {
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ww-theme-custom-background button {
+  color: var(--dsw-alias-label-primary);
+}
+
+.ww-theme-controls [role='alert'] {
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+@media (max-width: 600px) {
+  .ww-theme-controls label {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
