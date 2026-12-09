@@ -1,0 +1,131 @@
+.ww-account-card {
+  container: ww-card / inline-size;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-md, 8px);
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.ww-account-card dl,
+.ww-account-card dt,
+.ww-account-card dd,
+.ww-account-card p { margin: 0; }
+
+.ww-account-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.03fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.ww-identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.ww-avatar {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 50%;
+  background: var(--dsw-alias-state-business-tertiary);
+  font-size: 18px;
+  object-fit: cover;
+}
+
+.ww-account-name { font-weight: 650; }
+.ww-account-id {
+  margin-top: 3px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.ww-account-id bdi { display: inline-block; max-width: 100%; }
+
+.ww-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--dsw-alias-border-l2);
+  text-align: center;
+}
+.ww-metric dt { display: grid; justify-items: center; gap: 3px; }
+.ww-metric dt,
+.ww-metric dd {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.ww-metric dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; }
+.ww-metric strong { color: var(--dsw-alias-label-primary); font-size: 19px; font-weight: 650; }
+
+.ww-account-card .ww-refresh {
+  position: relative;
+  grid-column: -2;
+  grid-row: 1;
+  align-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.ww-account-card .ww-refresh svg { display: block; flex: none; }
+.ww-account-card .ww-refresh:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ww-account-card .ww-refresh:disabled { cursor: default; opacity: .5; }
+.ww-account-card .ww-refresh:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+
+.ww-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  width: max-content;
+  max-width: min(50vw, 240px);
+  padding: 3px 7px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-tooltip-bg, #43454a);
+  color: var(--dsw-alias-tooltip-label, #fff);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  text-align: start;
+  white-space: pre-line;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  animation: ww-tip-in .15s var(--ds-ease-in-out, ease-in-out);
+}
+
+@keyframes ww-tip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ww-tip { animation: none; }
+}
+
+@container ww-card (max-width: 313px) {
+  .ww-account-grid { grid-template-columns: minmax(0, 1fr) auto; }
+  .ww-metrics {
+    grid-column: 1 / -1;
+    padding: 10px 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--dsw-alias-border-l2);
+  }
+}

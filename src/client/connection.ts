@@ -1,0 +1,109 @@
+import { API_PATH } from '../shared/protocol.ts';
+import type { ConnectionRequest, ConnectionResponse, ConnectionView, SmsTicket } from '../shared/protocol.ts';
+import { isTextKey } from './locales.ts';
+import type { TextKey } from './locales.ts';
+
+export interface ConnectionState {
+  view: ConnectionView | null;
+  busy: boolean;
+  error?: TextKey;
+}
+
+export interface RunResult {
+  ticket?: SmsTicket;
+}
+
+export interface ConnectionStore {
+  getSnapshot(): ConnectionState;
+  subscribe(listener: () => void): () => void;
+  /** Load the connection once; later calls are no-ops. */
+  ensure(): void;
+  run(request: ConnectionRequest): Promise<RunResult>;
+  dispose(): void;
+}
+
+type TransportWindow = Window & { __DSH_TRANSPORT__?: { fetch?: typeof fetch } };
+
+async function callHost(payload: ConnectionRequest, signal: AbortSignal): Promise<ConnectionView | SmsTicket> {
+  const transport = (window as TransportWindow).__DSH_TRANSPORT__;
+  const path = API_PATH.slice(1);
+  const options = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  };
+  const response = await (transport?.fetch ? transport.fetch(path, options) : fetch(path, options));
+  const value: ConnectionResponse = await response.json();
+  if (response.ok && ('connected' in value || 'ticket' in value)) return value;
+  throw new Error('error' in value ? (value.error?.code ?? 'transport') : 'transport');
+}
+
+/** Shared connection state for the sidebar pane and the settings section. */
+export function createConnection(): ConnectionStore {
+  const listeners = new Set<() => void>();
+  let state: ConnectionState = { view: null, busy: false };
+  let active: AbortController | null = null;
+  let started = false;
+  let disposed = false;
+
+  function publish(next: ConnectionState) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+
+  async function run(request: ConnectionRequest): Promise<RunResult> {
+    if (active || disposed) return {};
+    const controller = new AbortController();
+    active = controller;
+    publish({ ...state, busy: true, error: undefined });
+    try {
+      const next = await callHost(request, controller.signal);
+      if (controller.signal.aborted || disposed) return {};
+      if ('ticket' in next) {
+        publish({ ...state, busy: false });
+        return { ticket: next };
+      }
+      const previous = state.view;
+      const view =
+        request.action === 'refresh' &&
+        next.connected &&
+        !next.daily &&
+        previous?.connected &&
+        previous.selected === next.selected
+          ? { ...next, daily: previous.daily }
+          : next;
+      publish({ view, busy: false });
+      return {};
+    } catch (failure) {
+      if (controller.signal.aborted || disposed) return {};
+      const reason = failure instanceof Error ? failure.message : 'transport';
+      publish({ ...state, busy: false, error: isTextKey(reason) ? reason : 'transport' });
+      return {};
+    } finally {
+      if (active === controller) active = null;
+    }
+  }
+
+  return {
+    getSnapshot: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    ensure() {
+      if (started) return;
+      started = true;
+      void run({ action: 'refresh' });
+    },
+    run,
+    dispose() {
+      disposed = true;
+      active?.abort();
+      active = null;
+      listeners.clear();
+    },
+  };
+}

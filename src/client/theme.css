@@ -41,6 +41,15 @@ body[data-ds-dark-theme] :has(> [data-shell-overlay] [data-ww-shell-wallpaper]) 
   background-color: transparent;
 }
 
+/* The right dock's active tab otherwise paints an opaque block over the wallpaper.
+   Keep a translucent chip so the tab still separates from the artwork. */
+:has(> [data-shell-overlay] [data-ww-shell-wallpaper])
+  [data-rightbar-col]
+  [role='tab'][aria-selected='true'] {
+  background-color: color-mix(in srgb, var(--dsw-alias-markdown-tag) 35%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-border-l2) 35%, transparent);
+}
+
 /* A fullscreen dock covers the conversation and, except on Windows, the left column. */
 [data-rightbar-fullscreen]:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) > [class$='_centerCol'],
 html:not([data-windows-titlebar])

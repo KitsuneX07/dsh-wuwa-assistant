@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { API_PATH, asRecord, MOBILE_NUMBER, PROOF_FIELDS, SMS_CODE } from '../shared/protocol.ts';
-import type { CaptchaProof, ConnectionResponse, ConnectionView, DailyNote, Issue, Role } from '../shared/protocol.ts';
-import { KuroError, listRoles, readDaily, requestDataToken, sendSms, signIn } from './kuro.ts';
+import type {
+  CaptchaProof,
+  CommunityAccount,
+  ConnectionResponse,
+  ConnectionView,
+  DailyNote,
+  Issue,
+  Role,
+} from '../shared/protocol.ts';
+import { KuroError, listRoles, readAccount, readDaily, requestDataToken, sendSms, signIn } from './kuro.ts';
 import type { KuroSession } from './kuro.ts';
 
 export const inject = ['connection', 'credentials'];
@@ -11,6 +19,9 @@ const SMS_COOLDOWN = 60_000;
 const DISCONNECTED = { connected: false } as const;
 
 interface Grant extends KuroSession {
+  account?: CommunityAccount;
+  // Set once the account profile was fetched, or arrived complete from sign-in.
+  accountComplete?: boolean;
   roles?: Role[];
   selected?: string;
 }
@@ -120,18 +131,42 @@ export function apply(ctx: HostContext): void {
     if (!grant) return DISCONNECTED;
     try {
       if (choose !== undefined && !grant.roles?.some(role => role.id === choose)) throw new KuroError('unknown-role');
+      const legacy = grant.account as (CommunityAccount & { displayName?: string }) | undefined;
+      if (legacy?.displayName !== undefined) {
+        // Earlier builds stored a display name the account API does not provide reliably.
+        const account = { ...legacy };
+        delete account.displayName;
+        grant = { ...grant, account };
+        await store(grant, signal);
+      }
+      if (!grant.accountComplete) {
+        const account = await readAccount(grant, signal, grant.account?.id).catch(error => {
+          signal.throwIfAborted();
+          if (error instanceof KuroError && error.code === 'login-expired') throw error;
+          return undefined;
+        });
+        if (account) {
+          // Keep what the sign-in response already provided when the profile omits it.
+          grant = { ...grant, account: { ...grant.account, ...account }, accountComplete: true };
+          await store(grant, signal);
+        }
+      }
       const roles = grant.roles?.length ? grant.roles : await listRoles(grant, signal);
       const selected = choose ?? grant.selected;
       const role = roles.find(item => item.id === selected) ?? (roles.length === 1 ? roles[0] : undefined);
       if (grant.selected !== role?.id) {
-        grant = { token: grant.token, deviceId: grant.deviceId, roles, selected: role?.id };
-        if (!role) delete grant.selected;
+        // A data token belongs to one role; drop the old one without storing an undefined field.
+        const next: Grant = { ...grant, roles };
+        if (role) next.selected = role.id;
+        else delete next.selected;
+        delete next.dataToken;
+        grant = next;
         await store(grant, signal);
       } else if (grant.roles !== roles) {
         grant = { ...grant, roles };
         await store(grant, signal);
       }
-      if (!role) return { connected: true, roles };
+      if (!role) return { connected: true, roles, account: grant.account };
       if (!grant.dataToken) {
         grant = { ...grant, dataToken: await requestDataToken(grant, role, signal) };
         await store(grant, signal);
@@ -145,14 +180,20 @@ export function apply(ctx: HostContext): void {
         await store(grant, signal);
         daily = await readDaily(grant, role, signal);
       }
-      return { connected: true, roles, selected: role.id, daily };
+      return { connected: true, roles, selected: role.id, daily, account: grant.account };
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof KuroError && error.code === 'login-expired') {
         await ctx.credentials.deleteRecord(RECORD);
         return { ...DISCONNECTED, error: issue(error) };
       }
-      return { connected: true, roles: grant.roles ?? [], selected: grant.selected, error: issue(error) };
+      return {
+        connected: true,
+        roles: grant.roles ?? [],
+        selected: grant.selected,
+        account: grant.account,
+        error: issue(error),
+      };
     }
   }
 
@@ -175,9 +216,13 @@ export function apply(ctx: HostContext): void {
         if (typeof input.code !== 'string' || !SMS_CODE.test(input.code)) throw new KuroError('invalid-input');
         if (!pending || input.ticket !== pending.ticket) throw new KuroError('sms-expired');
         const { phone, deviceId } = pending;
-        const token = await signIn(phone, input.code, deviceId, signal);
+        const session = await signIn(phone, input.code, deviceId, signal);
         clearPending();
-        const grant = { token, deviceId };
+        const grant: Grant = {
+          ...session,
+          deviceId,
+          accountComplete: Boolean(session.account?.avatarUrl),
+        };
         await store(grant, signal);
         return refresh(grant, signal);
       }

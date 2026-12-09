@@ -11,6 +11,16 @@ const connectionUrl = `http://localhost${API_PATH}`;
 const role = { gameId: 3, serverId: 'server', roleId: '123456789', roleName: '漂泊者' };
 const other = { gameId: 3, serverId: 'other', roleId: '123456789', roleName: '另一角色' };
 
+function storable(record: unknown, path = 'payload'): void {
+  if (record === undefined) throw new Error(`${path} is undefined`);
+  if (record === null || typeof record !== 'object') return;
+  if (Array.isArray(record)) {
+    for (const [index, item] of record.entries()) storable(item, `${path}[${index}]`);
+    return;
+  }
+  for (const [key, value] of Object.entries(record)) storable(value, `${path}.${key}`);
+}
+
 function mount(records = new Map<string, string>()) {
   const disposers: (() => void | Promise<void>)[] = [];
   let route: ConnectionRoute | undefined;
@@ -33,7 +43,9 @@ function mount(records = new Map<string, string>()) {
         return JSON.parse(records.get(key) ?? 'null') ?? undefined;
       },
       async modifyRecord(key, edit) {
-        records.set(key, JSON.stringify(edit()));
+        const record = edit();
+        storable(record);
+        records.set(key, JSON.stringify(record));
       },
       async deleteRecord(key) {
         records.delete(key);
@@ -70,7 +82,7 @@ function daily(body: URLSearchParams, current: number) {
     serverId: body.get('serverId'),
     energyData: { cur: current, total: 240 },
     livenessData: { cur: 60, total: 100 },
-    battlePassData: [{ name: '电台', cur: 200, total: 1000 }],
+    battlePassData: [{ name: '电台', cur: null }],
   };
 }
 
@@ -109,7 +121,14 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
       }
       case '/user/sdkLogin':
         assert.equal(body.get('devCode'), device);
-        return body.get('code') === '123456' ? reply({ token: 'account-secret' }) : reply(null, 130);
+        return body.get('code') === '123456'
+          ? reply({
+              token: 'account-secret',
+              userId: 808642915,
+              userName: '今州旅人',
+              headUrl: 'https://prod-alicdn-community.kurobbs.com/example.webp',
+            })
+          : reply(null, 130);
       case '/gamer/role/list':
         assert.equal(headers.get('token'), 'account-secret');
         return reply([role, other, { gameId: 2 }]);
@@ -147,6 +166,10 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
     assert.ok('connected' in signedIn && signedIn.connected);
     assert.equal(signedIn.roles.length, 2);
     assert.equal(signedIn.selected, undefined);
+    assert.deepEqual(signedIn.account, {
+      id: '808642915',
+      avatarUrl: 'https://prod-alicdn-community.kurobbs.com/example.webp',
+    });
     assert.equal(errorCode(await plugin.call('select-role', { role: 'unlinked-server/123456789' })), 'unknown-role');
     const selectedRole = signedIn.roles.find(item => item.serverId === other.serverId);
     assert.ok(selectedRole);
@@ -154,8 +177,8 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
     const first = await plugin.call('select-role', { role: selection });
     assert.ok('connected' in first && first.connected && first.daily);
     assert.equal(first.selected, selection);
-    assert.equal(first.daily.energy.current, 47);
-    assert.equal(first.daily.battlePass[0].current, 200);
+    assert.deepEqual(first.daily, { energy: { current: 47, total: 240 }, liveness: { current: 60, total: 100 } });
+    assert.deepEqual(first.account, signedIn.account);
     assert.doesNotMatch(JSON.stringify(first), /secret|123456"|13800000000/);
     assert.equal(accessCalls, 1);
 
@@ -203,6 +226,141 @@ await test('can disconnect an account with no linked character', async t => {
     assert.deepEqual(await plugin.call('disconnect'), { connected: false });
     assert.deepEqual(await plugin.call('refresh'), { connected: false });
     assert.equal(plugin.records.size, 0);
+  } finally {
+    plugin.dispose();
+  }
+});
+
+await test('backfills a legacy session without SMS and continues to show metrics if profile lookup fails', async t => {
+  const payload = Buffer.from(JSON.stringify({ userId: '808642915' })).toString('base64url');
+  const token = `header.${payload}.signature`;
+  const selected = `${role.serverId}/${role.roleId}`;
+  const records = new Map([
+    [
+      'ww-plugin/kuro-cn',
+      JSON.stringify({
+        kind: 'grant',
+        payload: { token, deviceId: 'device', dataToken: 'data-access', roles: [{ ...role, id: selected }], selected },
+      }),
+    ],
+  ]);
+  const profileCalls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    assert.ok(url instanceof URL && options?.body instanceof URLSearchParams);
+    assert.equal(new Headers(options.headers).get('token'), token);
+    if (url.pathname === '/user/mineV2') {
+      assert.equal(options.body.get('otherUserId'), '808642915');
+      profileCalls.push('profile');
+      if (profileCalls.length === 1) throw new TypeError('profile unavailable');
+      return reply({ mine: { userId: '808642915', userName: '今州旅人', headUrl: 'https://untrusted.example/a' } });
+    }
+    assert.equal(url.pathname, '/gamer/widget/game3/refresh');
+    assert.equal(new Headers(options.headers).get('b-at'), 'data-access');
+    return reply(daily(options.body, 48));
+  });
+
+  const plugin = mount(records);
+  try {
+    const first = await plugin.call('refresh');
+    assert.equal(note(first).energy.current, 48);
+    assert.ok('connected' in first && first.connected);
+    assert.equal(first.account, undefined);
+    const resumed = await plugin.call('refresh');
+    assert.ok('connected' in resumed && resumed.connected);
+    assert.deepEqual(resumed.account, { id: '808642915' });
+    assert.doesNotMatch(JSON.stringify(resumed), /untrusted\.example|signature|data-access/);
+    assert.deepEqual(await plugin.call('refresh'), resumed);
+    assert.deepEqual(profileCalls, ['profile', 'profile']);
+  } finally {
+    plugin.dispose();
+  }
+});
+
+await test('fetches the avatar when the sign-in response omits it, once', async t => {
+  let profileCalls = 0;
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    assert.ok(url instanceof URL && options?.body instanceof URLSearchParams);
+    switch (url.pathname) {
+      case '/user/getSmsCodeForH5':
+        return Response.json({ success: true });
+      case '/user/sdkLogin':
+        return reply({ token: 'account-secret', userId: 808642915, userName: '今州旅人' });
+      case '/gamer/role/list':
+        return reply([role]);
+      case '/aki/roleBox/requestToken':
+        return reply({ accessToken: 'data-secret' });
+      case '/gamer/widget/game3/refresh':
+        return reply(daily(options.body, 50));
+      case '/user/mineV2':
+        profileCalls++;
+        assert.equal(options.body.get('otherUserId'), '808642915');
+        return reply({
+          mine: {
+            userId: '808642915',
+            userName: '今州旅人',
+            headUrl: 'https://prod-alicdn-community.kurobbs.com/headCode/RoleHeadTwentyone.png',
+          },
+        });
+      default:
+        throw new Error(`unexpected ${url.pathname}`);
+    }
+  });
+  const plugin = mount();
+  try {
+    const sent = await plugin.call('send-code', { phone, proof });
+    assert.ok('ticket' in sent);
+    const signedIn = await plugin.call('sign-in', { ticket: sent.ticket, code: '123456' });
+    assert.ok('connected' in signedIn && signedIn.connected);
+    assert.deepEqual(signedIn.account, {
+      id: '808642915',
+      avatarUrl: 'https://prod-alicdn-community.kurobbs.com/headCode/RoleHeadTwentyone.png',
+    });
+    assert.equal(profileCalls, 1);
+    assert.match(plugin.records.get('ww-plugin/kuro-cn') ?? '', /headCode/);
+    assert.doesNotMatch(JSON.stringify(signedIn), /account-secret|data-secret|"123456"/);
+    const resumed = await plugin.call('refresh');
+    assert.deepEqual('account' in resumed ? resumed.account : undefined, signedIn.account);
+    assert.equal(profileCalls, 1);
+  } finally {
+    plugin.dispose();
+  }
+});
+
+await test('drops a display name that did not come from sign-in', async t => {
+  const payload = Buffer.from(JSON.stringify({ userId: '808642915' })).toString('base64url');
+  const token = `header.${payload}.signature`;
+  const selected = `${role.serverId}/${role.roleId}`;
+  const avatar = 'https://prod-alicdn-community.kurobbs.com/headCode/RoleHeadTwentyone.png';
+  const records = new Map([
+    [
+      'ww-plugin/kuro-cn',
+      JSON.stringify({
+        kind: 'grant',
+        payload: {
+          token,
+          deviceId: 'device',
+          dataToken: 'data-access',
+          account: { id: '808642915', displayName: '2ab5ghi7', avatarUrl: avatar },
+          accountComplete: true,
+          roles: [{ ...role, id: selected }],
+          selected,
+        },
+      }),
+    ],
+  ]);
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    assert.ok(url instanceof URL && options?.body instanceof URLSearchParams);
+    assert.equal(url.pathname, '/gamer/widget/game3/refresh');
+    return reply(daily(options.body, 52));
+  });
+
+  const plugin = mount(records);
+  try {
+    const view = await plugin.call('refresh');
+    assert.ok('connected' in view && view.connected);
+    assert.deepEqual(view.account, { id: '808642915', avatarUrl: avatar });
+    assert.doesNotMatch(plugin.records.get('ww-plugin/kuro-cn') ?? '', /2ab5ghi7/);
+    assert.doesNotMatch(JSON.stringify(view), /signature|data-access/);
   } finally {
     plugin.dispose();
   }

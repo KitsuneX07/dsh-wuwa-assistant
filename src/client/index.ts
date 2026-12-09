@@ -1,10 +1,12 @@
 import type * as React from 'react';
+import { createConnection } from './connection.ts';
 import { createPane } from './pane.tsx';
 import { words } from './locales.ts';
 import type { Translate } from './locales.ts';
+import { createSettings } from './settings.tsx';
 import { createThemeStore } from './theme-store.ts';
 import type { ThemeService } from './theme-store.ts';
-import { createThemeViews } from './theme-ui.tsx';
+import { createShellWallpaper } from './theme-ui.tsx';
 
 type Dispose = () => void;
 
@@ -26,7 +28,14 @@ interface ClientContext {
   slots: {
     inject(name: string, register: () => Dispose): void;
     register<Props>(
-      options: { name: string; key?: string; id?: string; locale?: string; order?: number },
+      options: {
+        name: string;
+        key?: string;
+        id?: string;
+        locale?: string;
+        order?: number;
+        label?: () => string;
+      },
       component: React.ComponentType<Props>,
     ): Dispose;
   };
@@ -49,19 +58,22 @@ const namespace = 'wutheringWaves';
 const slot = 'sidebar.right.pane.tab';
 const id = '@local/ww-plugin/daily';
 const shellSlot = 'shell.overlay';
-const appearanceSlot = 'settings.general.item';
+const settingsSlot = 'settings.section';
 
 window.__ModuleLoader__.load({
   id: '@local/ww-plugin',
   factory(require) {
     const React = require('react');
-    const Pane = createPane(React);
+    const connection = createConnection();
+    const Pane = createPane(React, connection);
     return {
       inject: ['slots', 'sidebarRightTabs', 'locale', 'theme'],
       apply(ctx) {
         const theme = createThemeStore(ctx.theme);
         ctx.effect(() => theme.dispose);
-        const views = createThemeViews(React, theme);
+        ctx.effect(() => connection.dispose);
+        const ShellWallpaper = createShellWallpaper(React, theme);
+        const Settings = createSettings(React, connection, theme);
         ctx.effect(() => ctx.locale.register(namespace, words));
         const t = ctx.locale.bind(namespace);
         const title = () => t('title');
@@ -70,15 +82,15 @@ window.__ModuleLoader__.load({
             id,
             kind: 'wuthering-waves',
             title,
-            guide: [{ id, order: 50, title, description: () => t('daily') }],
+            guide: [{ id, order: 50, title, description: () => t('panelDescription') }],
           }),
         );
         ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: id, locale: namespace }, Pane));
-        ctx.slots.inject(shellSlot, () => ctx.slots.register({ name: shellSlot, id: namespace }, views.ShellWallpaper));
-        ctx.slots.inject(appearanceSlot, () =>
+        ctx.slots.inject(shellSlot, () => ctx.slots.register({ name: shellSlot, id: namespace }, ShellWallpaper));
+        ctx.slots.inject(settingsSlot, () =>
           ctx.slots.register(
-            { name: appearanceSlot, id: namespace, order: 10.5, locale: namespace },
-            views.ThemeControls,
+            { name: settingsSlot, id: 'wuthering-waves', order: 40, label: title, locale: namespace },
+            Settings,
           ),
         );
       },

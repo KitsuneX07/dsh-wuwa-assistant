@@ -1,0 +1,254 @@
+import type * as React from 'react';
+import { MOBILE_NUMBER, SMS_CODE } from '../shared/protocol.ts';
+import type { SmsTicket } from '../shared/protocol.ts';
+import { createAccountCard } from './account-card.tsx';
+import type { ConnectionStore } from './connection.ts';
+import type { Translate } from './locales.ts';
+import css from './settings.css';
+import type { ThemeStore } from './theme-store.ts';
+import { characterThemes } from './character-themes.ts';
+import { createVerification } from './verification.tsx';
+import type { VerificationResult } from './verification.tsx';
+
+type ReactRuntime = typeof React;
+
+export interface SettingsProps {
+  t: Translate;
+}
+
+/** Wuthering Waves settings page: KuroBBS account, roles, sign-in, and appearance. */
+export function createSettings(
+  React: ReactRuntime,
+  connection: ConnectionStore,
+  theme: ThemeStore,
+): React.ComponentType<SettingsProps> {
+  const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
+  const Verification = createVerification(React);
+  const AccountCard = createAccountCard(React);
+
+  return function Settings({ t }: SettingsProps) {
+    const { view, busy, error } = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
+    const themeState = useSyncExternalStore(theme.subscribe, theme.getSnapshot);
+    const [phone, setPhone] = useState('');
+    const [code, setCode] = useState('');
+    const [ticket, setTicket] = useState('');
+    const [waiting, setWaiting] = useState(false);
+    const [captcha, setCaptcha] = useState<((result: VerificationResult) => void) | null>(null);
+    const resend = useRef<number | undefined>(undefined);
+
+    useEffect(() => {
+      connection.ensure();
+    }, []);
+
+    const connected = view?.connected ? view : undefined;
+    const role = connected?.roles.find(item => item.id === connected.selected);
+    const status = error || view?.error?.code;
+    const connectionBusy = busy || Boolean(captcha);
+
+    useEffect(() => {
+      if (!connected) return;
+      setPhone('');
+      setCode('');
+      setTicket('');
+    }, [connected]);
+
+    useEffect(() => {
+      if (error === 'sms-expired') setTicket('');
+    }, [error]);
+
+    useEffect(
+      () => () => {
+        clearTimeout(resend.current);
+      },
+      [],
+    );
+
+    const sendTicket = useCallback((next: SmsTicket) => {
+      setTicket(next.ticket);
+      setWaiting(true);
+      clearTimeout(resend.current);
+      resend.current = window.setTimeout(() => setWaiting(false), next.resendIn);
+    }, []);
+
+    function startVerification() {
+      setCaptcha(() => (result: VerificationResult) => {
+        setCaptcha(null);
+        if (result.kind === 'error') return;
+        if (result.kind !== 'done') return;
+        void connection.run({ action: 'send-code', phone, proof: result.proof }).then(outcome => {
+          if (outcome.ticket) sendTicket(outcome.ticket);
+        });
+      });
+    }
+
+    return (
+      <div className="ww-settings">
+        <style>{css}</style>
+        <section aria-labelledby="ww-settings-account">
+          <h2 id="ww-settings-account">{t('accountSection')}</h2>
+          {!connected && (
+            <form
+              onSubmit={event => {
+                event.preventDefault();
+                if (ticket && SMS_CODE.test(code) && !captcha) {
+                  void connection.run({ action: 'sign-in', ticket, code });
+                }
+              }}
+            >
+              <p className="ww-secondary">{t('consent')}</p>
+              <label>
+                {t('phone')}
+                <input
+                  name="mobile"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="tel-national"
+                  maxLength={11}
+                  value={phone}
+                  disabled={connectionBusy}
+                  onChange={event => {
+                    setPhone(event.target.value);
+                    setTicket('');
+                    setCode('');
+                  }}
+                />
+              </label>
+              <div className="ww-actions">
+                <button
+                  type="button"
+                  disabled={connectionBusy || waiting || !MOBILE_NUMBER.test(phone)}
+                  onClick={startVerification}
+                >
+                  {t('sms')}
+                </button>
+              </div>
+              {captcha && <Verification t={t} finish={captcha} />}
+              {ticket && (
+                <label>
+                  {t('code')}
+                  <input
+                    name="sms-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={code}
+                    disabled={connectionBusy}
+                    onChange={event => setCode(event.target.value)}
+                  />
+                </label>
+              )}
+              {ticket && (
+                <div className="ww-actions">
+                  <button className="ww-primary" type="submit" disabled={connectionBusy || !SMS_CODE.test(code)}>
+                    {t('login')}
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+          {connected && role && (
+            <AccountCard
+              t={t}
+              role={role}
+              account={connected.account}
+              daily={connected.daily}
+              busy={busy}
+              onRefresh={() => void connection.run({ action: 'refresh' })}
+            />
+          )}
+          {connected && !role && (
+            <div className="ww-actions">
+              {connected.roles.length > 0 ? (
+                <label>
+                  {t('bindRole')}
+                  <select
+                    value=""
+                    disabled={busy}
+                    onChange={event => void connection.run({ action: 'select-role', role: event.target.value })}
+                  >
+                    <option value="" disabled>
+                      {t('select')}
+                    </option>
+                    {connected.roles.map(item => (
+                      <option key={item.id} value={item.id}>
+                        {item.roleName} · {item.roleId}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : (
+                <p className="ww-secondary">{t('empty')}</p>
+              )}
+              <button type="button" disabled={busy} onClick={() => void connection.run({ action: 'refresh' })}>
+                {t('refresh')}
+              </button>
+            </div>
+          )}
+          {connected && (
+            <div className="ww-actions">
+              <button type="button" disabled={busy} onClick={() => void connection.run({ action: 'disconnect' })}>
+                {t('disconnect')}
+              </button>
+            </div>
+          )}
+          {status && (
+            <p className="ww-alert" role="alert">
+              {t(status)}
+              {view?.error?.upstreamCode != null && ` (${view.error.upstreamCode})`}
+            </p>
+          )}
+        </section>
+
+        <section aria-labelledby="ww-settings-appearance">
+          <h2 id="ww-settings-appearance">{t('appearanceSection')}</h2>
+          <label>
+            {t('characterTheme')}
+            <select
+              value={themeState.theme?.id ?? ''}
+              disabled={themeState.pending}
+              onChange={event => void theme.select(event.target.value)}
+            >
+              <option value="">{t('themeDefault')}</option>
+              {characterThemes.map(item => (
+                <option key={item.id} value={item.id}>
+                  {t(item.label)}
+                </option>
+              ))}
+            </select>
+          </label>
+          {themeState.theme && (
+            <>
+              <label>
+                {t('themeImportBackground')}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={themeState.pending}
+                  onChange={event => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = '';
+                    if (file) void theme.importBackground(file);
+                  }}
+                />
+              </label>
+              {themeState.customBackgroundName && (
+                <div className="ww-actions">
+                  <span className="ww-secondary">{themeState.customBackgroundName}</span>
+                  <button type="button" disabled={themeState.pending} onClick={() => void theme.resetBackground()}>
+                    {t('themeResetBackground')}
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+          {themeState.error && (
+            <p className="ww-alert" role="alert">
+              {t(themeState.error)}
+            </p>
+          )}
+        </section>
+      </div>
+    );
+  };
+}

@@ -8,7 +8,7 @@
     "lint": "biome lint",
     "format": "biome format --write",
     "check:style": "biome ci",
-    "build": "npm run check && esbuild src/host/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/host.js && esbuild src/client/index.ts --bundle --platform=browser --format=iife --target=es2022 --loader:.css=text --outfile=dist/client.js",
+    "build": "npm run check && esbuild src/host/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/host.js && esbuild src/client/index.ts --bundle --platform=browser --format=iife --target=es2022 --loader:.css=text --loader:.webp=dataurl --outfile=dist/client.js",
     "test": "node --test test/connection.test.ts",
     "prepare": "husky",
     "prepack": "npm run build"
@@ -38,6 +38,7 @@
         "@deepseek-ai/dsh-client-ui-sidebar-right",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-theme",
+        "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-settings-general",
         "@deepseek-ai/dsh-client-ui-layout"
       ]

@@ -1,0 +1,64 @@
+.ww-settings {
+  display: grid;
+  gap: 24px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.ww-settings section {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+
+.ww-settings h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.ww-settings p { margin: 0; overflow-wrap: anywhere; }
+.ww-settings .ww-secondary { color: var(--dsw-alias-label-secondary); }
+.ww-settings .ww-alert { color: var(--dsw-alias-state-error-primary); }
+
+.ww-settings form,
+.ww-settings .ww-actions {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+.ww-settings .ww-actions { justify-items: start; }
+
+.ww-settings label { display: grid; gap: 6px; }
+
+.ww-settings input,
+.ww-settings select,
+.ww-settings button {
+  font: inherit;
+  min-width: 0;
+  color: inherit;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: transparent;
+  min-height: 32px;
+  padding: 4px 10px;
+  box-sizing: border-box;
+}
+.ww-settings select option {
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+}
+
+.ww-settings button { cursor: pointer; }
+.ww-settings button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ww-settings button:disabled { cursor: default; opacity: .5; }
+.ww-settings .ww-primary { font-weight: 600; }
+
+.ww-settings iframe {
+  width: 100%;
+  height: 360px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  box-sizing: border-box;
+}

@@ -6,6 +6,11 @@ export const SMS_CODE = /^\d{6}$/;
 
 export type CaptchaProof = Record<(typeof PROOF_FIELDS)[number], string>;
 
+export interface CommunityAccount {
+  id: string;
+  avatarUrl?: string;
+}
+
 export interface Role {
   id: string;
   roleId: string;
@@ -21,8 +26,6 @@ export interface Progress {
 export interface DailyNote {
   energy: Progress;
   liveness: Progress;
-  battlePass: (Progress & { name: string })[];
-  fetchedAt: number;
 }
 
 export type IssueCode =
@@ -50,6 +53,7 @@ export type ConnectionView =
   | { connected: false; error?: Issue }
   | {
       connected: true;
+      account?: CommunityAccount;
       roles: Role[];
       selected?: string;
       daily?: DailyNote;

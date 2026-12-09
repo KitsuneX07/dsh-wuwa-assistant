@@ -1,9 +1,6 @@
 import type * as React from 'react';
-import type { Translate } from './locales.ts';
 import type { ThemeStore } from './theme-store.ts';
-import settingsCss from './theme-settings.css';
 import css from './theme.css';
-import { characterThemes } from './character-themes.ts';
 
 function subscribeOnline(notify: () => void) {
   window.addEventListener('online', notify);
@@ -16,14 +13,10 @@ function subscribeOnline(notify: () => void) {
 
 const isOnline = () => navigator.onLine;
 
-export interface ThemeViews {
-  ShellWallpaper: React.ComponentType;
-  ThemeControls: React.ComponentType<{ t: Translate }>;
-}
-
 type ReactRuntime = typeof React;
 
-export function createThemeViews(React: ReactRuntime, store: ThemeStore): ThemeViews {
+/** Shell wallpaper for the selected character theme. */
+export function createShellWallpaper(React: ReactRuntime, store: ThemeStore): React.ComponentType {
   const { useState, useSyncExternalStore } = React;
   const useThemeState = () => useSyncExternalStore(store.subscribe, store.getSnapshot);
 
@@ -52,58 +45,10 @@ export function createThemeViews(React: ReactRuntime, store: ThemeStore): ThemeV
     );
   }
 
-  function ShellWallpaper() {
+  return function ShellWallpaper() {
     const { theme, customBackgroundUrl } = useThemeState();
     const online = useSyncExternalStore(subscribeOnline, isOnline);
     const source = theme && (customBackgroundUrl ?? (online ? theme.background : undefined));
     return source ? <Wallpaper key={source} source={source} /> : null;
-  }
-
-  function ThemeControls({ t }: { t: Translate }) {
-    const { theme, customBackgroundName, pending, error } = useThemeState();
-    return (
-      <section className="ww-theme-controls">
-        <style>{settingsCss}</style>
-        <label>
-          {t('characterTheme')}
-          <select value={theme?.id ?? ''} disabled={pending} onChange={event => void store.select(event.target.value)}>
-            <option value="">{t('themeDefault')}</option>
-            {characterThemes.map(item => (
-              <option key={item.id} value={item.id}>
-                {t(item.label)}
-              </option>
-            ))}
-          </select>
-        </label>
-        {theme && (
-          <>
-            <label>
-              {t('themeImportBackground')}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                disabled={pending}
-                onChange={event => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = '';
-                  if (file) void store.importBackground(file);
-                }}
-              />
-            </label>
-            {customBackgroundName && (
-              <div className="ww-theme-custom-background">
-                <span>{customBackgroundName}</span>
-                <button type="button" disabled={pending} onClick={() => void store.resetBackground()}>
-                  {t('themeResetBackground')}
-                </button>
-              </div>
-            )}
-          </>
-        )}
-        {error && <p role="alert">{t(error)}</p>}
-      </section>
-    );
-  }
-
-  return { ShellWallpaper, ThemeControls };
+  };
 }

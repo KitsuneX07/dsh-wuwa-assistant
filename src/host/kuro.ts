@@ -1,5 +1,5 @@
 import { asRecord, SMS_CAPTCHA_ID } from '../shared/protocol.ts';
-import type { CaptchaProof, DailyNote, IssueCode, Progress, Role } from '../shared/protocol.ts';
+import type { CaptchaProof, CommunityAccount, DailyNote, IssueCode, Progress, Role } from '../shared/protocol.ts';
 
 const ORIGIN = 'https://api.kurobbs.com';
 const GAME_ID = '3';
@@ -92,11 +92,58 @@ export async function sendSms(
   await post('/user/getSmsCodeForH5', { mobile: phone, geeTestData }, { source: 'h5', devCode: deviceId }, signal);
 }
 
-export async function signIn(phone: string, code: string, deviceId: string, signal: AbortSignal): Promise<string> {
-  const data = await post('/user/sdkLogin', { mobile: phone, code, devCode: deviceId }, appHeaders(deviceId), signal);
-  const token = asRecord(data)?.token;
+function communityId(value: unknown): string | undefined {
+  if (typeof value === 'string' && /^\d+$/.test(value)) return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+}
+
+function communityAccount(data: Record<string, unknown> | undefined): CommunityAccount | undefined {
+  const id = communityId(data?.userId);
+  if (!id) return;
+  const account: CommunityAccount = { id };
+  const url = typeof data?.headUrl === 'string' ? URL.parse(data.headUrl) : null;
+  if (url?.protocol === 'https:' && url.hostname.endsWith('.kurobbs.com') && !url.username && !url.password) {
+    account.avatarUrl = url.href;
+  }
+  return account;
+}
+
+export async function signIn(
+  phone: string,
+  code: string,
+  deviceId: string,
+  signal: AbortSignal,
+): Promise<{ token: string; account?: CommunityAccount }> {
+  const data = asRecord(
+    await post('/user/sdkLogin', { mobile: phone, code, devCode: deviceId }, appHeaders(deviceId), signal),
+  );
+  const token = data?.token;
   if (typeof token !== 'string' || !token) throw new KuroError('bad-data');
-  return token;
+  const account = communityAccount(data);
+  return account ? { token, account } : { token };
+}
+
+function tokenAccountId(token: string): string | undefined {
+  const payload = token.split('.')[1];
+  if (!payload) return;
+  try {
+    // Older grants only stored the token. Use its account ID to look up the authenticated profile.
+    return communityId(asRecord(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))?.userId);
+  } catch {
+    return;
+  }
+}
+
+export async function readAccount(
+  { token, deviceId }: KuroSession,
+  signal: AbortSignal,
+  knownId?: string,
+): Promise<CommunityAccount | undefined> {
+  const id = communityId(knownId) ?? tokenAccountId(token);
+  if (!id) return;
+  const data = asRecord(await post('/user/mineV2', { otherUserId: id }, { ...appHeaders(deviceId), token }, signal));
+  const account = communityAccount(asRecord(data?.mine));
+  if (account?.id === id) return account;
 }
 
 export async function listRoles({ token, deviceId }: KuroSession, signal: AbortSignal): Promise<Role[]> {
@@ -181,12 +228,5 @@ export async function readDaily(
   return {
     energy: progress(data?.energyData),
     liveness: progress(data?.livenessData),
-    battlePass: Array.isArray(data?.battlePassData)
-      ? data.battlePassData.map((item: unknown) => {
-          const entry = asRecord(item);
-          return { name: typeof entry?.name === 'string' ? entry.name : '', ...progress(entry) };
-        })
-      : [],
-    fetchedAt: Date.now(),
   };
 }
