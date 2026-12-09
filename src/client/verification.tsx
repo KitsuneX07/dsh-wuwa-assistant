@@ -17,13 +17,16 @@ interface GeetestWidget {
 
 declare global {
   interface Window {
-    initGeetest4?: (options: {
-      captchaId: string;
-      product: 'bind';
-      protocol: 'https://';
-      onError: () => void;
-      offlineCb: () => void;
-    }, callback: (captcha: GeetestWidget) => void) => void;
+    initGeetest4?: (
+      options: {
+        captchaId: string;
+        product: 'bind';
+        protocol: 'https://';
+        onError: () => void;
+        offlineCb: () => void;
+      },
+      callback: (captcha: GeetestWidget) => void,
+    ) => void;
   }
 }
 
@@ -38,26 +41,29 @@ function loadVerification(captchaId: string) {
   script.onerror = fail;
   script.onload = () => {
     if (typeof window.initGeetest4 !== 'function') return fail();
-    window.initGeetest4({
-      captchaId,
-      product: 'bind',
-      protocol: 'https://', // The SDK otherwise inherits the iframe's blob: protocol.
-      onError: fail,
-      offlineCb: fail,
-    }, captcha => {
-      captcha.onReady(() => {
-        captcha.showCaptcha();
-        send('ready');
-      });
-      captcha.onSuccess(() => {
-        const result = captcha.getValidate();
-        if (!result) return fail();
-        const { lot_number, captcha_output, pass_token, gen_time } = result;
-        send('done', { lot_number, captcha_output, pass_token, gen_time });
-      });
-      captcha.onError(fail);
-      captcha.onClose(() => send('closed'));
-    });
+    window.initGeetest4(
+      {
+        captchaId,
+        product: 'bind',
+        protocol: 'https://', // The SDK otherwise inherits the iframe's blob: protocol.
+        onError: fail,
+        offlineCb: fail,
+      },
+      captcha => {
+        captcha.onReady(() => {
+          captcha.showCaptcha();
+          send('ready');
+        });
+        captcha.onSuccess(() => {
+          const result = captcha.getValidate();
+          if (!result) return fail();
+          const { lot_number, captcha_output, pass_token, gen_time } = result;
+          send('done', { lot_number, captcha_output, pass_token, gen_time });
+        });
+        captcha.onError(fail);
+        captcha.onClose(() => send('closed'));
+      },
+    );
   };
   document.head.append(script);
 }
@@ -104,9 +110,17 @@ export function createVerification(React: ReactRuntime) {
 
     return (
       <section>
-        {!ready && <p role="status" className="ww-secondary">{t('captchaLoading')}</p>}
+        {!ready && (
+          <p role="status" className="ww-secondary">
+            {t('captchaLoading')}
+          </p>
+        )}
         <iframe ref={frame} title={t('captcha')} sandbox="allow-scripts" src={url} />
-        <div><button type="button" onClick={() => finish({ kind: 'closed' })}>{t('cancel')}</button></div>
+        <div>
+          <button type="button" onClick={() => finish({ kind: 'closed' })}>
+            {t('cancel')}
+          </button>
+        </div>
       </section>
     );
   };

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { API_PATH, asRecord, MOBILE_NUMBER, PROOF_FIELDS, SMS_CODE } from '../shared/protocol.ts';
-import type { CaptchaProof, ConnectionResponse, ConnectionView, Issue, Role } from '../shared/protocol.ts';
+import type { CaptchaProof, ConnectionResponse, ConnectionView, DailyNote, Issue, Role } from '../shared/protocol.ts';
 import { KuroError, listRoles, readDaily, requestDataToken, sendSms, signIn } from './kuro.ts';
 import type { KuroSession } from './kuro.ts';
 
@@ -88,9 +88,7 @@ function captchaProof(input: unknown): CaptchaProof {
 }
 
 function issue(error: unknown): Issue {
-  return error instanceof KuroError
-    ? { code: error.code, upstreamCode: error.upstreamCode }
-    : { code: 'host-failure' };
+  return error instanceof KuroError ? { code: error.code, upstreamCode: error.upstreamCode } : { code: 'host-failure' };
 }
 
 export function apply(ctx: HostContext): void {
@@ -124,8 +122,7 @@ export function apply(ctx: HostContext): void {
       if (choose !== undefined && !grant.roles?.some(role => role.id === choose)) throw new KuroError('unknown-role');
       const roles = grant.roles?.length ? grant.roles : await listRoles(grant, signal);
       const selected = choose ?? grant.selected;
-      const role = roles.find(item => item.id === selected)
-        ?? (roles.length === 1 ? roles[0] : undefined);
+      const role = roles.find(item => item.id === selected) ?? (roles.length === 1 ? roles[0] : undefined);
       if (grant.selected !== role?.id) {
         grant = { token: grant.token, deviceId: grant.deviceId, roles, selected: role?.id };
         if (!role) delete grant.selected;
@@ -139,7 +136,7 @@ export function apply(ctx: HostContext): void {
         grant = { ...grant, dataToken: await requestDataToken(grant, role, signal) };
         await store(grant, signal);
       }
-      let daily;
+      let daily: DailyNote;
       try {
         daily = await readDaily(grant, role, signal);
       } catch (error) {
@@ -198,29 +195,31 @@ export function apply(ctx: HostContext): void {
     }
   }
 
-  ctx.effect(() => ctx.connection.fetch.register({
-    path: API_PATH,
-    methods: ['POST'],
-    requestBody: 'streaming',
-    async fetch(request) {
-      const signal = AbortSignal.any([request.signal, lifecycle.signal]);
-      try {
-        const input = await readInput(request);
-        signal.throwIfAborted();
-        if (busy) throw new KuroError('busy');
-        busy = true;
+  ctx.effect(() =>
+    ctx.connection.fetch.register({
+      path: API_PATH,
+      methods: ['POST'],
+      requestBody: 'streaming',
+      async fetch(request) {
+        const signal = AbortSignal.any([request.signal, lifecycle.signal]);
         try {
-          return json(await operate(input, signal));
-        } finally {
-          busy = false;
+          const input = await readInput(request);
+          signal.throwIfAborted();
+          if (busy) throw new KuroError('busy');
+          busy = true;
+          try {
+            return json(await operate(input, signal));
+          } finally {
+            busy = false;
+          }
+        } catch (error) {
+          if (signal.aborted) return json({ error: { code: 'cancelled' } }, 408);
+          const failure = issue(error);
+          return json({ error: failure }, failure.code === 'busy' ? 409 : 400);
         }
-      } catch (error) {
-        if (signal.aborted) return json({ error: { code: 'cancelled' } }, 408);
-        const failure = issue(error);
-        return json({ error: failure }, failure.code === 'busy' ? 409 : 400);
-      }
-    },
-  }));
+      },
+    }),
+  );
   ctx.effect(() => () => {
     lifecycle.abort();
     clearPending();

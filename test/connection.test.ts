@@ -15,23 +15,46 @@ function mount(records = new Map<string, string>()) {
   const disposers: (() => void | Promise<void>)[] = [];
   let route: ConnectionRoute | undefined;
   const ctx: HostContext = {
-    effect(setup) { disposers.push(setup()); },
-    connection: { fetch: { register(entry) { route = entry; return () => { route = undefined; }; } } },
+    effect(setup) {
+      disposers.push(setup());
+    },
+    connection: {
+      fetch: {
+        register(entry) {
+          route = entry;
+          return () => {
+            route = undefined;
+          };
+        },
+      },
+    },
     credentials: {
-      async readRecord(key) { return JSON.parse(records.get(key) ?? 'null') ?? undefined; },
-      async modifyRecord(key, edit) { records.set(key, JSON.stringify(edit())); },
-      async deleteRecord(key) { records.delete(key); },
+      async readRecord(key) {
+        return JSON.parse(records.get(key) ?? 'null') ?? undefined;
+      },
+      async modifyRecord(key, edit) {
+        records.set(key, JSON.stringify(edit()));
+      },
+      async deleteRecord(key) {
+        records.delete(key);
+      },
     },
   };
   apply(ctx);
   return {
     records,
-    dispose() { for (const dispose of disposers.reverse()) void dispose(); },
+    dispose() {
+      for (const dispose of disposers.reverse()) void dispose();
+    },
     async call(action: ConnectionRequest['action'], args?: Record<string, unknown>): Promise<ConnectionResponse> {
       assert.ok(route);
-      const response = await route.fetch(new Request(connectionUrl, {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, ...args }),
-      }));
+      const response = await route.fetch(
+        new Request(connectionUrl, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ action, ...args }),
+        }),
+      );
       return response.json();
     },
   };
@@ -43,8 +66,10 @@ function reply(data: unknown, code = 0) {
 
 function daily(body: URLSearchParams, current: number) {
   return {
-    roleId: body.get('roleId'), serverId: body.get('serverId'),
-    energyData: { cur: current, total: 240 }, livenessData: { cur: 60, total: 100 },
+    roleId: body.get('roleId'),
+    serverId: body.get('serverId'),
+    energyData: { cur: current, total: 240 },
+    livenessData: { cur: 60, total: 100 },
     battlePassData: [{ name: '电台', cur: 200, total: 1000 }],
   };
 }
@@ -73,7 +98,7 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
     const headers = new Headers(options.headers);
     assert.equal(url.origin, 'https://api.kurobbs.com');
     switch (url.pathname) {
-      case '/user/getSmsCodeForH5':
+      case '/user/getSmsCodeForH5': {
         smsCalls++;
         device = headers.get('devCode');
         assert.equal(body.get('mobile'), phone);
@@ -81,6 +106,7 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
         assert.ok(payload);
         assert.equal(JSON.parse(payload).captcha_output, proof.captcha_output);
         return Response.json({ success: true });
+      }
       case '/user/sdkLogin':
         assert.equal(body.get('devCode'), device);
         return body.get('code') === '123456' ? reply({ token: 'account-secret' }) : reply(null, 130);
@@ -147,7 +173,10 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
     assert.equal(records.size, 1);
     transient = false;
     expired = true;
-    assert.deepEqual(await plugin.call('refresh'), { connected: false, error: { code: 'login-expired', upstreamCode: 220 } });
+    assert.deepEqual(await plugin.call('refresh'), {
+      connected: false,
+      error: { code: 'login-expired', upstreamCode: 220 },
+    });
     assert.equal(records.size, 0);
     assert.deepEqual(await plugin.call('refresh'), { connected: false });
     assert.deepEqual(unexpected, []);

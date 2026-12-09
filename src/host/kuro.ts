@@ -21,7 +21,12 @@ export class KuroError extends Error {
   }
 }
 
-async function post(path: string, fields: Record<string, string>, headers: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+async function post(
+  path: string,
+  fields: Record<string, string>,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<unknown> {
   try {
     const response = await fetch(new URL(path, ORIGIN), {
       method: 'POST',
@@ -37,15 +42,24 @@ async function post(path: string, fields: Record<string, string>, headers: Recor
     const { code, msg, success } = envelope;
     let { data } = envelope;
     if (typeof data === 'string') {
-      try { data = JSON.parse(data); } catch { /* Keep the provider's scalar data. */ }
+      try {
+        data = JSON.parse(data);
+      } catch {
+        /* Keep the provider's scalar data. */
+      }
     }
-    const upstreamCode = typeof code === 'number' ? code : typeof code === 'string' && /^\d+$/.test(code) ? Number(code) : undefined;
-    if (upstreamCode === 220 || (typeof msg === 'string' && ['重新登录', '登录已过期', '登录已过期，请重新登录'].includes(msg))) {
+    const upstreamCode =
+      typeof code === 'number' ? code : typeof code === 'string' && /^\d+$/.test(code) ? Number(code) : undefined;
+    if (
+      upstreamCode === 220 ||
+      (typeof msg === 'string' && ['重新登录', '登录已过期', '登录已过期，请重新登录'].includes(msg))
+    ) {
       throw new KuroError('login-expired', upstreamCode);
     }
     if (upstreamCode === 10903 || msg === '数据令牌已失效') throw new KuroError('data-expired', upstreamCode);
     if (upstreamCode === 130 || upstreamCode === 132) throw new KuroError('invalid-code', upstreamCode);
-    if (upstreamCode === 270 || asRecord(data)?.geeTest === true) throw new KuroError('upstream-verification', upstreamCode);
+    if (upstreamCode === 270 || asRecord(data)?.geeTest === true)
+      throw new KuroError('upstream-verification', upstreamCode);
     if (typeof msg === 'string' && msg.includes('操作频繁')) throw new KuroError('rate-limit', upstreamCode);
     if (!response.ok || success === false || (success !== true && upstreamCode !== 0 && upstreamCode !== 200)) {
       throw new KuroError('upstream', upstreamCode);
@@ -60,12 +74,20 @@ async function post(path: string, fields: Record<string, string>, headers: Recor
 
 function appHeaders(deviceId: string) {
   return {
-    source: 'ios', devCode: deviceId, version: '3.7.0',
-    'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) KuroGameBox/3.7.0',
+    source: 'ios',
+    devCode: deviceId,
+    version: '3.7.0',
+    'User-Agent':
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) KuroGameBox/3.7.0',
   };
 }
 
-export async function sendSms(phone: string, proof: CaptchaProof, deviceId: string, signal: AbortSignal): Promise<void> {
+export async function sendSms(
+  phone: string,
+  proof: CaptchaProof,
+  deviceId: string,
+  signal: AbortSignal,
+): Promise<void> {
   const geeTestData = JSON.stringify({ ...proof, captcha_id: SMS_CAPTCHA_ID });
   await post('/user/getSmsCodeForH5', { mobile: phone, geeTestData }, { source: 'h5', devCode: deviceId }, signal);
 }
@@ -85,7 +107,13 @@ export async function listRoles({ token, deviceId }: KuroSession, signal: AbortS
     const role = asRecord(value);
     if (!role || String(role.gameId) !== GAME_ID) continue;
     const { serverId, roleId, roleName } = role;
-    if (typeof serverId !== 'string' || !serverId || typeof roleId !== 'string' || !roleId || typeof roleName !== 'string') {
+    if (
+      typeof serverId !== 'string' ||
+      !serverId ||
+      typeof roleId !== 'string' ||
+      !roleId ||
+      typeof roleName !== 'string'
+    ) {
       throw new KuroError('bad-data');
     }
     const id = `${serverId}/${roleId}`;
@@ -94,10 +122,21 @@ export async function listRoles({ token, deviceId }: KuroSession, signal: AbortS
   return [...roles.values()];
 }
 
-export async function requestDataToken({ token, deviceId }: KuroSession, { roleId, serverId }: Role, signal: AbortSignal): Promise<string> {
-  const data = await post('/aki/roleBox/requestToken', { roleId, serverId }, {
-    ...appHeaders(deviceId), token, did: deviceId,
-  }, signal);
+export async function requestDataToken(
+  { token, deviceId }: KuroSession,
+  { roleId, serverId }: Role,
+  signal: AbortSignal,
+): Promise<string> {
+  const data = await post(
+    '/aki/roleBox/requestToken',
+    { roleId, serverId },
+    {
+      ...appHeaders(deviceId),
+      token,
+      did: deviceId,
+    },
+    signal,
+  );
   const accessToken = asRecord(data)?.accessToken;
   if (typeof accessToken !== 'string' || !accessToken) throw new KuroError('bad-data');
   return accessToken;
@@ -105,25 +144,49 @@ export async function requestDataToken({ token, deviceId }: KuroSession, { roleI
 
 function progress(value: unknown): Progress {
   const { cur, total } = asRecord(value) ?? {};
-  if (typeof cur !== 'number' || typeof total !== 'number' || !Number.isFinite(cur) || !Number.isFinite(total) || cur < 0 || total < 0) {
+  if (
+    typeof cur !== 'number' ||
+    typeof total !== 'number' ||
+    !Number.isFinite(cur) ||
+    !Number.isFinite(total) ||
+    cur < 0 ||
+    total < 0
+  ) {
     throw new KuroError('bad-data');
   }
   return { current: cur, total };
 }
 
-export async function readDaily({ token, deviceId, dataToken }: KuroSession, { roleId, serverId }: Role, signal: AbortSignal): Promise<DailyNote> {
-  const data = asRecord(await post('/gamer/widget/game3/refresh', {
-    type: '1', sizeType: '2', gameId: GAME_ID, serverId, roleId,
-  }, { ...appHeaders(deviceId), token, did: deviceId, 'b-at': dataToken ?? '' }, signal));
+export async function readDaily(
+  { token, deviceId, dataToken }: KuroSession,
+  { roleId, serverId }: Role,
+  signal: AbortSignal,
+): Promise<DailyNote> {
+  const data = asRecord(
+    await post(
+      '/gamer/widget/game3/refresh',
+      {
+        type: '1',
+        sizeType: '2',
+        gameId: GAME_ID,
+        serverId,
+        roleId,
+      },
+      { ...appHeaders(deviceId), token, did: deviceId, 'b-at': dataToken ?? '' },
+      signal,
+    ),
+  );
   if (data?.roleId != null && String(data.roleId) !== roleId) throw new KuroError('bad-data');
   if (data?.serverId != null && data.serverId !== serverId) throw new KuroError('bad-data');
   return {
     energy: progress(data?.energyData),
     liveness: progress(data?.livenessData),
-    battlePass: Array.isArray(data?.battlePassData) ? data.battlePassData.map((item: unknown) => {
-      const entry = asRecord(item);
-      return { name: typeof entry?.name === 'string' ? entry.name : '', ...progress(entry) };
-    }) : [],
+    battlePass: Array.isArray(data?.battlePassData)
+      ? data.battlePassData.map((item: unknown) => {
+          const entry = asRecord(item);
+          return { name: typeof entry?.name === 'string' ? entry.name : '', ...progress(entry) };
+        })
+      : [],
     fetchedAt: Date.now(),
   };
 }

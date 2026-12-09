@@ -53,10 +53,14 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.locale.register(namespace, words));
         const t = ctx.locale.bind(namespace);
         const title = () => t('title');
-        ctx.effect(() => ctx.sidebarRightTabs.register({
-          id, kind: 'wuthering-waves', title,
-          guide: [{ id, order: 50, title, description: () => t('daily') }],
-        }));
+        ctx.effect(() =>
+          ctx.sidebarRightTabs.register({
+            id,
+            kind: 'wuthering-waves',
+            title,
+            guide: [{ id, order: 50, title, description: () => t('daily') }],
+          }),
+        );
         ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: id, locale: namespace }, Pane));
       },
     };

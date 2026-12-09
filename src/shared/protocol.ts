@@ -4,7 +4,7 @@ export const PROOF_FIELDS = ['lot_number', 'captcha_output', 'pass_token', 'gen_
 export const MOBILE_NUMBER = /^1[3-9]\d{9}$/;
 export const SMS_CODE = /^\d{6}$/;
 
-export type CaptchaProof = Record<typeof PROOF_FIELDS[number], string>;
+export type CaptchaProof = Record<(typeof PROOF_FIELDS)[number], string>;
 
 export interface Role {
   id: string;
@@ -26,22 +26,35 @@ export interface DailyNote {
 }
 
 export type IssueCode =
-  | 'bad-data' | 'busy' | 'cancelled' | 'data-expired' | 'host-failure' | 'invalid-code'
-  | 'invalid-input' | 'login-expired' | 'network' | 'rate-limit' | 'sms-expired'
-  | 'unknown-role' | 'upstream' | 'upstream-verification';
+  | 'bad-data'
+  | 'busy'
+  | 'cancelled'
+  | 'data-expired'
+  | 'host-failure'
+  | 'invalid-code'
+  | 'invalid-input'
+  | 'login-expired'
+  | 'network'
+  | 'rate-limit'
+  | 'sms-expired'
+  | 'unknown-role'
+  | 'upstream'
+  | 'upstream-verification';
 
 export interface Issue {
   code: IssueCode;
   upstreamCode?: number;
 }
 
-export type ConnectionView = { connected: false; error?: Issue } | {
-  connected: true;
-  roles: Role[];
-  selected?: string;
-  daily?: DailyNote;
-  error?: Issue;
-};
+export type ConnectionView =
+  | { connected: false; error?: Issue }
+  | {
+      connected: true;
+      roles: Role[];
+      selected?: string;
+      daily?: DailyNote;
+      error?: Issue;
+    };
 
 export type ConnectionRequest =
   | { action: 'send-code'; phone: string; proof: CaptchaProof }
