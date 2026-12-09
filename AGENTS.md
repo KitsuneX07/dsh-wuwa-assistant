@@ -8,9 +8,17 @@ For DSH plugin development, packaging, or debugging, consult [`dsh-doc`](.agents
 
 Use TypeScript and TSX for source under `src/`. DSH loads the bundle from `dist/`. Run `npm run build` before testing the local plugin in DSH.
 
+## UI theming
+
+- Style plugin UI with DSH semantic CSS tokens (`--dsw-alias-*`) or inherit those colors. Use tokens for text, surfaces, borders, and interactive states. Keep fixed palette colors in [`character-themes.ts`](src/client/character-themes.ts) and allow artwork to use its own colors.
+- Check [`themes.ts`](src/client/themes.ts) when a color should follow the selected character. Use the mapped token for its semantic role and extend the palette mapping when the component needs a new role that should follow the character.
+- Keep text and controls readable over wallpapers. Use a themed surface where the wallpaper would make contrast depend on the image. Embedded third-party UI uses its own theme unless it exposes a theming API.
+
 ## UI verification
 
 For plugin UI changes, launch DSH Web with the current local bundle loaded in a development profile. Use the available browser tools to exercise the changed flow yourself and confirm the visible result. Report what you verified so the user can also check it in their DSH app.
+
+For new or changed components, test the default theme and at least one built-in character theme in both light and dark mode. Switch between them with the component visible and check text readability, control states, and contrast over the wallpaper when it is visible.
 
 ## Agent skills
 
