@@ -8,6 +8,10 @@ For DSH plugin development, packaging, or debugging, consult [`dsh-doc`](.agents
 
 Use TypeScript and TSX for source under `src/`. DSH loads the bundle from `dist/`. Run `npm run build` before testing the local plugin in DSH.
 
+## UI verification
+
+For plugin UI changes, launch DSH Web with the current local bundle loaded in a development profile. Use the available browser tools to exercise the changed flow yourself and confirm the visible result. Report what you verified so the user can also check it in their DSH app.
+
 ## Agent skills
 
 ### Issue tracker
