@@ -1,0 +1,3 @@
+- insert:
+    - id: ww-plugin
+      name: '@local/ww-plugin'
