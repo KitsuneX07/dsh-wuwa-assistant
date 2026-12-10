@@ -42,7 +42,7 @@ export function createSettings(
 
     const connected = view?.connected ? view : undefined;
     const role = connected?.roles.find(item => item.id === connected.selected);
-    const status = error || view?.error?.code;
+    const status = error ?? view?.error;
     const connectionBusy = busy || Boolean(captcha);
 
     useEffect(() => {
@@ -53,7 +53,7 @@ export function createSettings(
     }, [connected]);
 
     useEffect(() => {
-      if (error === 'sms-expired') setTicket('');
+      if (error?.code === 'sms-expired') setTicket('');
     }, [error]);
 
     useEffect(
@@ -194,8 +194,9 @@ export function createSettings(
           )}
           {status && (
             <p className="ww-alert" role="alert">
-              {t(status)}
-              {view?.error?.upstreamCode != null && ` (${view.error.upstreamCode})`}
+              {t(status.code)}
+              {status.upstreamCode != null && ` (${status.upstreamCode})`}
+              {status.upstreamPath && <code> · {status.upstreamPath}</code>}
             </p>
           )}
         </section>

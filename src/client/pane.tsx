@@ -1,13 +1,20 @@
 import type * as React from 'react';
 import { createAccountCard } from './account-card.tsx';
 import type { ConnectionStore } from './connection.ts';
+import { CHARACTERS_TAB_KIND } from './characters.ts';
 import type { Translate } from './locales.ts';
 import css from './pane.css';
 
 type ReactRuntime = typeof React;
 
+/** The part of the host's tab hook this pane uses. */
+export interface PaneTabInfo {
+  tab: { actions: { openTab(kind: string): void } };
+}
+
 export interface PaneProps {
   t: Translate;
+  useTabInfo(): PaneTabInfo;
 }
 
 /** Sidebar summary: the read-only account card, or where to connect and bind. */
@@ -15,8 +22,9 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
   const { useEffect, useSyncExternalStore } = React;
   const AccountCard = createAccountCard(React);
 
-  return function Pane({ t }: PaneProps) {
+  return function Pane({ t, useTabInfo }: PaneProps) {
     const { view, busy, error } = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
+    const { tab } = useTabInfo();
 
     useEffect(() => {
       connection.ensure();
@@ -24,7 +32,7 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
 
     const connected = view?.connected ? view : undefined;
     const role = connected?.roles.find(item => item.id === connected.selected);
-    const status = error || view?.error?.code;
+    const status = error ?? view?.error;
 
     return (
       <div className="ww-daily" aria-busy={busy}>
@@ -57,10 +65,13 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
         )}
         {status && (
           <p className="ww-alert" role="alert">
-            {t(status)}
-            {view?.error?.upstreamCode != null && ` (${view.error.upstreamCode})`}
+            {t(status.code)}
+            {status.upstreamCode != null && ` (${status.upstreamCode})`}
           </p>
         )}
+        <button type="button" onClick={() => tab.actions.openTab(CHARACTERS_TAB_KIND)}>
+          {t('viewResonators')}
+        </button>
       </div>
     );
   };

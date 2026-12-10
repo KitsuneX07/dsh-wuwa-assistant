@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { asRecord, SMS_CAPTCHA_ID } from '../shared/protocol.ts';
 import type { CaptchaProof, CommunityAccount, DailyNote, IssueCode, Progress, Role } from '../shared/protocol.ts';
 
@@ -13,25 +14,27 @@ export interface KuroSession {
 export class KuroError extends Error {
   readonly code: IssueCode;
   readonly upstreamCode?: number;
+  readonly upstreamPath?: string;
 
-  constructor(code: IssueCode, upstreamCode?: number) {
+  constructor(code: IssueCode, upstreamCode?: number, upstreamPath?: string) {
     super(code);
     this.code = code;
     this.upstreamCode = upstreamCode;
+    this.upstreamPath = upstreamPath;
   }
 }
 
-async function post(
-  path: string,
-  fields: Record<string, string>,
+async function send(
+  url: URL,
+  body: URLSearchParams | undefined,
   headers: Record<string, string>,
   signal: AbortSignal,
 ): Promise<unknown> {
   try {
-    const response = await fetch(new URL(path, ORIGIN), {
+    const response = await fetch(url, {
       method: 'POST',
       headers,
-      body: new URLSearchParams(fields),
+      body,
       redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
     });
@@ -54,7 +57,7 @@ async function post(
       upstreamCode === 220 ||
       (typeof msg === 'string' && ['重新登录', '登录已过期', '登录已过期，请重新登录'].includes(msg))
     ) {
-      throw new KuroError('login-expired', upstreamCode);
+      throw new KuroError('login-expired', upstreamCode, url.pathname);
     }
     if (upstreamCode === 10903 || msg === '数据令牌已失效') throw new KuroError('data-expired', upstreamCode);
     if (upstreamCode === 130 || upstreamCode === 132) throw new KuroError('invalid-code', upstreamCode);
@@ -72,6 +75,43 @@ async function post(
   }
 }
 
+function post(
+  path: string,
+  fields: Record<string, string>,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<unknown> {
+  return send(new URL(path, ORIGIN), new URLSearchParams(fields), headers, signal);
+}
+
+/** Role-box routes read their arguments from the query string, not a form body. */
+function postQuery(
+  path: string,
+  fields: Record<string, string>,
+  headers: Record<string, string>,
+  signal: AbortSignal,
+): Promise<unknown> {
+  const url = new URL(path, ORIGIN);
+  for (const [key, value] of Object.entries(fields)) url.searchParams.set(key, value);
+  return send(url, undefined, headers, signal);
+}
+
+export function httpsUrl(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const url = URL.parse(value);
+  if (
+    url?.protocol === 'https:' &&
+    !url.username &&
+    !url.password &&
+    (url.hostname === 'kurobbs.com' || url.hostname.endsWith('.kurobbs.com'))
+  ) {
+    return url.href;
+  }
+}
+
+const GAME_BOX_UA =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko)  KuroGameBox/3.0.3';
+
 function appHeaders(deviceId: string) {
   return {
     source: 'ios',
@@ -80,6 +120,36 @@ function appHeaders(deviceId: string) {
     'User-Agent':
       'Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) KuroGameBox/3.7.0',
   };
+}
+
+let publicIp = '';
+/** The role-box client identifies itself with "<public IP>, <UA>", falling back to a random devCode. */
+async function akiDevCode(): Promise<string> {
+  if (!publicIp) {
+    try {
+      const response = await fetch(new URL('https://event.kurobbs.com/event/ip'), {
+        signal: AbortSignal.timeout(4000),
+      });
+      const text = (await response.text()).trim();
+      if (/^[0-9a-fA-F.:]+$/.test(text)) publicIp = text;
+    } catch {
+      // A failed lookup only costs the fingerprint, never the request.
+    }
+  }
+  return publicIp ? `${publicIp}, ${GAME_BOX_UA}` : randomUUID().replace(/-/g, '').toUpperCase();
+}
+
+/** Role-box routes carry the device id and data token; the account token makes them fail. */
+function akiHeaders(did: string, dataToken: string): Promise<Record<string, string>> {
+  return akiDevCode().then(devCode => ({
+    source: 'ios',
+    did,
+    'b-at': dataToken,
+    devCode,
+    accept: 'application/json, text/plain, */*',
+    'accept-language': 'zh-CN,zh;q=0.9',
+    'User-Agent': GAME_BOX_UA,
+  }));
 }
 
 export async function sendSms(
@@ -101,10 +171,8 @@ function communityAccount(data: Record<string, unknown> | undefined): CommunityA
   const id = communityId(data?.userId);
   if (!id) return;
   const account: CommunityAccount = { id };
-  const url = typeof data?.headUrl === 'string' ? URL.parse(data.headUrl) : null;
-  if (url?.protocol === 'https:' && url.hostname.endsWith('.kurobbs.com') && !url.username && !url.password) {
-    account.avatarUrl = url.href;
-  }
+  const avatarUrl = httpsUrl(data?.headUrl);
+  if (avatarUrl) account.avatarUrl = avatarUrl;
   return account;
 }
 
@@ -177,11 +245,7 @@ export async function requestDataToken(
   const data = await post(
     '/aki/roleBox/requestToken',
     { roleId, serverId },
-    {
-      ...appHeaders(deviceId),
-      token,
-      did: deviceId,
-    },
+    { ...appHeaders(deviceId), token, did: deviceId },
     signal,
   );
   const accessToken = asRecord(data)?.accessToken;
@@ -202,6 +266,57 @@ function progress(value: unknown): Progress {
     throw new KuroError('bad-data');
   }
   return { current: cur, total };
+}
+
+function roleBoxHeaders({ deviceId, dataToken }: KuroSession): Promise<Record<string, string>> {
+  return akiHeaders(deviceId, dataToken ?? '');
+}
+
+export async function fetchCharacterList(
+  session: KuroSession,
+  { roleId, serverId }: Role,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>[]> {
+  const data = asRecord(
+    await postQuery(
+      '/aki/roleBox/akiBox/roleData',
+      { gameId: GAME_ID, serverId, roleId },
+      await roleBoxHeaders(session),
+      signal,
+    ),
+  );
+  const list = data?.roleList;
+  if (!Array.isArray(list)) throw new KuroError('bad-data');
+  return list.map(value => {
+    const entry = asRecord(value);
+    if (!entry) throw new KuroError('bad-data');
+    return entry;
+  });
+}
+
+export async function fetchCharacterDetail(
+  session: KuroSession,
+  { roleId, serverId }: Role,
+  characterId: string,
+  signal: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const data = asRecord(
+    await postQuery(
+      '/aki/roleBox/akiBox/getRoleDetail',
+      {
+        gameId: GAME_ID,
+        serverId,
+        roleId,
+        id: characterId,
+        channelId: '19',
+        countryCode: '1',
+      },
+      await roleBoxHeaders(session),
+      signal,
+    ),
+  );
+  if (!data) throw new KuroError('bad-data');
+  return data;
 }
 
 export async function readDaily(

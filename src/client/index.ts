@@ -1,4 +1,6 @@
 import type * as React from 'react';
+import { createCharacterList } from './character-list.tsx';
+import { CHARACTERS_TAB_ID, CHARACTERS_TAB_KIND, createCharacters } from './characters.ts';
 import { createConnection } from './connection.ts';
 import { createPane } from './pane.tsx';
 import { words } from './locales.ts';
@@ -22,7 +24,7 @@ interface ClientContext {
       id: string;
       kind: string;
       title: () => string;
-      guide: { id: string; order: number; title: () => string; description: () => string }[];
+      guide?: { id: string; order: number; title: () => string; description: () => string }[];
     }): Dispose;
   };
   slots: {
@@ -70,8 +72,11 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'sidebarRightTabs', 'locale', 'theme'],
       apply(ctx) {
         const theme = createThemeStore(ctx.theme);
+        const characters = createCharacters(connection);
+        const CharacterList = createCharacterList(React, characters);
         ctx.effect(() => theme.dispose);
         ctx.effect(() => connection.dispose);
+        ctx.effect(() => characters.dispose);
         const ShellWallpaper = createShellWallpaper(React, theme);
         const Settings = createSettings(React, connection, theme);
         ctx.effect(() => ctx.locale.register(namespace, words));
@@ -88,6 +93,22 @@ window.__ModuleLoader__.load({
         ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: id, locale: namespace }, Pane));
         ctx.slots.inject('sidebar.right.pane.tab.title', () =>
           ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: id, locale: namespace }, () => t('title')),
+        );
+        // The resonator list opens from the daily pane; it stays off the guide so no guide description is lost.
+        ctx.effect(() =>
+          ctx.sidebarRightTabs.register({
+            id: CHARACTERS_TAB_ID,
+            kind: CHARACTERS_TAB_KIND,
+            title: () => t('charactersTitle'),
+          }),
+        );
+        ctx.slots.inject(slot, () =>
+          ctx.slots.register({ name: slot, key: CHARACTERS_TAB_ID, locale: namespace }, CharacterList),
+        );
+        ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+          ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: CHARACTERS_TAB_ID, locale: namespace }, () =>
+            t('charactersTitle'),
+          ),
         );
         ctx.slots.inject(shellSlot, () => ctx.slots.register({ name: shellSlot, id: namespace }, ShellWallpaper));
         ctx.slots.inject(settingsSlot, () =>

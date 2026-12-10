@@ -6,7 +6,7 @@ import type { TextKey } from './locales.ts';
 export interface ConnectionState {
   view: ConnectionView | null;
   busy: boolean;
-  error?: TextKey;
+  error?: { code: TextKey; upstreamCode?: number; upstreamPath?: string };
 }
 
 export interface RunResult {
@@ -24,7 +24,7 @@ export interface ConnectionStore {
 
 type TransportWindow = Window & { __DSH_TRANSPORT__?: { fetch?: typeof fetch } };
 
-async function callHost(payload: ConnectionRequest, signal: AbortSignal): Promise<ConnectionView | SmsTicket> {
+async function callHost(payload: ConnectionRequest, signal: AbortSignal): Promise<ConnectionResponse> {
   const transport = (window as TransportWindow).__DSH_TRANSPORT__;
   const path = API_PATH.slice(1);
   const options = {
@@ -35,8 +35,12 @@ async function callHost(payload: ConnectionRequest, signal: AbortSignal): Promis
   };
   const response = await (transport?.fetch ? transport.fetch(path, options) : fetch(path, options));
   const value: ConnectionResponse = await response.json();
-  if (response.ok && ('connected' in value || 'ticket' in value)) return value;
-  throw new Error('error' in value ? (value.error?.code ?? 'transport') : 'transport');
+  if ('connected' in value || 'ticket' in value) {
+    if (response.ok) return value;
+  } else if (value.error && isTextKey(value.error.code)) {
+    return value;
+  }
+  throw new Error('transport');
 }
 
 /** Shared connection state for the sidebar pane and the settings section. */
@@ -64,6 +68,10 @@ export function createConnection(): ConnectionStore {
         publish({ ...state, busy: false });
         return { ticket: next };
       }
+      if (!('connected' in next)) {
+        publish({ ...state, busy: false, error: next.error });
+        return {};
+      }
       const previous = state.view;
       const view =
         request.action === 'refresh' &&
@@ -75,10 +83,9 @@ export function createConnection(): ConnectionStore {
           : next;
       publish({ view, busy: false });
       return {};
-    } catch (failure) {
+    } catch {
       if (controller.signal.aborted || disposed) return {};
-      const reason = failure instanceof Error ? failure.message : 'transport';
-      publish({ ...state, busy: false, error: isTextKey(reason) ? reason : 'transport' });
+      publish({ ...state, busy: false, error: { code: 'transport' } });
       return {};
     } finally {
       if (active === controller) active = null;

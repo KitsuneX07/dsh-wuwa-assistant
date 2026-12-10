@@ -9,7 +9,7 @@
     "format": "biome format --write",
     "check:style": "biome ci",
     "build": "npm run check && esbuild src/host/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/host.js && esbuild src/client/index.ts --bundle --platform=browser --format=iife --target=es2022 --loader:.css=text --loader:.webp=dataurl --outfile=dist/client.js",
-    "test": "node --test test/connection.test.ts",
+    "test": "node --test test/connection.test.ts test/characters.test.ts",
     "prepare": "husky",
     "prepack": "npm run build"
   },

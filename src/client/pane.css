@@ -46,3 +46,7 @@
 }
 .ww-daily button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .ww-daily button:disabled { cursor: default; opacity: .5; }
+.ww-daily button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}

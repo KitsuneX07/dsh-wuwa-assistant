@@ -1,4 +1,5 @@
 export const API_PATH = '/api/ww-plugin/connection';
+export const CHARACTERS_PATH = '/api/ww-plugin/characters';
 export const SMS_CAPTCHA_ID = 'ec4aa4174277d822d73f2442a165a2cd';
 export const PROOF_FIELDS = ['lot_number', 'captcha_output', 'pass_token', 'gen_time'] as const;
 export const MOBILE_NUMBER = /^1[3-9]\d{9}$/;
@@ -37,6 +38,7 @@ export type IssueCode =
   | 'invalid-code'
   | 'invalid-input'
   | 'login-expired'
+  | 'not-loaded'
   | 'network'
   | 'rate-limit'
   | 'sms-expired'
@@ -47,7 +49,120 @@ export type IssueCode =
 export interface Issue {
   code: IssueCode;
   upstreamCode?: number;
+  upstreamPath?: string;
 }
+
+export interface CharacterStat {
+  name: string;
+  value: string;
+  iconUrl?: string;
+  valid?: boolean;
+}
+
+export interface CharacterAttribute extends CharacterStat {
+  id?: number;
+  sort?: number;
+}
+
+export interface CharacterWeapon {
+  id: number;
+  name: string;
+  typeId: number;
+  starLevel: number;
+  level: number;
+  breach?: number;
+  resonanceLevel?: number;
+  iconUrl?: string;
+  effectName?: string;
+  effectDescription?: string;
+  mainStats: CharacterStat[];
+}
+
+export interface CharacterSkill {
+  id?: number;
+  type: string;
+  name: string;
+  level: number;
+  iconUrl?: string;
+}
+
+export interface CharacterChain {
+  order: number;
+  name: string;
+  description?: string;
+  iconUrl?: string;
+  unlocked: boolean;
+}
+
+export interface CharacterSonata {
+  id: number;
+  name: string;
+  iconUrl?: string;
+  pieces: number;
+}
+
+export interface CharacterEcho {
+  id: number;
+  name: string;
+  iconUrl?: string;
+  cost: number;
+  quality: number;
+  level: number;
+  skillDescription?: string;
+  sonata?: CharacterSonata;
+  mainStats: CharacterStat[];
+  subStats: CharacterStat[];
+}
+
+export interface CharacterEchoes {
+  cost: number;
+  stats: CharacterStat[];
+  items: CharacterEcho[];
+}
+
+/** An owned in-game resonator, distinct from a KuroBBS-bound game role. */
+export interface Character {
+  id: number;
+  name: string;
+  level: number;
+  breach?: number;
+  starLevel: number;
+  element: { id: number; name: string };
+  weaponType: { id: number; name: string };
+  iconUrl?: string;
+  portraitUrl?: string;
+  chainUnlocked: number;
+  totalSkillLevel?: number;
+  attributes: CharacterAttribute[];
+  weapon?: CharacterWeapon;
+  skills: CharacterSkill[];
+  chains: CharacterChain[];
+  echoes: CharacterEchoes;
+}
+
+export interface CharacterFailure {
+  id: number;
+  name: string;
+  level?: number;
+  portraitUrl?: string;
+  error: Issue;
+}
+
+export interface CharactersView {
+  connected: true;
+  roles: Role[];
+  selected?: string;
+  /** Owned resonator ids in roster order, so rows keep their place across partial updates. */
+  order: number[];
+  characters: Character[];
+  failures: CharacterFailure[];
+  fetchedAt?: number;
+  error?: Issue;
+}
+
+/** `list` reads the roster only; `update` fetches details, for every row or the given ids. */
+export type CharactersRequest = { action: 'list' } | { action: 'update'; ids?: number[] };
+export type CharactersResponse = CharactersView | { connected: false; error?: Issue } | { error: Issue };
 
 export type ConnectionView =
   | { connected: false; error?: Issue }

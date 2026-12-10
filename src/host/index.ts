@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { API_PATH, asRecord, MOBILE_NUMBER, PROOF_FIELDS, SMS_CODE } from '../shared/protocol.ts';
+import { API_PATH, asRecord, CHARACTERS_PATH, MOBILE_NUMBER, PROOF_FIELDS, SMS_CODE } from '../shared/protocol.ts';
 import type {
   CaptchaProof,
+  CharactersResponse,
   CommunityAccount,
   ConnectionResponse,
   ConnectionView,
@@ -9,6 +10,8 @@ import type {
   Issue,
   Role,
 } from '../shared/protocol.ts';
+import { readDetails, readRoster } from './characters.ts';
+import type { CharacterCollection } from './characters.ts';
 import { KuroError, listRoles, readAccount, readDaily, requestDataToken, sendSms, signIn } from './kuro.ts';
 import type { KuroSession } from './kuro.ts';
 
@@ -53,7 +56,7 @@ export interface HostContext {
   };
 }
 
-function json(value: ConnectionResponse, status = 200): Response {
+function json(value: ConnectionResponse | CharactersResponse, status = 200): Response {
   return Response.json(value, { status, headers: { 'cache-control': 'no-store' } });
 }
 
@@ -99,7 +102,9 @@ function captchaProof(input: unknown): CaptchaProof {
 }
 
 function issue(error: unknown): Issue {
-  return error instanceof KuroError ? { code: error.code, upstreamCode: error.upstreamCode } : { code: 'host-failure' };
+  if (!(error instanceof KuroError)) return { code: 'host-failure' };
+  const { code, upstreamCode, upstreamPath } = error;
+  return { code, upstreamCode, upstreamPath };
 }
 
 export function apply(ctx: HostContext): void {
@@ -108,6 +113,7 @@ export function apply(ctx: HostContext): void {
   let expiryTimer: NodeJS.Timeout | undefined;
   let lastSmsAt = Number.NEGATIVE_INFINITY;
   let busy = false;
+  let charactersBusy = false;
 
   function clearPending() {
     clearTimeout(expiryTimer);
@@ -197,6 +203,71 @@ export function apply(ctx: HostContext): void {
     }
   }
 
+  async function charactersView(
+    action: 'list' | 'update',
+    ids: number[] | undefined,
+    signal: AbortSignal,
+  ): Promise<CharactersResponse> {
+    let grant = await currentGrant();
+    if (!grant) return DISCONNECTED;
+    try {
+      const roles = grant.roles?.length ? grant.roles : await listRoles(grant, signal);
+      const previousSelected = grant.selected;
+      const role = roles.find(item => item.id === previousSelected) ?? (roles.length === 1 ? roles[0] : undefined);
+      if (grant.roles !== roles || grant.selected !== role?.id) {
+        const next: Grant = { ...grant, roles };
+        if (role) next.selected = role.id;
+        else delete next.selected;
+        if (next.selected !== previousSelected) delete next.dataToken;
+        grant = next;
+        await store(grant, signal);
+      }
+      if (!role) return { connected: true, roles, order: [], characters: [], failures: [] };
+      if (!grant.dataToken) {
+        grant = { ...grant, dataToken: await requestDataToken(grant, role, signal) };
+        await store(grant, signal);
+      }
+      // A detail run only starts when the user asks for it; opening the list reads the roster alone.
+      const collect = (session: Grant) =>
+        action === 'list' ? readRoster(session, role, signal) : readDetails(session, role, ids, signal);
+      let session: Grant = grant;
+      let result: CharacterCollection;
+      try {
+        result = await collect(session);
+      } catch (error) {
+        if (!(error instanceof KuroError) || error.code !== 'data-expired') throw error;
+        session = { ...session, dataToken: await requestDataToken(session, role, signal) };
+        await store(session, signal);
+        grant = session;
+        result = await collect(session);
+      }
+      return {
+        connected: true,
+        roles,
+        selected: role.id,
+        order: result.order,
+        characters: result.characters,
+        failures: result.failures,
+        fetchedAt: Date.now(),
+      };
+    } catch (error) {
+      signal.throwIfAborted();
+      if (error instanceof KuroError && error.code === 'login-expired') {
+        await ctx.credentials.deleteRecord(RECORD);
+        return { ...DISCONNECTED, error: issue(error) };
+      }
+      return {
+        connected: true,
+        roles: grant.roles ?? [],
+        selected: grant.selected,
+        order: [],
+        characters: [],
+        failures: [],
+        error: issue(error),
+      };
+    }
+  }
+
   async function operate(input: Record<string, unknown>, signal: AbortSignal): Promise<ConnectionResponse> {
     switch (input.action) {
       case 'send-code': {
@@ -256,6 +327,40 @@ export function apply(ctx: HostContext): void {
             return json(await operate(input, signal));
           } finally {
             busy = false;
+          }
+        } catch (error) {
+          if (signal.aborted) return json({ error: { code: 'cancelled' } }, 408);
+          const failure = issue(error);
+          return json({ error: failure }, failure.code === 'busy' ? 409 : 400);
+        }
+      },
+    }),
+  );
+  ctx.effect(() =>
+    ctx.connection.fetch.register({
+      path: CHARACTERS_PATH,
+      methods: ['POST'],
+      requestBody: 'streaming',
+      async fetch(request) {
+        const signal = AbortSignal.any([request.signal, lifecycle.signal]);
+        try {
+          const input = await readInput(request);
+          signal.throwIfAborted();
+          const action = input.action;
+          if (action !== 'list' && action !== 'update') throw new KuroError('invalid-input');
+          let ids: number[] | undefined;
+          if (action === 'update' && input.ids !== undefined) {
+            if (!Array.isArray(input.ids) || input.ids.some(id => typeof id !== 'number' || !Number.isInteger(id))) {
+              throw new KuroError('invalid-input');
+            }
+            ids = input.ids as number[];
+          }
+          if (charactersBusy) throw new KuroError('busy');
+          charactersBusy = true;
+          try {
+            return json(await charactersView(action, ids, signal));
+          } finally {
+            charactersBusy = false;
           }
         } catch (error) {
           if (signal.aborted) return json({ error: { code: 'cancelled' } }, 408);

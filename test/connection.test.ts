@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { createConnection } from '../src/client/connection.ts';
 import { apply } from '../src/host/index.ts';
 import type { ConnectionRoute, HostContext } from '../src/host/index.ts';
 import { API_PATH } from '../src/shared/protocol.ts';
@@ -23,7 +24,7 @@ function storable(record: unknown, path = 'payload'): void {
 
 function mount(records = new Map<string, string>()) {
   const disposers: (() => void | Promise<void>)[] = [];
-  let route: ConnectionRoute | undefined;
+  const routes = new Map<string, ConnectionRoute>();
   const ctx: HostContext = {
     effect(setup) {
       disposers.push(setup());
@@ -31,9 +32,9 @@ function mount(records = new Map<string, string>()) {
     connection: {
       fetch: {
         register(entry) {
-          route = entry;
+          routes.set(entry.path, entry);
           return () => {
-            route = undefined;
+            routes.delete(entry.path);
           };
         },
       },
@@ -59,6 +60,7 @@ function mount(records = new Map<string, string>()) {
       for (const dispose of disposers.reverse()) void dispose();
     },
     async call(action: ConnectionRequest['action'], args?: Record<string, unknown>): Promise<ConnectionResponse> {
+      const route = routes.get(API_PATH);
       assert.ok(route);
       const response = await route.fetch(
         new Request(connectionUrl, {
@@ -112,7 +114,9 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
     switch (url.pathname) {
       case '/user/getSmsCodeForH5': {
         smsCalls++;
+        assert.equal(headers.get('source'), 'h5');
         device = headers.get('devCode');
+        assert.match(device ?? '', /^[0-9A-F-]{36}$/);
         assert.equal(body.get('mobile'), phone);
         const payload = body.get('geeTestData');
         assert.ok(payload);
@@ -120,7 +124,11 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
         return Response.json({ success: true });
       }
       case '/user/sdkLogin':
+        assert.equal(headers.get('source'), 'ios');
+        assert.equal(headers.get('version'), '3.7.0');
+        assert.equal(headers.get('devCode'), device);
         assert.equal(body.get('devCode'), device);
+        if (body.get('code') === '222222') return reply(null, 220);
         return body.get('code') === '123456'
           ? reply({
               token: 'account-secret',
@@ -131,15 +139,19 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
           : reply(null, 130);
       case '/gamer/role/list':
         assert.equal(headers.get('token'), 'account-secret');
+        assert.equal(headers.get('source'), 'ios');
+        assert.equal(headers.get('devCode'), device);
         return reply([role, other, { gameId: 2 }]);
       case '/aki/roleBox/requestToken':
         assert.equal(headers.get('token'), 'account-secret');
         assert.equal(headers.get('did'), device);
+        assert.equal(headers.get('devCode'), device);
         accessCalls++;
         return reply({ accessToken: `data-secret-${accessCalls}` });
       case '/gamer/widget/game3/refresh':
         assert.equal(headers.get('token'), 'account-secret');
         assert.equal(headers.get('did'), device);
+        assert.equal(headers.get('devCode'), device);
         assert.equal(body.get('serverId'), other.serverId);
         if (transient) throw new TypeError('offline');
         if (expired) return reply(null, 220);
@@ -162,6 +174,10 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
     assert.equal(errorCode(await plugin.call('send-code', { phone, proof })), 'rate-limit');
     assert.equal(errorCode(await plugin.call('sign-in', { ticket: 'wrong', code: '123456' })), 'sms-expired');
     assert.equal(errorCode(await plugin.call('sign-in', { ticket, code: '111111' })), 'invalid-code');
+    assert.deepEqual(await plugin.call('sign-in', { ticket, code: '222222' }), {
+      error: { code: 'login-expired', upstreamCode: 220, upstreamPath: '/user/sdkLogin' },
+    });
+    assert.equal(plugin.records.size, 0);
     const signedIn = await plugin.call('sign-in', { ticket, code: '123456' });
     assert.ok('connected' in signedIn && signedIn.connected);
     assert.equal(signedIn.roles.length, 2);
@@ -198,7 +214,7 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
     expired = true;
     assert.deepEqual(await plugin.call('refresh'), {
       connected: false,
-      error: { code: 'login-expired', upstreamCode: 220 },
+      error: { code: 'login-expired', upstreamCode: 220, upstreamPath: '/gamer/widget/game3/refresh' },
     });
     assert.equal(records.size, 0);
     assert.deepEqual(await plugin.call('refresh'), { connected: false });
@@ -206,6 +222,68 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
   } finally {
     plugin.dispose();
   }
+});
+
+await test('identifies a data token rejection during post-login initialization', async t => {
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
+    assert.ok(url instanceof URL);
+    switch (url.pathname) {
+      case '/user/getSmsCodeForH5':
+        return reply(null);
+      case '/user/sdkLogin':
+        return reply({ token: 'account-secret' });
+      case '/gamer/role/list':
+        return reply([role]);
+      case '/aki/roleBox/requestToken':
+        return reply(null, 220);
+      default:
+        throw new Error(`unexpected ${url.pathname}`);
+    }
+  });
+  const plugin = mount();
+  try {
+    const sent = await plugin.call('send-code', { phone, proof });
+    assert.ok('ticket' in sent);
+    assert.deepEqual(await plugin.call('sign-in', { ticket: sent.ticket, code: '123456' }), {
+      connected: false,
+      error: { code: 'login-expired', upstreamCode: 220, upstreamPath: '/aki/roleBox/requestToken' },
+    });
+  } finally {
+    plugin.dispose();
+  }
+});
+
+await test('keeps a failed SMS submission separate from an earlier session error', async t => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+  t.mock.method(globalThis, 'fetch', async (_url: unknown, options: RequestInit) => {
+    const request: ConnectionRequest = JSON.parse(String(options.body));
+    if (request.action === 'refresh') {
+      return Response.json({
+        connected: false,
+        error: { code: 'login-expired', upstreamCode: 220, upstreamPath: '/gamer/widget/game3/refresh' },
+      });
+    }
+    assert.equal(request.action, 'sign-in');
+    const error =
+      request.ticket === 'expired'
+        ? { code: 'sms-expired' }
+        : { code: 'login-expired', upstreamCode: 220, upstreamPath: '/user/sdkLogin' };
+    return Response.json({ error }, { status: 400 });
+  });
+  const connection = createConnection();
+  t.after(() => connection.dispose());
+  await connection.run({ action: 'refresh' });
+  await connection.run({ action: 'sign-in', ticket: 'expired', code: '123456' });
+  assert.deepEqual(connection.getSnapshot().error, { code: 'sms-expired' });
+  await connection.run({ action: 'sign-in', ticket: 'valid', code: '123456' });
+  assert.deepEqual(connection.getSnapshot().error, {
+    code: 'login-expired',
+    upstreamCode: 220,
+    upstreamPath: '/user/sdkLogin',
+  });
 });
 
 await test('can disconnect an account with no linked character', async t => {
@@ -246,16 +324,21 @@ await test('backfills a legacy session without SMS and continues to show metrics
   ]);
   const profileCalls: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
-    assert.ok(url instanceof URL && options?.body instanceof URLSearchParams);
-    assert.equal(new Headers(options.headers).get('token'), token);
+    assert.ok(url instanceof URL);
+    assert.ok(options?.body instanceof URLSearchParams);
+    const headers = new Headers(options.headers);
     if (url.pathname === '/user/mineV2') {
+      assert.equal(headers.get('token'), token);
+      assert.equal(headers.get('source'), 'ios');
+      assert.equal(headers.get('devCode'), 'device');
       assert.equal(options.body.get('otherUserId'), '808642915');
       profileCalls.push('profile');
       if (profileCalls.length === 1) throw new TypeError('profile unavailable');
       return reply({ mine: { userId: '808642915', userName: '今州旅人', headUrl: 'https://untrusted.example/a' } });
     }
     assert.equal(url.pathname, '/gamer/widget/game3/refresh');
-    assert.equal(new Headers(options.headers).get('b-at'), 'data-access');
+    assert.equal(headers.get('token'), token);
+    assert.equal(headers.get('b-at'), 'data-access');
     return reply(daily(options.body, 48));
   });
 
@@ -279,7 +362,8 @@ await test('backfills a legacy session without SMS and continues to show metrics
 await test('fetches the avatar when the sign-in response omits it, once', async t => {
   let profileCalls = 0;
   t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
-    assert.ok(url instanceof URL && options?.body instanceof URLSearchParams);
+    assert.ok(url instanceof URL);
+    assert.ok(options?.body instanceof URLSearchParams);
     switch (url.pathname) {
       case '/user/getSmsCodeForH5':
         return Response.json({ success: true });
