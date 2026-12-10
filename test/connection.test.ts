@@ -224,6 +224,57 @@ await test('validates SMS and the selected role, resumes without SMS, rotates da
   }
 });
 
+await test('connects with a pasted token and refuses a dead one without storing it', async t => {
+  const payload = Buffer.from(JSON.stringify({ userId: '808642915' })).toString('base64url');
+  const token = `header.${payload}.signature`;
+  const paths: string[] = [];
+  const devices: (string | null)[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    assert.ok(url instanceof URL);
+    assert.ok(options?.body instanceof URLSearchParams);
+    const headers = new Headers(options.headers);
+    paths.push(url.pathname);
+    switch (url.pathname) {
+      case '/gamer/role/list':
+        devices.push(headers.get('devCode'));
+        return headers.get('token') === token ? reply([role]) : reply(null, 220);
+      case '/user/mineV2':
+        assert.equal(headers.get('token'), token);
+        return reply({ mine: { userId: '808642915' } });
+      case '/aki/roleBox/requestToken':
+        devices.push(headers.get('did'));
+        return reply({ accessToken: 'data-secret' });
+      case '/gamer/widget/game3/refresh':
+        return reply(daily(options.body, 40));
+      default:
+        throw new Error(`unexpected ${url.pathname}`);
+    }
+  });
+
+  const plugin = mount();
+  try {
+    assert.equal(errorCode(await plugin.call('token-login', { token: '  \u200b ' })), 'invalid-input');
+    assert.equal(errorCode(await plugin.call('token-login', { token: 'Bearer stale-token' })), 'invalid-token');
+    assert.equal(plugin.records.size, 0);
+    const connected = await plugin.call('token-login', { token: `零宽\u200b token="${token}" ` });
+    assert.ok('connected' in connected && connected.connected);
+    assert.deepEqual(
+      connected.roles.map(item => item.id),
+      [`${role.serverId}/${role.roleId}`],
+    );
+    assert.deepEqual(connected.account, { id: '808642915' });
+    assert.equal(note(connected).energy.current, 40);
+    assert.equal(paths.includes('/user/sdkLogin'), false);
+    assert.doesNotMatch(JSON.stringify(connected), /signature|data-secret/);
+    assert.equal(plugin.records.size, 1);
+    // The session gets a fresh device id, sent as both devCode and did.
+    assert.match(devices[1] ?? '', /^[0-9A-F-]{36}$/);
+    assert.equal(devices[2], devices[1]);
+  } finally {
+    plugin.dispose();
+  }
+});
+
 await test('identifies a data token rejection during post-login initialization', async t => {
   t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
     assert.ok(url instanceof URL);

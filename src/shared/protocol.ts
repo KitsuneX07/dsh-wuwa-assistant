@@ -37,6 +37,7 @@ export type IssueCode =
   | 'host-failure'
   | 'invalid-code'
   | 'invalid-input'
+  | 'invalid-token'
   | 'login-expired'
   | 'not-loaded'
   | 'network'
@@ -178,6 +179,7 @@ export type ConnectionView =
 export type ConnectionRequest =
   | { action: 'send-code'; phone: string; proof: CaptchaProof }
   | { action: 'sign-in'; ticket: string; code: string }
+  | { action: 'token-login'; token: string }
   | { action: 'select-role'; role: string }
   | { action: 'refresh' | 'disconnect' };
 

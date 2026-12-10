@@ -191,6 +191,23 @@ export async function signIn(
   return account ? { token, account } : { token };
 }
 
+const TOKEN_RUN = /[A-Za-z0-9._~+/=-]+/g;
+const KEYED_TOKEN = /token["'\]\s]*[:=]\s*["']?([^"'\s,}]+)/i;
+const INVISIBLE = /[\u200b-\u200d\ufeff]/g;
+
+/**
+ * Extracts the token from whatever the user pasted: a bare token, `token=…`, `token: …`, a JSON snippet,
+ * or `Bearer …`. Takes the longest run of token characters so key names and surrounding prose drop out.
+ */
+export function normalizeToken(raw: string): string {
+  const text = raw.replace(INVISIBLE, '').trim();
+  if (!text) return '';
+  const candidate = (KEYED_TOKEN.exec(text)?.[1] ?? text).replace(/^bearer\s+/i, '').trim();
+  let longest = '';
+  for (const run of candidate.match(TOKEN_RUN) ?? []) if (run.length > longest.length) longest = run;
+  return longest;
+}
+
 function tokenAccountId(token: string): string | undefined {
   const payload = token.split('.')[1];
   if (!payload) return;

@@ -12,7 +12,16 @@ import type {
 } from '../shared/protocol.ts';
 import { readDetails, readRoster } from './characters.ts';
 import type { CharacterCollection } from './characters.ts';
-import { KuroError, listRoles, readAccount, readDaily, requestDataToken, sendSms, signIn } from './kuro.ts';
+import {
+  KuroError,
+  listRoles,
+  normalizeToken,
+  readAccount,
+  readDaily,
+  requestDataToken,
+  sendSms,
+  signIn,
+} from './kuro.ts';
 import type { KuroSession } from './kuro.ts';
 
 export const inject = ['connection', 'credentials'];
@@ -296,6 +305,26 @@ export function apply(ctx: HostContext): void {
         };
         await store(grant, signal);
         return refresh(grant, signal);
+      }
+      case 'token-login': {
+        if (typeof input.token !== 'string') throw new KuroError('invalid-input');
+        const token = normalizeToken(input.token);
+        if (!token) throw new KuroError('invalid-input');
+        const grant: Grant = { token, deviceId: randomUUID().toUpperCase() };
+        // Probe before storing, so a dead token never replaces a working session.
+        let roles: Role[];
+        try {
+          roles = await listRoles(grant, signal);
+        } catch (error) {
+          if (error instanceof KuroError && error.code === 'login-expired') {
+            throw new KuroError('invalid-token', error.upstreamCode, error.upstreamPath);
+          }
+          throw error;
+        }
+        const session: Grant = { ...grant, roles };
+        await store(session, signal);
+        clearPending();
+        return refresh(session, signal);
       }
       case 'refresh':
         return refresh(await currentGrant(), signal);

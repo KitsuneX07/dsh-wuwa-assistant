@@ -34,6 +34,7 @@
 
 .ww-settings input,
 .ww-settings select,
+.ww-settings textarea,
 .ww-settings button {
   font: inherit;
   min-width: 0;
@@ -49,6 +50,7 @@
   background: var(--dsw-alias-bg-module-platform);
   color: var(--dsw-alias-label-primary);
 }
+.ww-settings textarea { resize: vertical; }
 
 .ww-settings button { cursor: pointer; }
 .ww-settings button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }

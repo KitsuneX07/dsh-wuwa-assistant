@@ -32,6 +32,8 @@ export function createSettings(
     const [phone, setPhone] = useState('');
     const [code, setCode] = useState('');
     const [ticket, setTicket] = useState('');
+    const [method, setMethod] = useState<'sms' | 'token'>('sms');
+    const [token, setToken] = useState('');
     const [waiting, setWaiting] = useState(false);
     const [captcha, setCaptcha] = useState<((result: VerificationResult) => void) | null>(null);
     const resend = useRef<number | undefined>(undefined);
@@ -50,6 +52,7 @@ export function createSettings(
       setPhone('');
       setCode('');
       setTicket('');
+      setToken('');
     }, [connected]);
 
     useEffect(() => {
@@ -90,60 +93,100 @@ export function createSettings(
             <form
               onSubmit={event => {
                 event.preventDefault();
-                if (ticket && SMS_CODE.test(code) && !captcha) {
+                if (connectionBusy) return;
+                if (method === 'token') {
+                  if (token.trim()) void connection.run({ action: 'token-login', token });
+                } else if (ticket && SMS_CODE.test(code) && !captcha) {
                   void connection.run({ action: 'sign-in', ticket, code });
                 }
               }}
             >
-              <p className="ww-secondary">{t('consent')}</p>
               <label>
-                {t('phone')}
-                <input
-                  name="mobile"
-                  type="tel"
-                  inputMode="numeric"
-                  autoComplete="tel-national"
-                  maxLength={11}
-                  value={phone}
+                {t('loginMethod')}
+                <select
+                  value={method}
                   disabled={connectionBusy}
-                  onChange={event => {
-                    setPhone(event.target.value);
-                    setTicket('');
-                    setCode('');
-                  }}
-                />
-              </label>
-              <div className="ww-actions">
-                <button
-                  type="button"
-                  disabled={connectionBusy || waiting || !MOBILE_NUMBER.test(phone)}
-                  onClick={startVerification}
+                  onChange={event => setMethod(event.target.value === 'token' ? 'token' : 'sms')}
                 >
-                  {t('sms')}
-                </button>
-              </div>
-              {captcha && <Verification t={t} finish={captcha} />}
-              {ticket && (
-                <label>
-                  {t('code')}
-                  <input
-                    name="sms-code"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    maxLength={6}
-                    value={code}
-                    disabled={connectionBusy}
-                    onChange={event => setCode(event.target.value)}
-                  />
-                </label>
-              )}
-              {ticket && (
-                <div className="ww-actions">
-                  <button className="ww-primary" type="submit" disabled={connectionBusy || !SMS_CODE.test(code)}>
-                    {t('login')}
-                  </button>
-                </div>
+                  <option value="sms">{t('loginSms')}</option>
+                  <option value="token">{t('loginToken')}</option>
+                </select>
+              </label>
+              {method === 'sms' ? (
+                <>
+                  <p className="ww-secondary">{t('consent')}</p>
+                  <label>
+                    {t('phone')}
+                    <input
+                      name="mobile"
+                      type="tel"
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      maxLength={11}
+                      value={phone}
+                      disabled={connectionBusy}
+                      onChange={event => {
+                        setPhone(event.target.value);
+                        setTicket('');
+                        setCode('');
+                      }}
+                    />
+                  </label>
+                  <div className="ww-actions">
+                    <button
+                      type="button"
+                      disabled={connectionBusy || waiting || !MOBILE_NUMBER.test(phone)}
+                      onClick={startVerification}
+                    >
+                      {t('sms')}
+                    </button>
+                  </div>
+                  {captcha && <Verification t={t} finish={captcha} />}
+                  {ticket && (
+                    <label>
+                      {t('code')}
+                      <input
+                        name="sms-code"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={code}
+                        disabled={connectionBusy}
+                        onChange={event => setCode(event.target.value)}
+                      />
+                    </label>
+                  )}
+                  {ticket && (
+                    <div className="ww-actions">
+                      <button className="ww-primary" type="submit" disabled={connectionBusy || !SMS_CODE.test(code)}>
+                        {t('login')}
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="ww-secondary">{t('tokenConsent')}</p>
+                  <label>
+                    {t('token')}
+                    <textarea
+                      name="token"
+                      rows={3}
+                      spellCheck={false}
+                      autoComplete="off"
+                      value={token}
+                      disabled={connectionBusy}
+                      onChange={event => setToken(event.target.value)}
+                    />
+                  </label>
+                  <p className="ww-secondary">{t('tokenHint')}</p>
+                  <div className="ww-actions">
+                    <button className="ww-primary" type="submit" disabled={connectionBusy || !token.trim()}>
+                      {t('login')}
+                    </button>
+                  </div>
+                </>
               )}
             </form>
           )}
