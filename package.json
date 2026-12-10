@@ -8,13 +8,16 @@
     "lint": "biome lint",
     "format": "biome format --write",
     "check:style": "biome ci",
-    "build": "npm run check && esbuild src/host/index.ts --bundle --platform=node --format=esm --target=node24 --outfile=dist/host.js && esbuild src/client/index.ts --bundle --platform=browser --format=iife --target=es2022 --loader:.css=text --loader:.webp=dataurl --outfile=dist/client.js",
-    "test": "node --test test/connection.test.ts test/characters.test.ts",
+    "build": "npm run check && esbuild host=src/host/index.ts preset=src/host/preset.ts preset-policy=src/host/preset-policy.ts wuwa-db=src/host/db/index.ts --bundle --platform=node --format=esm --target=node24 --outdir=dist && esbuild src/client/index.ts --bundle --platform=browser --format=iife --target=es2022 --loader:.css=text --loader:.webp=dataurl --outfile=dist/client.js",
+    "test": "node --test test/connection.test.ts test/characters.test.ts test/wuwa-db.test.ts",
     "prepare": "husky",
     "prepack": "npm run build"
   },
   "exports": {
     ".": "./dist/host.js",
+    "./preset": "./dist/preset.js",
+    "./preset-policy": "./dist/preset-policy.js",
+    "./wuwa-db": "./dist/wuwa-db.js",
     "./client": "./dist/client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"

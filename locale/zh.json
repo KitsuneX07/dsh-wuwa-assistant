@@ -1,6 +1,8 @@
 {
   "meta": {
     "title": "wuwa助手",
+    "presetName": "wuwa 助手模式",
+    "presetDescription": "以标准模式为基础，可直接查询鸣潮角色、武器、声骸、道具和 Wiki 资料。",
     "description": "在对话右侧栏连接国服库街区账号，查看并刷新鸣潮实时便笺。"
   },
   "messages": {
@@ -113,6 +115,18 @@
     "unknown-role": "该角色不可用，请刷新角色列表。",
     "rate-limit": "请求过于频繁，请稍后重试。",
     "upstream-verification": "库街区要求额外验证或拒绝当前环境。",
-    "cancelled": "请求已取消。"
+    "cancelled": "请求已取消。",
+    "wuwaDb": {
+      "description": "用只读 SQLite SELECT 查询已缓存的 Nanoka 与鸣潮中文 Wiki 游戏数据。",
+      "contract": "只读游戏数据查询。先用 describe 读契约，再用 query 执行 SQLite 查询。\n\n参数\n- operation: describe | query\n- sql: 单条 SELECT 或 WITH ... SELECT，最长 20000 字符\n- load: 查询前要补充的数据范围；省略时只查已有缓存\n    nanoka:character           角色索引 + 全部角色详情（跨角色查询才用）\n    nanoka:character:1204      角色索引 + 指定 ID 的详情\n    nanoka:character:index     只加载索引（名称、ID、类型、语言名），不请求详情；按名称找 ID 时用它\n    nanoka:weapon[:ID] | nanoka:echo[:ID]   同上\n    nanoka:sonata[:ID]         声骸套装；只有一份本地化文件，没有 index 级 selector，任何 sonata selector 都取整份文件\n    wiki:频整器                中文 Wiki 页面；标题不存在时按关键词搜索，最多 2 条\n- version: live（默认，正式服）| latest（预览）| 清单里的具体版本，如 4.0.0+2\n- lang: zh（默认）| en | ja | ko；Wiki 固定 zh\n- maxRows: 1..500，默认 20\n\n来源\n- nanoka: Nanoka 公开 CDN 的角色、武器、声骸、声骸套装；每行带版本、语言、来源 URL\n- wiki: 鸣潮中文 Wiki 的 MediaWiki API；按标题或关键词取原文与修订号\n\n表（只读 SQLite）\nnanoka(version, lang, kind, id, level, name, url, data, fetched_at)  kind=character|weapon|echo|sonata，level=index|detail\nwiki(lang, title, pageid, revision, revision_at, url, data, fetched_at)  data={\"title\",\"pageid\",\"revid\",\"timestamp\",\"wikitext\"}\nentry 视图: source, kind, level, id, name, version, lang, url, data, fetched_at（统一 nanoka 与 wiki 的行）\ncoverage(source, version, lang, kind, scope, complete, records, note, updated_at)  已加载范围与是否完整\nremote(url, etag, last_modified, checked_at, status)  刷新元数据；sqlite_schema 可列出全部对象\ndata 列是上游原始 JSON 文本，用 json_extract / json_each 访问\n\n原始 JSON 字段\n- 角色索引: rank, weapon, element, zh, en, ja, ko（weapon 为武器类型号）\n- 角色详情: name, rarity, weapon, element, stats, skill_trees, chains, ascensions\n  skill_trees 每个节点含 skill{name, type, desc, param} 与 consume[{key,value}]；desc 的 {0} {1} 由 param 依次填入\n  skill.type 例如 常态攻击、共鸣技能、共鸣回路、共鸣解放、变奏技能、延奏技能、谐度破坏、固有技能\n- 武器索引: rank, type, atk, sub, zh..；武器详情: name, type, rarity, effect, effect_name, param, stats, ascensions\n- 声骸索引: rank, group, zh..；声骸详情: name, type, rarity, group, skill{desc, simple_desc, param}\n- 套装: id, name, set{\"2\":{\"desc\",\"param\"},\"5\":{...}}\n\n关联方式\n- 角色→武器类型: json_extract(c.data,'$.weapon') = json_extract(w.data,'$.type')\n- 声骸→套装: json_extract(e.data,'$.group') 含套装 id\n- 升级与突破材料: json_extract(ascensions 与 consume 中的 key) 是材料 ID；Nanoka 不给材料名，需要时再 wiki:材料名 查用途\n- 任意字段: json_extract(data,'$.路径')、json_each(data,'$.路径')；跨来源可查 entry 视图\n\n限制\n- 只读连接加 authorizer：写入、DDL、ATTACH、PRAGMA、事务与危险函数被拒绝；只允许单条 SELECT/WITH\n- 单条查询 5 秒上限并被终止；maxRows 与 64 KB 结果上限，截断时 truncated=true\n- 结果总带 coverage；note 标出 index only、incomplete、single localized file 等覆盖状态；未完整加载时，查询为空不代表全库没有该数据\n- 缓存位于 DSH home 的 cache/wuwa-db/wuwa.sqlite，跨会话复用；单条记录只补该记录\n\n示例（3.8 是当前正式服版本，换版本时改成实际版本）\n1) 按技能类型和原文筛选角色延奏文案\nSELECT n.name, json_extract(t.value, '$.skill.name') AS skill, json_extract(t.value, '$.skill.param') AS param\nFROM nanoka AS n, json_each(n.data, '$.skill_trees') AS t\nWHERE n.kind = 'character' AND n.level = 'detail' AND n.lang = 'zh' AND n.version = '3.8'\n  AND json_extract(t.value, '$.skill.type') = '延奏技能'\n  AND json_extract(t.value, '$.skill.desc') LIKE '%重击伤害加深%'\nORDER BY n.id\n2) 跨类型关联：角色属性里的武器类型对应的武器\nSELECT c.name AS character, json_extract(w.data, '$.zh') AS weapon\nFROM nanoka AS c\nJOIN nanoka AS w ON w.kind = 'weapon' AND w.level = 'index' AND w.version = c.version AND w.lang = c.lang\n  AND json_extract(w.data, '$.type') = json_extract(c.data, '$.weapon')\nWHERE c.kind = 'character' AND c.level = 'index' AND c.lang = 'zh' AND c.version = '3.8'\nLIMIT 20\n3) Wiki 原文、修订与页面地址\nSELECT title, revision, revision_at, url, json_extract(data, '$.wikitext') AS wikitext\nFROM wiki WHERE title = '频整器'\n4) 已加载范围\nSELECT * FROM coverage ORDER BY updated_at DESC",
+      "parameters": {
+        "operation": "describe 返回查询契约；query 执行一条只读 SQL",
+        "sql": "operation 为 query 时必填：一条未包含写操作的多行 SELECT",
+        "load": "查询前补充的数据范围，例如 nanoka:character:index、nanoka:character:1204 或 wiki:频整器",
+        "version": "live（默认）、latest，或清单中的具体版本",
+        "lang": "Nanoka 数据语言；Wiki 固定中文",
+        "maxRows": "本次查询的行数上限，1 到 500，默认 20"
+      }
+    }
   }
 }

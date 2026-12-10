@@ -1,3 +1,5 @@
 - insert:
     - id: ww-plugin
       name: '@local/ww-plugin'
+    - id: preset-ww
+      name: '@local/ww-plugin/preset'
