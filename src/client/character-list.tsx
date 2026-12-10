@@ -8,7 +8,7 @@ import havocIcon from './artwork/elements/havoc.webp';
 import spectroIcon from './artwork/elements/spectro.webp';
 import { avatarSource, listView } from './character-list-state.ts';
 import type { CharactersStore } from './characters.ts';
-import type { Translate } from './locales.ts';
+import type { TextKey, Translate } from './locales.ts';
 import { portraitFocus } from './portrait-focus.ts';
 import css from './character-list.css';
 
@@ -18,22 +18,22 @@ export interface CharacterListProps {
   t: Translate;
 }
 
-// The mainland KuroBBS character API returns these element names.
-const elementIcons: Record<string, string> = {
-  冷凝: glacioIcon,
-  热熔: fusionIcon,
-  导电: electroIcon,
-  气动: aeroIcon,
-  衍射: spectroIcon,
-  湮灭: havocIcon,
+// KuroBBS uses mainland Chinese names for element and skill categories.
+const elements: Record<string, { icon: string; label: TextKey }> = {
+  冷凝: { icon: glacioIcon, label: 'elementGlacio' },
+  热熔: { icon: fusionIcon, label: 'elementFusion' },
+  导电: { icon: electroIcon, label: 'elementElectro' },
+  气动: { icon: aeroIcon, label: 'elementAero' },
+  衍射: { icon: spectroIcon, label: 'elementSpectro' },
+  湮灭: { icon: havocIcon, label: 'elementHavoc' },
 };
 
-const coreSkillTypes: Record<string, true> = {
-  常态攻击: true,
-  共鸣技能: true,
-  共鸣回路: true,
-  共鸣解放: true,
-  变奏技能: true,
+const coreSkillTypes: Record<string, TextKey> = {
+  常态攻击: 'skillBasicAttack',
+  共鸣技能: 'skillResonance',
+  共鸣回路: 'skillForteCircuit',
+  共鸣解放: 'skillLiberation',
+  变奏技能: 'skillIntro',
 };
 
 function initial(name: string): string {
@@ -166,7 +166,8 @@ export function createCharacterList(
               );
               if (character) {
                 const { element, weapon } = character;
-                const elementIcon = Object.hasOwn(elementIcons, element.name) ? elementIcons[element.name] : undefined;
+                const elementDisplay = Object.hasOwn(elements, element.name) ? elements[element.name] : undefined;
+                const elementLabel = elementDisplay ? t(elementDisplay.label) : element.name;
                 const skills = character.skills.filter(skill => Object.hasOwn(coreSkillTypes, skill.type));
                 return (
                   <li key={character.id} className="ww-character-row ww-character-row--summary">
@@ -175,17 +176,17 @@ export function createCharacterList(
                       <div className="ww-character-text">
                         <p className="ww-character-name">
                           <span title={character.name}>{character.name}</span>
-                          {elementIcon && (
+                          {elementDisplay && (
                             <img
                               className="ww-character-element"
-                              src={elementIcon}
-                              alt={element.name}
-                              title={element.name}
+                              src={elementDisplay.icon}
+                              alt={elementLabel}
+                              title={elementLabel}
                             />
                           )}
                         </p>
                         <p className="ww-character-meta">
-                          {!elementIcon && <span>{element.name}</span>}
+                          {!elementDisplay && <span>{elementLabel}</span>}
                           <span>
                             {t('level')} {character.level}
                           </span>
@@ -195,14 +196,17 @@ export function createCharacterList(
                     </div>
                     {skills.length > 0 && (
                       <ul className="ww-character-skills" aria-label={t('characterSkills')}>
-                        {skills.map(skill => (
-                          <li key={skill.type} title={`${skill.type} · ${skill.name}`}>
-                            <EquipmentIcon source={skill.iconUrl} label={skill.type} />
-                            <span className="ww-character-skill-level" data-level={skill.level}>
-                              {skill.level}
-                            </span>
-                          </li>
-                        ))}
+                        {skills.map(skill => {
+                          const label = t(coreSkillTypes[skill.type]);
+                          return (
+                            <li key={skill.type} title={`${label} · ${skill.name}`}>
+                              <EquipmentIcon source={skill.iconUrl} label={label} />
+                              <span className="ww-character-skill-level" data-level={skill.level}>
+                                {skill.level}
+                              </span>
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                     {weapon && (

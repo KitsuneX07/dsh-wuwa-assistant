@@ -12,9 +12,9 @@ Use TypeScript and TSX for source under `src/`. DSH loads the bundle from `dist/
 
 Before designing or changing a plugin component, layout, or theme, read [`DESIGN.md`](DESIGN.md). Follow its component patterns and DSH Web verification criteria.
 
-## Naming
+## Localization
 
-The product name comes from the `title` locale key: `wuwa Helper` in English, with its Chinese counterpart in the zh dictionary. Use that key for the sidebar tab, the settings navigation entry, and all product copy instead of hardcoding either name. The game's localized titles are game references, not the plugin's name.
+Keep all translations and translatable plugin text in [`locale/`](locale/). Reference that text by locale key from source.
 
 ## Agent skills
 
