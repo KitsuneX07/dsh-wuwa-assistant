@@ -25,7 +25,7 @@ export interface CharactersStore {
   subscribe(listener: () => void): () => void;
   /**
    * Show the saved roster, or read the roster once when nothing was saved.
-   * Opening the tab never requests character details.
+   * Opening the tab never requests character details, and waits for the connection to report a session.
    */
   ensure(): void;
   /** The user's "update all" action: details for every owned resonator. */
@@ -102,12 +102,21 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
   // Another account or bound role must never show the previous roster.
   const unsubscribe = connection.subscribe(() => {
     const next = currentBinding();
-    if (next === undefined || next === binding) return;
-    if (binding === undefined) {
-      binding = next;
+    if (next === undefined) {
+      // No session to name a saved roster by: wait for the connection, and show why it could not report one.
+      const failure = connection.getSnapshot().error;
+      if (opened && failure && !loaded && active === null && state.error !== failure.code) {
+        publish({ view: null, busy: false, error: failure.code });
+      }
       return;
     }
+    if (next === binding) return;
+    const first = binding === undefined;
     binding = next;
+    if (first) {
+      if (opened) void loadForBinding();
+      return;
+    }
     generation += 1;
     loaded = false;
     // The running request is left alone: the host still counts it as busy, and its answer is
@@ -127,6 +136,10 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
 
   /** Show the saved roster for this binding, or read the roster when nothing was saved yet. */
   async function loadForBinding(): Promise<void> {
+    if (disposed || loaded || active !== null) return;
+    // The connection has not answered yet, so no saved roster can be named. Its next answer starts
+    // this again; reading the roster now would overwrite the saved details with a bare roster.
+    if (connection.getSnapshot().view === null) return;
     const key = cacheKey();
     if (!key) {
       request();
@@ -196,7 +209,7 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
       if (active === controller) active = null;
       if (queued && !disposed) {
         queued = false;
-        request();
+        void loadForBinding();
       } else if (state.busy && !disposed) {
         publish({ ...state, busy: false });
       }
@@ -213,7 +226,8 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
     },
     ensure() {
       opened = true;
-      if (loaded) return;
+      // The saved roster is named by the session, so the list starts the connection itself.
+      connection.ensure();
       void loadForBinding();
     },
     updateAll() {

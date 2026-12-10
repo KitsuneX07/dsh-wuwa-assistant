@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { listView } from '../src/client/character-list-state.ts';
+import { writeRoster } from '../src/client/character-cache.ts';
+import { createCharacters } from '../src/client/characters.ts';
+import type { ConnectionState, ConnectionStore } from '../src/client/connection.ts';
 import { apply } from '../src/host/index.ts';
 import type { ConnectionRoute, HostContext } from '../src/host/index.ts';
 import { CHARACTERS_PATH } from '../src/shared/protocol.ts';
-import type { CharactersRequest, CharactersResponse, Character } from '../src/shared/protocol.ts';
+import type { CharactersRequest, CharactersResponse, CharactersView, Character } from '../src/shared/protocol.ts';
 
 const role = {
   serverId: 'server',
@@ -744,4 +747,152 @@ await test('fetches details only for the row the user updates', async t => {
   } finally {
     plugin.dispose();
   }
+});
+
+/** The slice of IndexedDB the roster cache uses, kept in memory. */
+function memoryIndexedDB() {
+  const stores = new Map<string, Map<string, unknown>>();
+  const database = (name: string) => ({
+    createObjectStore(store: string) {
+      stores.set(`${name}/${store}`, new Map());
+    },
+    transaction(store: string) {
+      const rows = stores.get(`${name}/${store}`) ?? new Map<string, unknown>();
+      stores.set(`${name}/${store}`, rows);
+      const transaction = {
+        objectStore: () => ({
+          get(key: string) {
+            const request = {
+              result: undefined as unknown,
+              onsuccess: undefined as (() => void) | undefined,
+              onerror: undefined as (() => void) | undefined,
+            };
+            queueMicrotask(() => {
+              request.result = rows.get(key);
+              request.onsuccess?.();
+            });
+            return request;
+          },
+          put(value: unknown, key: string) {
+            rows.set(key, value);
+          },
+        }),
+        oncomplete: undefined as (() => void) | undefined,
+        onabort: undefined as (() => void) | undefined,
+      };
+      queueMicrotask(() => transaction.oncomplete?.());
+      return transaction;
+    },
+    close() {},
+  });
+  return {
+    open(name: string) {
+      const request = {
+        result: undefined as unknown,
+        onupgradeneeded: undefined as (() => void) | undefined,
+        onsuccess: undefined as (() => void) | undefined,
+        onerror: undefined as (() => void) | undefined,
+      };
+      queueMicrotask(() => {
+        request.result = database(name);
+        if (!stores.has(`${name}/roster`)) request.onupgradeneeded?.();
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+}
+
+await test('keeps the saved details when the list opens before the connection reports a session', async t => {
+  const routes: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
+    if (typeof url === 'string') {
+      // The plugin's own route: reading it now would replace the saved details with a bare roster.
+      routes.push(url);
+      return Response.json({ connected: false });
+    }
+    assert.ok(url instanceof URL);
+    if (url.pathname === '/aki/roleBox/akiBox/roleData') return reply({ roleList: roster, showToGuest: true });
+    assert.equal(url.pathname, '/aki/roleBox/akiBox/getRoleDetail');
+    return reply(detail(Number(url.searchParams.get('id'))));
+  });
+
+  const plugin = mount(
+    new Map([
+      [
+        'ww-plugin/kuro-cn',
+        JSON.stringify({
+          kind: 'grant',
+          payload: { token: 'account-secret', deviceId: 'device', dataToken: 'data-access', roles: [role], selected },
+        }),
+      ],
+    ]),
+  );
+  let detailed: Character;
+  try {
+    detailed = character(connected(await plugin.call({ action: 'update', ids: [1210] })), 1210);
+  } finally {
+    plugin.dispose();
+  }
+  assert.ok(detailed.weapon);
+
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryIndexedDB() });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+
+  const saved: CharactersView = {
+    connected: true,
+    roles: [role],
+    selected,
+    order: [1210],
+    characters: [detailed],
+    failures: [],
+  };
+  await writeRoster(`808642915/${selected}`, { savedAt: 1, view: saved });
+
+  let connectionState: ConnectionState = { view: null, busy: false };
+  const listeners = new Set<() => void>();
+  const connection: ConnectionStore = {
+    getSnapshot: () => connectionState,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    ensure() {},
+    async run() {
+      return {};
+    },
+    dispose() {
+      listeners.clear();
+    },
+  };
+  const characters = createCharacters(connection);
+  t.after(() => characters.dispose());
+
+  characters.ensure();
+  await setImmediate();
+  assert.deepEqual(routes, []);
+  assert.equal(characters.getSnapshot().view, null);
+
+  // A connection that failed before it could report a session costs no roster read either.
+  connectionState = { view: null, busy: false, error: { code: 'transport' } };
+  for (const listener of listeners) listener();
+  await setImmediate();
+  assert.deepEqual(routes, []);
+  assert.equal(characters.getSnapshot().error, 'transport');
+
+  connectionState = { view: { connected: true, account: { id: '808642915' }, roles: [role], selected }, busy: false };
+  for (const listener of listeners) listener();
+  await setImmediate();
+  await setImmediate();
+
+  assert.deepEqual(routes, []);
+  assert.deepEqual(characters.getSnapshot().view, saved);
+  assert.equal(characters.getSnapshot().cachedAt, 1);
+  assert.equal(characters.getSnapshot().error, undefined);
 });
