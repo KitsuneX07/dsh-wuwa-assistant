@@ -65,6 +65,42 @@
   gap: 8px 16px;
 }
 
+/* One settings row: the label on the left, a switch on the right. */
+.ww-settings .ww-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.ww-settings .ww-switch button {
+  flex: none;
+  width: 40px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: 11px;
+  background: var(--dsw-alias-border-l2);
+}
+.ww-settings .ww-switch button:enabled:hover { background: var(--dsw-alias-border-l2); }
+.ww-settings .ww-switch button[aria-checked='true'],
+.ww-settings .ww-switch button[aria-checked='true']:enabled:hover {
+  background: var(--dsw-alias-state-business-primary);
+}
+.ww-settings .ww-switch-track {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 2px;
+  box-sizing: border-box;
+}
+.ww-settings .ww-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-module-platform);
+}
+.ww-settings .ww-switch button[aria-checked='true'] .ww-switch-thumb { justify-self: end; }
+
 .ww-settings .ww-file-button {
   display: inline-flex;
   align-items: center;

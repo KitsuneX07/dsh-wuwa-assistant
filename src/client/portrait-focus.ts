@@ -1,11 +1,13 @@
 /**
- * Avatar framing for the resonator list: the one place that decides which part of
- * a character's team portrait (`Character.portraitUrl`, the KuroBBS `rolePicUrl`)
- * the small avatar frame shows.
+ * Legacy fallback framing for the list avatar.
  *
- * Nothing is cropped, downloaded or bundled per character: the browser fetches the
- * same portrait the list already has and CSS only moves and scales it inside the
- * frame, so the framing below never changes the download size.
+ * The primary path now crops Nanoka's `IconRolePile` with `portrait-crops.ts`. This table stays
+ * for the KuroBBS `rolePicUrl` fallback, used only when the Nanoka index or its image is
+ * unavailable, and for rows whose details predate the Nanoka source.
+ *
+ * Nothing is cropped, downloaded or bundled per character: the browser fetches the portrait and
+ * CSS only moves and scales it inside the frame, so the framing below never changes the download
+ * size.
  *
  * Coordinates
  * - `x`, `y`: the point of the source image that ends up in the middle of the frame,

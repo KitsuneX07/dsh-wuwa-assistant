@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { listView } from '../src/client/character-list-state.ts';
+import { listView, panelRow } from '../src/client/character-list-state.ts';
+import { avatarSource } from '../src/client/character-list-state.ts';
+import { portraitFocus } from '../src/client/portrait-focus.ts';
+import {
+  assetUrl,
+  createPortraitIndex,
+  normalizeName,
+  parsePortraitCatalog,
+  portraitUrl,
+} from '../src/client/portrait-index.ts';
 import { writeRoster } from '../src/client/character-cache.ts';
 import { createCharacters } from '../src/client/characters.ts';
 import type { ConnectionState, ConnectionStore } from '../src/client/connection.ts';
@@ -213,13 +222,6 @@ function detail(id: number, overrides: Record<string, unknown> = {}) {
       id === 1210
         ? { cost: 12, equipPhantomList: [echo, null, null, null, null] }
         : { cost: 0, equipPhantomList: [null, null, null, null, null] },
-    equipPhantomAddPropList: [
-      {
-        attributeName: '生命',
-        attributeValue: '5916',
-        iconUrl: 'https://web-static.kurobbs.com/echo-attribute/hp.png',
-      },
-    ],
     equipPhantomAttributeList: [
       {
         attributeName: '共鸣解放伤害加成',
@@ -451,12 +453,9 @@ await test('reads every owned character with attributes, weapon, skills, chains,
     );
     assert.equal(aemeath.echoes.cost, 12);
     assert.equal(aemeath.echoes.items.length, 1);
-    assert.deepEqual(
-      aemeath.echoes.stats.map(item => [item.name, item.value]),
-      [['生命', '5916']],
-    );
     const heron = aemeath.echoes.items[0];
     assert.ok(heron);
+    assert.equal(heron.slot, 0);
     assert.equal(heron.name, '无常凶鹭');
     assert.equal(heron.level, 25);
     assert.equal(heron.quality, 5);
@@ -616,7 +615,7 @@ await test('stops scheduling blocked character details and keeps roster data unt
       })),
     );
     assert.equal(plugin.records.get(key), grant);
-    const shown = listView({ view: blocked, busy: false });
+    const shown = listView({ view: blocked, busy: false, bindingEpoch: 0 });
     assert.equal(shown.status, 'charactersVerification');
     assert.equal(shown.upstreamCode, 270);
     assert.equal(shown.hint, undefined);
@@ -628,7 +627,7 @@ await test('stops scheduling blocked character details and keeps roster data unt
       refreshed.characters.map(character => character.id),
       entries.map(entry => entry.roleId),
     );
-    assert.equal(listView({ view: refreshed, busy: false }).status, undefined);
+    assert.equal(listView({ view: refreshed, busy: false, bindingEpoch: 0 }).status, undefined);
   } finally {
     plugin.dispose();
   }
@@ -895,4 +894,339 @@ await test('keeps the saved details when the list opens before the connection re
   assert.deepEqual(characters.getSnapshot().view, saved);
   assert.equal(characters.getSnapshot().cachedAt, 1);
   assert.equal(characters.getSnapshot().error, undefined);
+});
+
+/** A resonator with saved details, as the panel reads it from the store. */
+const savedCharacter: Character = {
+  id: 1210,
+  name: '爱弥斯',
+  level: 90,
+  starLevel: 5,
+  element: { id: 3, name: '热熔' },
+  weaponType: { id: 1, name: '长刃' },
+  chainUnlocked: 3,
+  attributes: [{ name: '生命', value: '10000' }],
+  skills: [],
+  chains: [],
+  echoes: { cost: 0, items: [] },
+};
+
+await test('keeps the panel on the rows of the binding it was opened in', () => {
+  const rows = [{ id: 1210, character: savedCharacter }];
+  const selection = { epoch: 3, id: 1210 };
+  assert.equal(panelRow(rows, selection, 3), rows[0]);
+  // Another bound role can own a resonator with the same id: its roster must not reopen the panel.
+  assert.equal(panelRow(rows, selection, 4), undefined);
+  // Returning to the first bound role is another change, so the old selection stays closed.
+  assert.equal(panelRow(rows, selection, 5), undefined);
+  assert.equal(panelRow(rows, { epoch: 3, id: 1102 }, 3), undefined);
+  assert.equal(panelRow(rows, undefined, 3), undefined);
+});
+
+await test('keeps saved details and reports the issue when a single update fails', async t => {
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryIndexedDB() });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+
+  const rosterOnly: CharactersView = {
+    connected: true,
+    roles: [role],
+    selected,
+    order: [1210],
+    characters: [],
+    failures: [{ id: 1210, name: '爱弥斯', level: 90, error: { code: 'not-loaded' } }],
+  };
+  const updated: CharactersView = {
+    connected: true,
+    roles: [role],
+    selected,
+    order: [1210],
+    characters: [savedCharacter],
+    failures: [],
+  };
+  const failed: CharactersView = {
+    connected: true,
+    roles: [role],
+    selected,
+    order: [1210],
+    characters: [],
+    failures: [{ id: 1210, name: '爱弥斯', error: { code: 'network' } }],
+  };
+  const answers = [rosterOnly, updated, failed, updated];
+  let answered = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    answered += 1;
+    return Response.json(answers[answered - 1]);
+  });
+
+  const connectionState: ConnectionState = {
+    view: { connected: true, account: { id: '808642915' }, roles: [role], selected },
+    busy: false,
+  };
+  const listeners = new Set<() => void>();
+  const connection: ConnectionStore = {
+    getSnapshot: () => connectionState,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    ensure() {},
+    async run() {
+      return {};
+    },
+    dispose() {
+      listeners.clear();
+    },
+  };
+  const characters = createCharacters(connection);
+  t.after(() => characters.dispose());
+
+  /** Wait until the store answered `count` requests and settled. */
+  async function settle(count: number) {
+    for (let attempt = 0; attempt < 100 && (answered < count || characters.getSnapshot().busy); attempt += 1) {
+      await setImmediate();
+    }
+    assert.ok(answered >= count && !characters.getSnapshot().busy);
+  }
+
+  characters.ensure();
+  await settle(1);
+  assert.equal(characters.getSnapshot().bindingEpoch, 0);
+  // A roster row without details stays openable: it carries the roster's own data.
+  assert.equal(listView(characters.getSnapshot()).rows[0]?.character, undefined);
+  assert.equal(listView(characters.getSnapshot()).rows[0]?.failure?.name, '爱弥斯');
+
+  characters.updateOne(1210);
+  await settle(2);
+  assert.deepEqual(listView(characters.getSnapshot()).rows[0]?.character, savedCharacter);
+
+  characters.updateOne(1210);
+  await settle(3);
+  const afterFailure = characters.getSnapshot();
+  // The failed refresh keeps the details and still says why it failed.
+  assert.deepEqual(listView(afterFailure).rows[0]?.character, savedCharacter);
+  assert.deepEqual(afterFailure.updateIssues?.get(1210), { code: 'network' });
+  assert.deepEqual(afterFailure.view?.connected ? afterFailure.view.failures : undefined, []);
+
+  characters.updateOne(1210);
+  await settle(4);
+  assert.equal(characters.getSnapshot().updateIssues?.size, 0);
+});
+
+await test('counts every binding change, so a panel opened before one stays closed', async t => {
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: memoryIndexedDB() });
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'indexedDB');
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+
+  // Both bound roles own a resonator with the same id.
+  const rosterFor = (bound: string): CharactersView => ({
+    connected: true,
+    roles: [role, secondRole],
+    selected: bound,
+    order: [1210],
+    characters: [],
+    failures: [{ id: 1210, name: '爱弥斯', level: 90, error: { code: 'not-loaded' } }],
+  });
+  let bound = selected;
+  let answered = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    answered += 1;
+    return Response.json(rosterFor(bound));
+  });
+
+  let connectionState: ConnectionState = {
+    view: { connected: true, account: { id: '808642915' }, roles: [role, secondRole], selected },
+    busy: false,
+  };
+  const listeners = new Set<() => void>();
+  const connection: ConnectionStore = {
+    getSnapshot: () => connectionState,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    ensure() {},
+    async run() {
+      return {};
+    },
+    dispose() {
+      listeners.clear();
+    },
+  };
+  const characters = createCharacters(connection);
+  t.after(() => characters.dispose());
+
+  /** Bind another game role and wait until its roster is on screen, saved or freshly read. */
+  async function rebind(next: string, epoch: number) {
+    bound = next;
+    connectionState = {
+      view: { connected: true, account: { id: '808642915' }, roles: [role, secondRole], selected: next },
+      busy: false,
+    };
+    for (const listener of listeners) listener();
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      await setImmediate();
+      const snapshot = characters.getSnapshot();
+      if (!snapshot.busy && snapshot.bindingEpoch === epoch && snapshot.view !== null) return;
+    }
+    assert.fail(`the roster of ${next} never settled`);
+  }
+
+  // The connection reports its session once, as it does before the list is ever opened.
+  for (const listener of listeners) listener();
+  characters.ensure();
+  for (let attempt = 0; attempt < 100 && (answered < 1 || characters.getSnapshot().busy); attempt += 1) {
+    await setImmediate();
+  }
+  const opened = characters.getSnapshot();
+  const selection = { epoch: opened.bindingEpoch, id: 1210 };
+  assert.equal(opened.bindingEpoch, 0);
+  assert.equal(panelRow(listView(opened).rows, selection, opened.bindingEpoch)?.id, 1210);
+
+  // A → B: the rows of the other bound role never reopen the panel.
+  await rebind(secondRole.id, 1);
+  const other = characters.getSnapshot();
+  assert.equal(other.bindingEpoch, 1);
+  assert.equal(panelRow(listView(other).rows, selection, other.bindingEpoch), undefined);
+
+  // B → A: the first roster is back with the same resonator id, and the panel stays closed.
+  await rebind(selected, 2);
+  const back = characters.getSnapshot();
+  assert.equal(back.bindingEpoch, 2);
+  assert.equal(listView(back).rows[0]?.id, 1210);
+  assert.equal(panelRow(listView(back).rows, selection, back.bindingEpoch), undefined);
+});
+
+/** Three index entries as `character.json` serves them, including the same-name Rover rows. */
+const portraitIndex = {
+  '1102': {
+    zh: '散华',
+    en: 'Sanhua',
+    background:
+      '/Game/Aki/UI/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_shanhua_UI.T_IconRole_Pile_shanhua_UI',
+  },
+  '1309': {
+    zh: '漂泊者·导电',
+    en: 'Rover: Electro',
+    background:
+      '/Game/Aki/UI/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_zhujuenan_UI.T_IconRole_Pile_zhujuenan_UI',
+  },
+  '1310': {
+    zh: '漂泊者·导电',
+    en: 'Rover: Electro',
+    background:
+      '/Game/Aki/UI/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_zhujue_UI.T_IconRole_Pile_zhujue_UI',
+  },
+  '1402': {
+    zh: '秧秧',
+    en: 'Yangyang',
+    background:
+      '/Game/Aki/UI/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_yangyang_UI.T_IconRole_Pile_yangyang_UI',
+  },
+};
+
+await test('turns an index background path into the served asset', () => {
+  assert.equal(
+    assetUrl(portraitIndex['1102'].background),
+    'https://static.nanoka.cc/assets/ww/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_shanhua_UI.webp',
+  );
+  // A path without the Unreal duplicate name still names the asset.
+  assert.equal(
+    assetUrl('/Game/Aki/UI/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_x_UI'),
+    'https://static.nanoka.cc/assets/ww/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_x_UI.webp',
+  );
+  assert.equal(assetUrl('/Game/Other/UI/T_IconRole_Pile_x_UI.T_IconRole_Pile_x_UI'), undefined);
+  assert.equal(assetUrl(''), undefined);
+});
+
+await test('folds names without merging a variant into its base character', () => {
+  assert.equal(normalizeName('秧秧'), '秧秧');
+  assert.equal(normalizeName(' 秧秧 · 玄翎 '), '秧秧玄翎');
+  assert.notEqual(normalizeName('秧秧·玄翎'), normalizeName('秧秧'));
+  assert.equal(normalizeName('Rover: Electro'), normalizeName('rover:electro'));
+});
+
+await test('resolves panel art by id, then by an unambiguous name', () => {
+  const catalog = parsePortraitCatalog(portraitIndex);
+  const male =
+    'https://static.nanoka.cc/assets/ww/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_zhujuenan_UI.webp';
+  const female =
+    'https://static.nanoka.cc/assets/ww/UIResources/Common/Image/IconRolePile/T_IconRole_Pile_zhujue_UI.webp';
+
+  // The two same-name Rover rows keep their own art.
+  assert.equal(portraitUrl(catalog, 1309, '漂泊者·导电'), male);
+  assert.equal(portraitUrl(catalog, 1310, '漂泊者·导电'), female);
+
+  // An id the index does not have falls back to the name only when it identifies one entry.
+  assert.equal(portraitUrl(catalog, 9999, '散华'), catalog.byId.get(1102));
+  assert.equal(portraitUrl(catalog, 9999, '漂泊者·导电'), undefined);
+  // A variant never falls back to its base character.
+  assert.equal(portraitUrl(catalog, 9999, '秧秧·玄翎'), undefined);
+  assert.equal(portraitUrl(catalog, 9999, '查无此人'), undefined);
+});
+
+await test('reads an index without art or without the expected shape as empty', () => {
+  const noArt = parsePortraitCatalog({ '1102': { zh: '散华', en: 'Sanhua' }, bad: { background: 'x' } });
+  assert.equal(noArt.byId.size, 0);
+  assert.equal(portraitUrl(noArt, 1102, '散华'), undefined);
+  assert.equal(portraitUrl(parsePortraitCatalog(null), 1102, '散华'), undefined);
+});
+
+await test('loads the portrait index once, on request, and retries after a failure', async t => {
+  const urls: string[] = [];
+  let fail = true;
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
+    urls.push(String(url));
+    if (String(url).endsWith('manifest.json')) return Response.json({ ww: { live: '3.8' } });
+    if (fail) return new Response('nope', { status: 500 });
+    return Response.json(portraitIndex);
+  });
+
+  const portraits = createPortraitIndex();
+  t.after(() => portraits.dispose());
+  // Nothing loads before the panel asks for it.
+  assert.equal(portraits.getSnapshot().status, 'idle');
+  assert.deepEqual(urls, []);
+
+  portraits.ensure();
+  portraits.ensure();
+  await setImmediate();
+  await setImmediate();
+  assert.equal(portraits.getSnapshot().status, 'failed');
+  assert.deepEqual(urls, ['https://static.nanoka.cc/manifest.json', 'https://static.nanoka.cc/ww/3.8/character.json']);
+
+  fail = false;
+  portraits.ensure();
+  await setImmediate();
+  await setImmediate();
+  const ready = portraits.getSnapshot();
+  assert.equal(ready.status, 'ready');
+  assert.equal(ready.version, '3.8');
+  const catalog = ready.catalog;
+  assert.ok(catalog);
+  assert.equal(portraitUrl(catalog, 1102, '散华'), catalog.byId.get(1102));
+
+  // A loaded index is kept for the session.
+  const loaded = urls.length;
+  portraits.ensure();
+  await setImmediate();
+  assert.equal(urls.length, loaded);
+});
+
+await test('keeps the list avatar framing independent of the panel art', () => {
+  // The roster avatar still crops the KuroBBS portrait with its own focus and zoom.
+  assert.deepEqual(portraitFocus(1102), { x: 0.686, y: 0.247, zoom: 2.02 });
+  assert.equal(avatarSource(undefined), undefined);
+  assert.equal(avatarSource('https://example.test/a.png', 'https://example.test/a.png'), undefined);
+  assert.equal(avatarSource('https://example.test/a.png'), 'https://example.test/a.png');
 });

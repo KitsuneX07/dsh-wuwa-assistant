@@ -18,6 +18,13 @@ export interface CharactersState {
   error?: TextKey;
   /** When the shown view came from the saved roster instead of a request. */
   cachedAt?: number;
+  /**
+   * Counts binding changes. A panel opened in an earlier epoch never reopens, even when the
+   * account and bound role return to the ones it was opened in.
+   */
+  bindingEpoch: number;
+  /** Failures of the latest update for rows that kept their saved details, keyed by resonator id. */
+  updateIssues?: ReadonlyMap<number, Issue>;
 }
 
 export interface CharactersStore {
@@ -72,10 +79,18 @@ function merge(view: CharactersView, next: CharactersView): CharactersView {
   };
 }
 
+/** What the latest update reported for rows that keep their saved details, keyed by resonator id. */
+function keptIssues(view: CharactersView, next: CharactersView): Map<number, Issue> {
+  const kept = new Set(view.characters.map(item => item.id));
+  const issues = new Map<number, Issue>();
+  for (const item of next.failures) if (kept.has(item.id)) issues.set(item.id, item.error);
+  return issues;
+}
+
 /** Shared resonator roster for the list tab; one request at a time, loaded on first entry. */
 export function createCharacters(connection: ConnectionStore): CharactersStore {
   const listeners = new Set<() => void>();
-  let state: CharactersState = { view: null, busy: false };
+  let state: CharactersState = { view: null, busy: false, bindingEpoch: 0 };
   let active: AbortController | null = null;
   /** Binding the running request was started for; a change makes its answer stale. */
   let generation = 0;
@@ -88,8 +103,9 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
   /** Account and bound role the cached view belongs to; `undefined` until the connection reports one. */
   let binding: string | undefined;
 
-  function publish(next: CharactersState) {
-    state = next;
+  /** Every binding change counts, so a panel opened before one never reopens on its own. */
+  function publish(next: Omit<CharactersState, 'bindingEpoch'>) {
+    state = { ...next, bindingEpoch: generation };
     for (const listener of listeners) listener();
   }
 
@@ -173,7 +189,9 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
     const view = kind === 'update' && previous && previous.selected === next.selected ? merge(previous, next) : next;
     const verification = next.failures.some(failure => failure.error.code === 'upstream-verification');
     loaded = true;
-    publish({ view, busy: false, error: verification ? 'upstream-verification' : undefined });
+    // Only an update can fail for a row that keeps its details; a list read defines the roster.
+    const updateIssues = kind === 'update' ? keptIssues(view, next) : undefined;
+    publish({ view, busy: false, error: verification ? 'upstream-verification' : undefined, updateIssues });
     const key = cacheKey();
     if (key && (view.characters.length > 0 || view.failures.length > 0)) {
       void writeRoster(key, {

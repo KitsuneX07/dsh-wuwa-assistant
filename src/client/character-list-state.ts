@@ -82,6 +82,33 @@ export function listView({ view, busy, error }: CharactersState): ListView {
   };
 }
 
+/** The roster row the panel was opened for, and the binding change it was opened before. */
+export interface PanelSelection {
+  /** The store's `bindingEpoch` when the row was opened; any later change closes the panel. */
+  epoch: number;
+  id: number;
+}
+
+/**
+ * The row the panel shows, or `undefined` for the list.
+ *
+ * The selection belongs to the binding it was made in. Every binding change counts, so another
+ * account or bound game role never reopens a panel on a resonator that happens to share an id,
+ * and switching away and back to the original binding does not reopen it either.
+ * @param rows - the rows currently on screen.
+ * @param selection - the row the user opened, if any.
+ * @param epoch - the store's current binding epoch.
+ * @returns the selected row while it still belongs to the roster on screen.
+ */
+export function panelRow(
+  rows: CharacterRow[],
+  selection: PanelSelection | undefined,
+  epoch: number,
+): CharacterRow | undefined {
+  if (!selection || selection.epoch !== epoch) return undefined;
+  return rows.find(row => row.id === selection.id);
+}
+
 /**
  * The avatar image to show, or `undefined` for the name's first character.
  * @param portrait - the character's team portrait.

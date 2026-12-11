@@ -159,7 +159,11 @@ function echoIconLookup(value: unknown): (item: unknown) => string | undefined {
   };
 }
 
-function mapEcho(value: unknown, iconForStat?: (item: unknown) => string | undefined): CharacterEcho | undefined {
+function mapEcho(
+  value: unknown,
+  iconForStat?: (item: unknown) => string | undefined,
+  slot?: number,
+): CharacterEcho | undefined {
   const data = asRecord(value);
   const prop = asRecord(data?.phantomProp);
   if (!data || !prop) return;
@@ -185,6 +189,7 @@ function mapEcho(value: unknown, iconForStat?: (item: unknown) => string | undef
     mainStats: mainStat ? [mainStat] : [],
     subStats,
   };
+  if (slot !== undefined) echo.slot = slot;
   const iconUrl = httpsUrl(prop.iconUrl);
   if (iconUrl) echo.iconUrl = iconUrl;
   const skillDescription = textValue(prop.skillDescription);
@@ -200,14 +205,14 @@ function mapEcho(value: unknown, iconForStat?: (item: unknown) => string | undef
   return echo;
 }
 
-function mapEchoes(phantomValue: unknown, aggregateValue: unknown, attributeValue: unknown): CharacterEchoes {
+function mapEchoes(phantomValue: unknown, attributeValue: unknown): CharacterEchoes {
   const phantom = asRecord(phantomValue);
   const iconForStat = echoIconLookup(attributeValue);
   const items = (Array.isArray(phantom?.equipPhantomList) ? phantom.equipPhantomList : [])
-    .map(item => mapEcho(item, iconForStat))
+    .map((item, slot) => mapEcho(item, iconForStat, slot))
     .filter((echo): echo is CharacterEcho => Boolean(echo));
   const total = numberValue(phantom?.cost) ?? items.reduce((sum, echo) => sum + echo.cost, 0);
-  return { cost: total, stats: mapStats(aggregateValue), items };
+  return { cost: total, items };
 }
 
 function mapCharacter(entry: Record<string, unknown>, detail: Record<string, unknown>): Character {
@@ -250,7 +255,7 @@ function mapCharacter(entry: Record<string, unknown>, detail: Record<string, unk
       .filter((attribute): attribute is CharacterAttribute => Boolean(attribute)),
     skills: mapSkills(detail.skillList),
     chains,
-    echoes: mapEchoes(detail.phantomData, detail.equipPhantomAddPropList, detail.equipPhantomAttributeList),
+    echoes: mapEchoes(detail.phantomData, detail.equipPhantomAttributeList),
   };
   const breach = numberValue(role.breach) ?? numberValue(entry.breach);
   if (breach !== undefined) character.breach = breach;

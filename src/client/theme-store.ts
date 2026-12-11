@@ -10,9 +10,10 @@ export interface ThemeService {
 interface Preferences {
   themeId: string;
   background: File | null;
+  showEchoScores: boolean;
 }
 
-const defaults: Preferences = { themeId: '', background: null };
+const defaults: Preferences = { themeId: '', background: null, showEchoScores: false };
 const storeName = 'preferences';
 const preferenceKey = 'appearance';
 const maxImageBytes = 12 * 1024 * 1024;
@@ -23,6 +24,8 @@ interface ThemeState {
   theme?: CharacterTheme;
   customBackgroundName?: string;
   customBackgroundUrl?: string;
+  /** Whether the resonator panel shows echo scores; off until the user turns it on. */
+  showEchoScores: boolean;
   pending: boolean;
   error?: TextKey;
 }
@@ -33,6 +36,8 @@ export interface ThemeStore {
   select(themeId: string): Promise<void>;
   importBackground(background: File): Promise<void>;
   resetBackground(): Promise<void>;
+  /** Show or hide echo scores in the resonator panel. */
+  setShowEchoScores(show: boolean): Promise<void>;
   dispose(): void;
 }
 
@@ -78,7 +83,7 @@ export function createThemeStore(service: ThemeService): ThemeStore {
   const listeners = new Set<() => void>();
   const database = openDatabase();
   let preferences = defaults;
-  let state: ThemeState = { pending: true };
+  let state: ThemeState = { pending: true, showEchoScores: false };
   let releasePalette: (() => void) | undefined;
   let customUrl: string | undefined;
   let disposed = false;
@@ -105,6 +110,7 @@ export function createThemeStore(service: ThemeService): ThemeStore {
       theme,
       customBackgroundName: next.background?.name,
       customBackgroundUrl: customUrl,
+      showEchoScores: next.showEchoScores === true,
       pending: false,
     });
   }
@@ -113,7 +119,7 @@ export function createThemeStore(service: ThemeService): ThemeStore {
     .then(readPreferences)
     .then(apply)
     .catch(() => {
-      if (!disposed) publish({ pending: false, error: 'themeStorageError' });
+      if (!disposed) publish({ pending: false, showEchoScores: false, error: 'themeStorageError' });
     });
 
   async function update(change: Partial<Preferences>) {
@@ -142,6 +148,7 @@ export function createThemeStore(service: ThemeService): ThemeStore {
     select: (themeId: string) => update({ themeId }),
     importBackground: (background: File) => update({ background }),
     resetBackground: () => update({ background: null }),
+    setShowEchoScores: (show: boolean) => update({ showEchoScores: show }),
     dispose() {
       disposed = true;
       listeners.clear();

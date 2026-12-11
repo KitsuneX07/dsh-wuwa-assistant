@@ -295,6 +295,25 @@ export function createSettings(
               {t(themeState.error)}
             </p>
           )}
+          <div className="ww-switch">
+            <span id="ww-settings-echo-scores">{t('showEchoScores')}</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={themeState.showEchoScores}
+              aria-labelledby="ww-settings-echo-scores"
+              aria-describedby="ww-settings-echo-scores-hint"
+              disabled={themeState.pending}
+              onClick={() => void theme.setShowEchoScores(!themeState.showEchoScores)}
+            >
+              <span className="ww-switch-track" aria-hidden="true">
+                <span className="ww-switch-thumb" />
+              </span>
+            </button>
+          </div>
+          <p id="ww-settings-echo-scores-hint" className="ww-secondary">
+            {t('showEchoScoresHint')}
+          </p>
         </section>
       </div>
     );

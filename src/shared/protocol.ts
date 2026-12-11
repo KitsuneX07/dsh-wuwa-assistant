@@ -105,6 +105,8 @@ export interface CharacterSonata {
 export interface CharacterEcho {
   id: number;
   name: string;
+  /** Original equip slot, so first-slot skills survive empty slots in the roster. */
+  slot?: number;
   iconUrl?: string;
   cost: number;
   quality: number;
@@ -117,7 +119,6 @@ export interface CharacterEcho {
 
 export interface CharacterEchoes {
   cost: number;
-  stats: CharacterStat[];
   items: CharacterEcho[];
 }
 

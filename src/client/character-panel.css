@@ -1,0 +1,410 @@
+/* One resonator's panel: cards that reflow to the dock's width instead of a fixed layout. */
+.ww-character-panel {
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  min-width: 0;
+  container: ww-panel / inline-size;
+}
+
+.ww-character-panel p { margin: 0; overflow-wrap: anywhere; }
+
+.ww-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ww-character-panel h2,
+.ww-character-panel h3,
+.ww-character-panel h4 {
+  margin: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.ww-character-panel h2 { font-size: 20px; }
+.ww-character-panel h3 { font-size: 13px; }
+.ww-character-panel h4 {
+  font-size: 11px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Portrait and identity share the row height: the taller side sets it, the portrait stays at its
+   own ratio and sinks to the bottom when the identity is taller. */
+.ww-panel-hero {
+  display: grid;
+  grid-template-columns: minmax(50%, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+}
+@container ww-panel (max-width: 400px) {
+  .ww-panel-hero { grid-template-columns: minmax(0, 1fr); }
+}
+/* The left column stacks its title row over the portrait and stretches with the right column. */
+.ww-panel-figure {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+/* Name and level share the 20px line; the element mark holds the right end. */
+.ww-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.ww-panel-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 6px;
+  min-width: 0;
+}
+.ww-panel-name { min-width: 0; }
+.ww-panel-level {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ww-panel-element {
+  display: flex;
+  flex: none;
+  align-items: center;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+/* This heading's element mark matches the 20px name line; other element icons stay 18px. */
+.ww-panel-heading .ww-character-element {
+  width: 20px;
+  height: 20px;
+}
+/* The art keeps its own crop and proportions: no focus, no second crop, no filter. */
+img.ww-character-portrait {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+/* Without art the name's first character stands in a frame of the same shape. */
+span.ww-character-portrait {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 32px;
+}
+/* Spare height above the art when the right column is taller; the portrait still ends at the row bottom. */
+.ww-panel-figure > .ww-character-portrait { margin-block-start: auto; }
+/* The identity fills the row and stacks its parts; spare height lands above the weapon. */
+.ww-panel-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.ww-panel-hero-heading {
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.ww-panel-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Six chains share one row; each cell centers its icon. */
+.ww-panel-chains {
+  --ww-chain-icon-size: 48px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(56px, 1fr);
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+}
+.ww-panel-chains > li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  text-align: center;
+}
+/* The chain-size window holds the icon; an unlocked icon shows as its accent silhouette. */
+.ww-panel-chain-icon {
+  position: relative;
+  width: var(--ww-chain-icon-size);
+  height: var(--ww-chain-icon-size);
+  flex: none;
+  overflow: hidden;
+}
+.ww-panel-chains .ww-character-item-icon {
+  width: var(--ww-chain-icon-size);
+  height: var(--ww-chain-icon-size);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.ww-panel-chains li[data-unlocked='true'] {
+  --ww-chain-accent: var(--ww-chain-accent-light, var(--dsw-alias-state-business-primary));
+}
+body[data-ds-dark-theme] .ww-panel-chains li[data-unlocked='true'] {
+  --ww-chain-accent: var(--ww-chain-accent-dark, var(--dsw-alias-state-business-primary));
+}
+/* Move the image one window above so only its zero-blur drop shadow, offset back in, shows. */
+.ww-panel-chains li[data-unlocked='true'] .ww-panel-chain-icon img.ww-character-item-icon {
+  position: absolute;
+  top: calc(-1 * var(--ww-chain-icon-size));
+  left: 0;
+  filter: drop-shadow(0 var(--ww-chain-icon-size) 0 var(--ww-chain-accent));
+}
+.ww-panel-chains li[data-unlocked='false'] .ww-panel-chain-icon { opacity: .6; }
+/* The chain name and unlock state stay readable to assistive tools without visible text. */
+.ww-panel-chain-state {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* Five core skills keep one row; only this row scrolls when the dock is extremely narrow. */
+.ww-panel-skills {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(48px, 1fr));
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  font-size: 11px;
+}
+.ww-panel-skills > li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+.ww-panel-skill-name { overflow-wrap: anywhere; }
+.ww-panel-skills .ww-character-skill-level { white-space: nowrap; }
+
+.ww-panel-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+
+/* Weapon and echo heads share one item shape: icon, then wrapped text. */
+.ww-panel-echoes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ww-panel-echo-head,
+.ww-panel-weapon {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ww-panel-echo-head .ww-character-item-icon {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.ww-panel-item-text { min-width: 0; }
+.ww-panel-item-name { font-weight: 650; }
+
+/* The weapon, or the unequipped note, closes the identity column at the portrait's baseline. */
+.ww-panel-weapon-slot {
+  margin-block-start: auto;
+  min-width: 0;
+}
+.ww-panel-weapon .ww-character-item-icon {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: none;
+}
+/* Weapon main stats: compact full-width rows under the head, in host order. */
+.ww-panel-weapon-stats {
+  display: grid;
+  gap: 2px;
+  margin-block-start: 4px;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+}
+.ww-panel-weapon-stats > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.ww-panel-weapon-stats .ww-character-item-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.ww-panel-weapon-stats .ww-panel-stat-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ww-panel-weapon-stats .ww-panel-stat-value {
+  min-width: 52px;
+  white-space: nowrap;
+  text-align: end;
+}
+/* Stacked columns leave no spare height, so the weapon no longer needs bottom pinning. */
+@container ww-panel (max-width: 400px) {
+  .ww-panel-weapon-slot { margin-block-start: 0; }
+}
+
+/* One scannable column beside the portrait: label on the left, value on the right. */
+.ww-panel-attributes {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+}
+.ww-panel-attributes > li,
+.ww-panel-echo-stats > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+/* Attribute and echo rows read as listview rows: two close theme tints, one per parity. */
+.ww-panel-attributes > li,
+.ww-panel-echo-stats > li {
+  gap: 6px;
+  padding: 4px 6px;
+}
+.ww-panel-attributes > li:nth-child(odd),
+.ww-panel-echo-stats > li:nth-child(odd) {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 4%, transparent);
+}
+.ww-panel-attributes > li:nth-child(even),
+.ww-panel-echo-stats > li:nth-child(even) {
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 2%, transparent);
+}
+.ww-panel-stat-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* Attribute icons sit directly on the row: no frame, fill, or padding. */
+.ww-panel-attributes .ww-character-item-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.ww-panel-stat-name { min-width: 0; overflow-wrap: anywhere; }
+/* One line per attribute: long labels ellipsize and expose the full name on hover. */
+.ww-panel-attributes .ww-panel-stat-name,
+.ww-panel-echo-stats .ww-panel-stat-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ww-panel-stat-value {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.ww-panel-attributes .ww-panel-stat-value,
+.ww-panel-echo-stats .ww-panel-stat-value {
+  min-width: 52px;
+  white-space: nowrap;
+  text-align: end;
+}
+
+.ww-panel-echo {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+.ww-panel-echo-stats {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+}
+/* Echo stat icons sit directly on the row: no frame, fill, or padding. */
+.ww-panel-echo-stat-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  object-fit: contain;
+}
+/* Element damage art joins the monochrome echo stat set; alpha edges stay intact. */
+.ww-panel-echo-stat-element-icon { filter: brightness(0) invert(1); }
+
+/* Placeholder scores read as secondary text, so they never compete with the game data. */
+.ww-panel-score,
+.ww-panel-score-total {
+  color: var(--dsw-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.ww-panel-score-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}

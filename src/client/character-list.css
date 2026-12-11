@@ -25,6 +25,9 @@
 .ww-characters .ww-secondary { color: var(--dsw-alias-label-secondary); }
 .ww-characters .ww-alert { color: var(--dsw-alias-state-error-primary); }
 
+/* The panel has no fixed columns: it reflows to the dock instead of scrolling sideways. */
+.ww-characters--panel { grid-template-columns: minmax(0, 1fr); }
+
 .ww-characters button {
   font: inherit;
   min-width: 0;
@@ -88,7 +91,7 @@
   gap: 8px;
   min-width: 0;
 }
-.ww-character-identity { grid-area: 1 / 1; }
+.ww-character-identity { grid-area: 1 / 1; position: relative; }
 .ww-character-weapon {
   grid-area: 1 / 3;
   justify-self: end;
@@ -131,6 +134,33 @@
   border: 0;
   border-radius: 4px;
   white-space: nowrap;
+  /* Above the identity's stretched hit area, so updating a row never opens its panel. */
+  position: relative;
+  z-index: 1;
+}
+
+/* The resonator's name opens its panel; the hit area covers the whole identity beside it. */
+.ww-characters .ww-character-open {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.ww-characters .ww-character-open:enabled:hover { background: none; }
+.ww-characters .ww-character-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+}
+.ww-characters .ww-character-open:focus-visible { outline: none; }
+.ww-characters .ww-character-open:focus-visible::after {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
 }
 
 .ww-character-skills {
@@ -197,6 +227,13 @@
   height: 100%;
   object-fit: cover;
 }
+/* The calibrated crop positions the image by pixels; `inset` would stretch it back. */
+.ww-character-avatar--portrait img {
+  inset: auto;
+  max-width: none;
+  max-height: none;
+  object-fit: fill;
+}
 
 .ww-character-text { min-width: 0; }
 
@@ -206,8 +243,10 @@
   align-items: center;
   gap: 4px;
 }
-.ww-character-identity .ww-character-name > span {
+.ww-character-identity .ww-character-name > span,
+.ww-character-identity .ww-character-name > .ww-character-open > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ww-character-identity .ww-character-open > span { display: block; }

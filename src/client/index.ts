@@ -2,7 +2,9 @@ import type * as React from 'react';
 import { createCharacterList } from './character-list.tsx';
 import { CHARACTERS_TAB_ID, CHARACTERS_TAB_KIND, createCharacters } from './characters.ts';
 import { createConnection } from './connection.ts';
+import { disposeImageCache } from './image-cache.ts';
 import { createPane } from './pane.tsx';
+import { createPortraitIndex } from './portrait-index.ts';
 import { words } from './locales.ts';
 import type { Translate } from './locales.ts';
 import { createSettings } from './settings.tsx';
@@ -73,10 +75,13 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const theme = createThemeStore(ctx.theme);
         const characters = createCharacters(connection);
-        const CharacterList = createCharacterList(React, characters);
+        const portraits = createPortraitIndex();
+        const CharacterList = createCharacterList(React, characters, theme, portraits);
         ctx.effect(() => theme.dispose);
         ctx.effect(() => connection.dispose);
         ctx.effect(() => characters.dispose);
+        ctx.effect(() => portraits.dispose);
+        ctx.effect(() => disposeImageCache);
         const ShellWallpaper = createShellWallpaper(React, theme);
         const Settings = createSettings(React, connection, theme);
         ctx.effect(() => ctx.locale.register(namespace, words));
