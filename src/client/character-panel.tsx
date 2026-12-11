@@ -18,6 +18,7 @@ import offTuneStatIcon from './artwork/stats/off-tune-buildup-rate.webp';
 import resonanceLiberationStatIcon from './artwork/stats/resonance-liberation-dmg-bonus.webp';
 import resonanceSkillStatIcon from './artwork/stats/resonance-skill-dmg-bonus.webp';
 import spectroStatIcon from './artwork/stats/spectro-dmg-bonus.webp';
+import { panelAttributes } from './character-attributes.ts';
 import { coreSkillTypes, createCharacterPortrait, createEquipmentIcon, elements } from './character-display.tsx';
 import { characterThemes } from './character-themes.ts';
 import type { CharacterRow } from './character-list-state.ts';
@@ -188,6 +189,7 @@ export function createCharacterPanel(
       character && Object.hasOwn(elements, character.element.name) ? elements[character.element.name] : undefined;
     const elementLabel = character ? (elementDisplay ? t(elementDisplay.label) : character.element.name) : undefined;
     const level = character ? character.level : failure?.level;
+    const attributes = character ? panelAttributes(character) : [];
     const weaponStats = character?.weapon?.mainStats ?? [];
     const coreSkills = character?.skills.filter(skill => Object.hasOwn(coreSkillTypes, skill.type)) ?? [];
     const chainTheme = (character && themeForCharacter(character.name)) ?? theme;
@@ -262,11 +264,11 @@ export function createCharacterPanel(
             {character && (
               <>
                 <h3 className="ww-panel-hero-heading">{t('characterAttributes')}</h3>
-                {character.attributes.length === 0 ? (
+                {attributes.length === 0 ? (
                   <p className="ww-secondary">{t('unavailable')}</p>
                 ) : (
                   <ul className="ww-panel-attributes">
-                    {character.attributes.map((attribute, index) => (
+                    {attributes.map((attribute, index) => (
                       <li key={attribute.id ?? `${attribute.name}-${index}`}>
                         <span className="ww-panel-stat-label">
                           {attribute.iconUrl && <EquipmentIcon source={attribute.iconUrl} />}
