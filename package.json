@@ -10,6 +10,7 @@
     "check:style": "biome ci",
     "build": "npm run check && esbuild host=src/host/index.ts preset=src/host/preset.ts preset-policy=src/host/preset-policy.ts wuwa-db=src/host/db/index.ts --bundle --platform=node --format=esm --target=node24 --outdir=dist && esbuild src/client/index.ts --bundle --platform=browser --format=iife --target=es2022 --loader:.css=text --loader:.webp=dataurl --outfile=dist/client.js",
     "test": "node --test test/connection.test.ts test/characters.test.ts test/effects.test.ts test/image-cache.test.ts test/portrait-crops.test.ts test/portrait-transition.test.ts test/sonata-bonuses.test.ts test/lead-bonuses.test.ts test/wuwa-db.test.ts test/character-attributes.test.ts",
+    "sync:xwuid": "node tools/sync-xwuid.mjs",
     "prepare": "husky",
     "prepack": "npm run build"
   },
