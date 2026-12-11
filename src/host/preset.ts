@@ -9,11 +9,16 @@ interface PresetPlugin {
 
 interface PresetRow {
   readonly id: string;
-  readonly config?: { readonly plugins?: readonly PresetPlugin[] };
+  readonly config?: { readonly id?: string; readonly plugins?: readonly PresetPlugin[] };
+}
+
+interface ComposedGroup {
+  readonly data?: readonly PresetRow[];
+  readonly parent?: ComposedGroup;
 }
 
 interface PresetContext {
-  readonly fiber: { readonly entry: { readonly parent: { readonly data: readonly PresetRow[] } } };
+  readonly fiber: { readonly entry: { readonly parent?: ComposedGroup } };
   readonly agentPresets: {
     register(definition: {
       id: string;
@@ -50,12 +55,21 @@ function prunePlugins(plugins: readonly PresetPlugin[]): PresetPlugin[] {
   return retained;
 }
 
-export async function apply(ctx: PresetContext): Promise<() => Promise<void>> {
-  // The parent group holds the composed profile rows, including overrides.
-  const plugins = ctx.fiber.entry.parent.data.find(row => row.id === 'preset-standard')?.config?.plugins;
-  if (!Array.isArray(plugins)) throw new Error('WW requires the standard Agent preset configuration');
+function findStandardPlugins(group: ComposedGroup | undefined): readonly PresetPlugin[] {
+  // The composed rows carry the user's overrides. Use the preset ID before the loader row ID.
+  for (let current = group; current; current = current.parent) {
+    if (!Array.isArray(current.data)) continue;
+    const rows: readonly PresetRow[] = current.data;
+    const standard =
+      rows.find(row => row.config?.id === 'standard') ??
+      rows.find(row => row.id === 'preset-standard' && row.config?.id === undefined);
+    if (standard && Array.isArray(standard.config?.plugins)) return standard.config.plugins;
+  }
+  throw new Error('WW requires the standard Agent preset configuration');
+}
 
-  const retained = prunePlugins(plugins);
+export async function apply(ctx: PresetContext): Promise<() => Promise<void>> {
+  const retained = prunePlugins(findStandardPlugins(ctx.fiber.entry.parent));
   retained.push({ id: 'ww-capability-policy', name: '@local/ww-plugin/preset-policy' });
   retained.push({ id: 'ww-db', name: '@local/ww-plugin/wuwa-db' });
   return ctx.agentPresets.register({

@@ -503,8 +503,14 @@ test('mounts the tool only through the wuwa preset', async () => {
     },
   };
   await applyPreset(ctx);
-  assert.equal(registered.length, 1);
-  const [preset] = registered;
+  // A sibling's loader ID and nesting can change while the Standard preset ID stays stable.
+  const composed = {
+    data: parent.data.map(row => ({ id: 'custom-standard-row', config: { ...row.config, id: 'standard' } })),
+  };
+  await applyPreset({ ...ctx, fiber: { entry: { parent: { data: [], parent: composed } } } });
+  assert.equal(registered.length, 2);
+  const [preset, nested] = registered;
+  assert.deepEqual(nested, preset);
   assert.equal(preset.id, 'ww');
   assert.match(preset.name, /wuwa/);
   assert.match(preset.description, /鸣潮/);
