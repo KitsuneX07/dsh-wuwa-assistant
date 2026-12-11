@@ -49,26 +49,21 @@ export async function request(
   return result;
 }
 
-export function readManifest(body: string): Manifest {
+export function readManifest(body: string): Manifest | undefined {
   const parsed: unknown = JSON.parse(body);
   const ww = (parsed as { ww?: Record<string, unknown> } | null)?.ww;
   const live = ww?.live;
   const latest = ww?.latest;
   const available = ww?.available;
-  if (typeof live !== 'string' || typeof latest !== 'string' || !Array.isArray(available)) {
-    throw new Error('Nanoka manifest is missing the ww versions');
-  }
+  if (typeof live !== 'string' || typeof latest !== 'string' || !Array.isArray(available)) return undefined;
   return { live, latest, available: available.filter((item): item is string => typeof item === 'string') };
 }
 
 /** Pick the concrete CDN version for the model's version request. */
-export function resolveVersion(manifest: Manifest, requested: string): string {
+export function resolveVersion(manifest: Manifest, requested: string): string | undefined {
   if (requested === 'live') return manifest.live;
   if (requested === 'latest') return manifest.latest;
   if (manifest.available.includes(requested)) return requested;
-  throw new Error(
-    `unknown Nanoka version "${requested}": use live, latest, or one of ${manifest.available.join(', ')}`,
-  );
 }
 
 export function indexUrl(version: string, kind: string): string {

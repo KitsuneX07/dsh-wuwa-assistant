@@ -13,7 +13,8 @@ export interface QueryLimits {
 
 export type QueryOutcome =
   | { kind: 'rows'; columns: string[]; rows: unknown[][]; truncated: boolean }
-  | { kind: 'failure'; message: string }
+  | { kind: 'failure'; reason: 'open' | 'forbidden' | 'sqlite'; message: string }
+  | { kind: 'exit'; code: number | null; detail: string }
   | { kind: 'timeout' };
 
 /**
@@ -47,11 +48,10 @@ function cell(item) {
   return item;
 }
 
-function refusal(error) {
+function statementFailure(error) {
   const message = text(error);
-  return /not authori[sz]ed/.test(message)
-    ? 'the statement is not allowed on this read-only cache: ' + message
-    : message;
+  const reason = /not authori[sz]ed/.test(message) ? 'forbidden' : 'sqlite';
+  post({ kind: 'failure', reason, message });
 }
 
 function main() {
@@ -60,7 +60,7 @@ function main() {
   try {
     db = new DatabaseSync(request.file, { readOnly: true });
   } catch (error) {
-    post({ kind: 'failure', message: 'cannot open the local cache: ' + text(error) });
+    post({ kind: 'failure', reason: 'open', message: text(error) });
     return;
   }
   db.setAuthorizer((action, argument, name) => {
@@ -78,7 +78,7 @@ function main() {
     statement.setReturnArrays(true);
   } catch (error) {
     db.close();
-    post({ kind: 'failure', message: refusal(error) });
+    statementFailure(error);
     return;
   }
   let columns;
@@ -86,7 +86,7 @@ function main() {
     columns = statement.columns().map(column => column.name);
   } catch (error) {
     db.close();
-    post({ kind: 'failure', message: text(error) });
+    post({ kind: 'failure', reason: 'sqlite', message: text(error) });
     return;
   }
   const rows = [];
@@ -113,7 +113,7 @@ function main() {
       rows.push(item);
     }
   } catch (error) {
-    post({ kind: 'failure', message: refusal(error) });
+    statementFailure(error);
     return;
   }
   post({ kind: 'rows', columns, rows, truncated });
@@ -122,14 +122,14 @@ function main() {
 main();
 `;
 
-/** Describe why a statement is refused, or `undefined` when it may run. */
-export function checkStatement(sql: string): string | undefined {
-  if (sql.trim().length === 0) return 'the query is empty';
-  if (sql.length > MAX_SQL_LENGTH) return `the query is longer than ${MAX_SQL_LENGTH} characters`;
+/** Identify a refused statement before starting a query process. */
+export function checkStatement(sql: string): 'sqlEmpty' | 'sqlLength' | 'sqlReadOnly' | 'sqlSingle' | undefined {
+  if (sql.trim().length === 0) return 'sqlEmpty';
+  if (sql.length > MAX_SQL_LENGTH) return 'sqlLength';
   const code = stripLiterals(sql);
-  if (!/^\s*(select|with)\b/i.test(code)) return 'only SELECT and WITH ... SELECT statements may run';
+  if (!/^\s*(select|with)\b/i.test(code)) return 'sqlReadOnly';
   const trimmed = code.replace(/[\s;]+$/, '');
-  if (trimmed.includes(';')) return 'only one statement may run';
+  if (trimmed.includes(';')) return 'sqlSingle';
   return undefined;
 }
 
@@ -182,11 +182,7 @@ function readOutcome(stdout: string, stderr: string, code: number | null): Query
   } catch {
     // Fall through to the exit diagnostics below.
   }
-  const detail = stderr.trim();
-  return {
-    kind: 'failure',
-    message: `the query process exited with code ${code ?? 'unknown'}${detail.length > 0 ? `: ${detail}` : ''}`,
-  };
+  return { kind: 'exit', code, detail: stderr.trim() };
 }
 
 /** Run one statement in a child process the Host can terminate. */

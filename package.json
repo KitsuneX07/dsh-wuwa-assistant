@@ -22,7 +22,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["dist/*.js", "cordis.patch.yml", "locale/*.json", "icon.svg"],
+  "files": ["dist/*.js", "cordis.patch.yml", "locale", "icon.svg"],
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
     "@types/node": "^24.19.4",

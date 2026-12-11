@@ -3,6 +3,8 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import en from '../locale/wuwa-db/en.json' with { type: 'json' };
+import zh from '../locale/wuwa-db/zh.json' with { type: 'json' };
 import { createWuwaDb, parseSelector } from '../src/host/db/index.ts';
 import type { ToolValue } from '../src/host/db/index.ts';
 import { runReadOnlyQuery } from '../src/host/db/query.ts';
@@ -146,13 +148,13 @@ function nanokaRow(version: string, id: string): NanokaRow {
   };
 }
 
-function open(options: { now?: () => number } = {}) {
+function open(options: { now?: () => number; locale?: string } = {}) {
   const home = join(tmpdir(), `ww-db-${Math.random().toString(36).slice(2)}`);
   return {
     home,
     create(routes: Record<string, Route>, log: string[] = []) {
       const { fetch } = responder(routes, log);
-      return createWuwaDb({ home, fetch, now: options.now, locale: 'zh' });
+      return createWuwaDb({ home, fetch, now: options.now, locale: options.locale ?? 'en' });
     },
   };
 }
@@ -181,6 +183,44 @@ test('describe returns the query contract without touching the network', async (
     db.dispose();
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('localizes Chinese validation, query results, and coverage without changing the result data', async () => {
+  const { home, create } = open({ locale: 'zh-CN' });
+  const routes = nanokaRoutes();
+  routes[detailUrl(VERSION, 'zh', 'character', '1102')] = new Error('ECONNRESET');
+  const db = create(routes);
+  try {
+    await assert.rejects(
+      db.tool.execute({ operation: 'query', sql: 'select 1', load: ['nanoka:character:bad'] }, { signal }),
+      /nanoka:character:bad.*需要数字 ID/,
+    );
+    const value = await db.tool.execute(
+      { operation: 'query', load: ['nanoka:character'], sql: 'SELECT name FROM nanoka ORDER BY id', maxRows: 1 },
+      { signal },
+    );
+    assert.deepEqual(value.columns, ['name']);
+    assert.deepEqual(value.rows, [['散华']]);
+    assert.match(text(db.tool, value), /1 行，耗时 \d+ 毫秒（结果已截断）\n列：name/);
+    assert.match(text(db.tool, value), /提示：\n- Nanoka character 1102 不可用（ECONNRESET）/);
+    assert.ok(value.coverage.some(row => /nanoka:character，部分，1 条记录（缺少 1 条）/.test(row)));
+  } finally {
+    db.dispose();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('keeps the same interpolation fields in both database tool locales', () => {
+  function fields(dictionary: Record<string, string>): Record<string, string[]> {
+    return Object.fromEntries(
+      Object.entries(dictionary).map(([key, message]) => [
+        key,
+        Array.from(message.matchAll(/\{(\w+)\}/g), match => match[1]).sort(),
+      ]),
+    );
+  }
+
+  assert.deepEqual(fields(zh.text), fields(en.text));
 });
 
 test('loads one character and filters its 延奏 text with SQL', async () => {
@@ -706,7 +746,7 @@ test('warns when the cache cannot be brought inside its budget', async () => {
     );
     assert.deepEqual(value.rows, [[3]]);
     assert.ok(
-      value.notices.some(note => note.includes('over its 1 KiB budget')),
+      value.notices.some(note => note.includes('超出 1 KiB 预算')),
       value.notices.join(' | '),
     );
   } finally {
