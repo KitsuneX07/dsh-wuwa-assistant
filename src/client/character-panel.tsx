@@ -396,8 +396,8 @@ export function createCharacterPanel(
                               </span>
                               {result && Number.isFinite(result.score) && (
                                 <span className="ww-panel-score">
-                                  {t('echoScore')} {result.score.toFixed(2)} · {t('echoScoreGrade')}{' '}
-                                  {result.level.toUpperCase()}
+                                  {result.score.toFixed(2)}
+                                  {t('echoScoreSuffix')}
                                 </span>
                               )}
                             </p>
