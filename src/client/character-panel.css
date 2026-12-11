@@ -80,10 +80,10 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
 }
-/* This heading's element mark matches the 20px name line; other element icons stay 18px. */
+/* This heading's element mark reads larger than the 20px name line; other element icons stay 18px. */
 .ww-panel-heading .ww-character-element {
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
 }
 /* The art keeps its own crop and proportions: no focus, no second crop, no filter. */
 img.ww-character-portrait {
