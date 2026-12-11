@@ -3,14 +3,14 @@ import { test } from 'node:test';
 import { createConnection } from '../src/client/connection.ts';
 import { apply } from '../src/host/index.ts';
 import type { ConnectionRoute, HostContext } from '../src/host/index.ts';
-import { API_PATH } from '../src/shared/protocol.ts';
+import { API_PATH, CHARACTERS_PATH } from '../src/shared/protocol.ts';
 import type { ConnectionRequest, ConnectionResponse, DailyNote, IssueCode } from '../src/shared/protocol.ts';
 
 const proof = { lot_number: 'lot', captcha_output: 'solved', pass_token: 'proof', gen_time: '1' };
 const phone = '13800000000';
-const connectionUrl = `http://localhost${API_PATH}`;
 const role = { gameId: 3, serverId: 'server', roleId: '123456789', roleName: '漂泊者' };
 const other = { gameId: 3, serverId: 'other', roleId: '123456789', roleName: '另一角色' };
+const storedRole = { id: 'server/123456789', serverId: 'server', roleId: '123456789', roleName: '漂泊者' };
 
 function storable(record: unknown, path = 'payload'): void {
   if (record === undefined) throw new Error(`${path} is undefined`);
@@ -54,23 +54,27 @@ function mount(records = new Map<string, string>()) {
     },
   };
   apply(ctx);
+  function request(path: string, input: Record<string, unknown>): Promise<Response> {
+    const route = routes.get(path);
+    assert.ok(route);
+    return route.fetch(
+      new Request(`http://localhost${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+      }),
+    );
+  }
   return {
     records,
     dispose() {
       for (const dispose of disposers.reverse()) void dispose();
     },
     async call(action: ConnectionRequest['action'], args?: Record<string, unknown>): Promise<ConnectionResponse> {
-      const route = routes.get(API_PATH);
-      assert.ok(route);
-      const response = await route.fetch(
-        new Request(connectionUrl, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action, ...args }),
-        }),
-      );
+      const response = await request(API_PATH, { action, ...args });
       return response.json();
     },
+    roster: () => request(CHARACTERS_PATH, { action: 'list' }),
   };
 }
 
@@ -270,6 +274,15 @@ await test('connects with a pasted token and refuses a dead one without storing 
     // The session gets a fresh device id, sent as both devCode and did.
     assert.match(devices[1] ?? '', /^[0-9A-F-]{36}$/);
     assert.equal(devices[2], devices[1]);
+
+    const remounted = mount(plugin.records);
+    try {
+      paths.length = 0;
+      assert.deepEqual(await remounted.call('refresh'), connected);
+      assert.deepEqual(paths, ['/gamer/widget/game3/refresh']);
+    } finally {
+      remounted.dispose();
+    }
   } finally {
     plugin.dispose();
   }
@@ -356,6 +369,78 @@ await test('can disconnect an account with no linked character', async t => {
     assert.deepEqual(await plugin.call('refresh'), { connected: false });
     assert.equal(plugin.records.size, 0);
   } finally {
+    plugin.dispose();
+  }
+});
+
+await test('a roster token refresh cannot restore credentials after disconnect', { timeout: 3000 }, async t => {
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
+    assert.ok(url instanceof URL);
+    if (url.pathname === '/aki/roleBox/requestToken') {
+      started.resolve();
+      return finish.promise;
+    }
+    assert.equal(url.pathname, '/aki/roleBox/akiBox/roleData');
+    return reply({ roleList: [] });
+  });
+  const lateToken = reply({ accessToken: 'late-data-token' });
+
+  const grant = { token: 'old-token', deviceId: 'device', roles: [storedRole], selected: storedRole.id };
+  const plugin = mount(new Map([['ww-plugin/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]));
+  const roster = plugin.roster();
+  try {
+    await started.promise;
+    assert.deepEqual(await plugin.call('disconnect'), { connected: false });
+    finish.resolve(lateToken);
+    const stale = await roster;
+    assert.equal(stale.status, 408);
+    assert.deepEqual(await stale.json(), { error: { code: 'cancelled' } });
+    assert.equal(plugin.records.size, 0);
+    assert.deepEqual(await plugin.call('refresh'), { connected: false });
+  } finally {
+    finish.resolve(lateToken);
+    plugin.dispose();
+  }
+});
+
+await test('a roster expiry cannot delete credentials from a newer token login', { timeout: 3000 }, async t => {
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
+    assert.ok(url instanceof URL);
+    if (url.pathname === '/aki/roleBox/akiBox/roleData') {
+      started.resolve();
+      return finish.promise;
+    }
+    assert.equal(new Headers(options?.headers).get('token'), 'new-token');
+    if (url.pathname === '/user/mineV2') return reply({ mine: { userId: '808642915' } });
+    assert.equal(url.pathname, '/gamer/role/list');
+    return reply([]);
+  });
+  const expired = Response.json({ code: 220, success: false, msg: '登录已过期，请重新登录' });
+
+  const grant = {
+    token: 'old-token',
+    deviceId: 'device',
+    dataToken: 'old-data',
+    roles: [storedRole],
+    selected: storedRole.id,
+  };
+  const plugin = mount(new Map([['ww-plugin/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]));
+  const roster = plugin.roster();
+  try {
+    await started.promise;
+    const connected = await plugin.call('token-login', { token: 'new-token' });
+    assert.ok('connected' in connected && connected.connected);
+    finish.resolve(expired);
+    const stale = await roster;
+    assert.equal(stale.status, 408);
+    assert.deepEqual(await stale.json(), { error: { code: 'cancelled' } });
+    assert.deepEqual(await plugin.call('refresh'), connected);
+  } finally {
+    finish.resolve(expired);
     plugin.dispose();
   }
 });
