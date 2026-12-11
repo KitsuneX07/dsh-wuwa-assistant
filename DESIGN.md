@@ -29,6 +29,8 @@
   only through these explicit actions. Opening the list may load the roster. Selection uses the data already available.
 - Keep roster order and distinguish signed-out, unbound, empty, and failed states. Keep available rows visible during
   updates and partial failures. Mark rows with no saved details as not fetched.
+- Opening a resonator moves its portrait from the row's crop into the panel, and going back returns it to a visible
+  row. Skip the motion when the system requests reduced motion or the art is not loaded yet.
 
 ## Settings
 

@@ -4,11 +4,13 @@ import { listView, panelRow } from './character-list-state.ts';
 import type { PanelSelection } from './character-list-state.ts';
 import { createCharacterPanel } from './character-panel.tsx';
 import type { CharactersStore } from './characters.ts';
-import { warmImage } from './image-cache.ts';
+import { peekCachedImage, warmImage } from './image-cache.ts';
 import type { Translate } from './locales.ts';
 import { portraitFace } from './portrait-crops.ts';
 import { portraitUrl } from './portrait-index.ts';
 import type { PortraitIndexStore } from './portrait-index.ts';
+import { motionAllowed, overlaps, playPortraitMotion, rectBox } from './portrait-transition.ts';
+import type { MotionRequest, PortraitMotion, PortraitPose } from './portrait-transition.ts';
 import type { ThemeStore } from './theme-store.ts';
 import css from './character-list.css';
 
@@ -44,6 +46,12 @@ export function createCharacterList(
     const scroller = useRef<HTMLDivElement>(null);
     /** Where the list stood, and which binding it stood in, when the panel took over the scroller. */
     const listPlace = useRef<{ epoch: number; top: number; left: number; id: number } | undefined>(undefined);
+    /** The overlay layer at the scroller's top-left corner; the portrait transition draws into it. */
+    const layer = useRef<HTMLDivElement>(null);
+    /** The running portrait transition; there is never more than one. */
+    const motion = useRef<PortraitMotion | undefined>(undefined);
+    /** The transition the next layout of the other view plays, measured before the views swap. */
+    const pendingMotion = useRef<{ toPanel: boolean; request: MotionRequest } | undefined>(undefined);
     const open = panelRow(rows, selection, state.bindingEpoch);
     const panelOpen = open !== undefined;
     const updateOne = t('updateOne');
@@ -54,6 +62,9 @@ export function createCharacterList(
       portraits.ensure();
     }, []);
 
+    // Leaving the tab mid-transition removes the overlay with the view it belonged to.
+    useEffect(() => () => motion.current?.cancel(), []);
+
     /** Start the panel portrait before the row is clicked, so the cache is already warm. */
     function prefetchPortrait(id: number, name: string | undefined): void {
       if (!name || !portraitIndex.catalog || !portraitIndex.version) return;
@@ -61,13 +72,55 @@ export function createCharacterList(
       if (url) warmImage(url, portraitIndex.version);
     }
 
+    /** The row's avatar and where its crop is drawn, when the row shows the Nanoka art. */
+    function avatarOf(id: number): { avatar: HTMLElement; pose: PortraitPose } | undefined {
+      const avatar = scroller.current?.querySelector<HTMLElement>(
+        `[data-character-id="${id}"] .ww-character-avatar--portrait`,
+      );
+      const image = avatar?.querySelector('img');
+      if (!avatar || !image) return undefined;
+      return {
+        avatar,
+        pose: { frame: rectBox(avatar.getBoundingClientRect()), image: rectBox(image.getBoundingClientRect()) },
+      };
+    }
+
+    /** Stop the running transition, and report where its art stood for the one that takes over. */
+    function stopMotion(): { id: number; source: string; pose: PortraitPose } | undefined {
+      const running = motion.current;
+      if (!running) return undefined;
+      const stopped = { id: running.id, source: running.source, pose: running.current() };
+      running.cancel();
+      return stopped;
+    }
+
+    function play(request: MotionRequest, to: PortraitPose, hide: HTMLElement, fade: readonly Element[]) {
+      const host = layer.current;
+      if (!host) return;
+      const running = playPortraitMotion(host, request, to, hide, fade, () => {
+        if (motion.current === running) motion.current = undefined;
+      });
+      motion.current = running;
+    }
+
     // The panel replaces the list in the same scroller: the panel starts at its top, and the
     // list comes back where it stood, in both directions, with focus on the row that opened it.
+    // Once the new view is laid out, the art travels between the row's crop and the portrait.
     useLayoutEffect(() => {
       const element = scroller.current;
       if (!element) return;
+      const pending = pendingMotion.current;
+      pendingMotion.current = undefined;
+      // A swap nobody asked for, such as a binding change, ends a running transition at once.
+      motion.current?.cancel();
       if (panelOpen) {
         element.scrollTop = 0;
+        const portrait = element.querySelector<HTMLImageElement>('img.ww-character-portrait');
+        const panel = element.querySelector('.ww-character-panel');
+        if (pending?.toPanel && portrait && panel) {
+          const box = rectBox(portrait.getBoundingClientRect());
+          play(pending.request, { frame: box, image: box }, portrait, [panel]);
+        }
         return;
       }
       const place = listPlace.current;
@@ -79,9 +132,22 @@ export function createCharacterList(
       const opener = element.querySelector<HTMLButtonElement>(`[data-character-id="${place.id}"] .ww-character-open`);
       // `preventScroll`: focusing must not scroll the list away from the restored place.
       (opener ?? element.querySelector<HTMLButtonElement>('.ww-character-open'))?.focus({ preventScroll: true });
+      // The art returns only to a crop the user can see; the rest of the list fades in around it.
+      if (!pending || pending.toPanel || pending.request.id !== place.id) return;
+      const target = avatarOf(place.id);
+      if (!target || !overlaps(target.pose.frame, rectBox(element.getBoundingClientRect()))) return;
+      const fade = Array.from(element.children).filter(child => child !== layer.current && child.localName !== 'style');
+      play(pending.request, target.pose, target.avatar, fade);
     }, [panelOpen]);
 
-    function show(id: number) {
+    function show(id: number, portrait: string | undefined) {
+      const stopped = stopMotion();
+      // Only art already in memory travels, so the panel draws it on its first layout. It leaves
+      // from the row's crop, or from wherever a return to this row stopped.
+      const source = peekCachedImage(portrait, portraitIndex.version);
+      const from = stopped?.id === id ? stopped.pose : avatarOf(id)?.pose;
+      pendingMotion.current =
+        source && from && motionAllowed() ? { toPanel: true, request: { id, source, from } } : undefined;
       const element = scroller.current;
       listPlace.current = {
         epoch: state.bindingEpoch,
@@ -92,6 +158,22 @@ export function createCharacterList(
       setSelection({ epoch: state.bindingEpoch, id });
     }
 
+    function close() {
+      const stopped = stopMotion();
+      const element = scroller.current;
+      const portrait = element?.querySelector<HTMLImageElement>('img.ww-character-portrait');
+      const box = portrait ? rectBox(portrait.getBoundingClientRect()) : undefined;
+      // The art leaves from wherever an opening stopped, or from the portrait while it is in view.
+      const visible = element && box && overlaps(box, rectBox(element.getBoundingClientRect()));
+      const from = stopped?.pose ?? (box && visible ? { frame: box, image: box } : undefined);
+      const source = stopped?.source ?? portrait?.src;
+      pendingMotion.current =
+        open && source && from && motionAllowed()
+          ? { toPanel: false, request: { id: open.id, source, from } }
+          : undefined;
+      setSelection(undefined);
+    }
+
     return (
       <div
         className={open ? 'ww-characters ww-characters--panel' : 'ww-characters'}
@@ -99,8 +181,9 @@ export function createCharacterList(
         ref={scroller}
       >
         <style>{css}</style>
+        <div className="ww-portrait-motion" ref={layer} aria-hidden="true" />
         {open ? (
-          <CharacterPanel t={t} row={open} back={() => setSelection(undefined)} />
+          <CharacterPanel t={t} row={open} back={close} />
         ) : (
           <>
             {role && (
@@ -160,7 +243,7 @@ export function createCharacterList(
                                 type="button"
                                 className="ww-character-open"
                                 aria-label={`${openPanel} · ${character.name}`}
-                                onClick={() => show(id)}
+                                onClick={() => show(id, portrait)}
                               >
                                 <span title={character.name}>{character.name}</span>
                               </button>
@@ -236,7 +319,7 @@ export function createCharacterList(
                               type="button"
                               className="ww-character-open"
                               aria-label={`${openPanel} · ${failure.name}`}
-                              onClick={() => show(id)}
+                              onClick={() => show(id, portrait)}
                             >
                               <span title={failure.name}>{failure.name}</span>
                             </button>

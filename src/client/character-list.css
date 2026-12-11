@@ -15,10 +15,33 @@
   gap: 12px;
   height: 100%;
   overflow: auto;
+  position: relative;
   box-sizing: border-box;
   padding: 16px;
   color: var(--dsw-alias-label-primary);
   font-size: 14px;
+}
+
+/* The portrait transition's layer: pinned to the scroller's top-left corner, clipped by it, and
+   never in the way of the pointer. */
+.ww-portrait-motion {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+.ww-portrait-motion-frame {
+  position: absolute;
+  overflow: hidden;
+}
+.ww-portrait-motion-frame img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  max-height: none;
 }
 
 .ww-characters p { margin: 0; overflow-wrap: anywhere; }

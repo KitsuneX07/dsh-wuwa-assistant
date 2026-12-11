@@ -112,7 +112,8 @@ export function createCharacterAvatar(React: ReactRuntime) {
 /**
  * The panel's portrait: the index art shown at its own crop and proportions, with no focus,
  * second crop, or filter. Without art, or when the art fails to load, the name's first
- * character stands in; the KuroBBS portrait is never used here.
+ * character stands in; the KuroBBS portrait is never used here. The box takes the art's
+ * proportions before it decodes, so the opening transition can measure it at once.
  */
 export function createCharacterPortrait(React: ReactRuntime) {
   const { useEffect, useState } = React;
@@ -146,6 +147,8 @@ export function createCharacterPortrait(React: ReactRuntime) {
         className="ww-character-portrait"
         src={image}
         alt=""
+        width={PORTRAIT_WIDTH}
+        height={PORTRAIT_HEIGHT}
         loading="lazy"
         referrerPolicy="no-referrer"
         onError={() => setFailed(source)}
