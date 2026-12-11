@@ -1,0 +1,30 @@
+[
+  {
+    "op": "&&",
+    "sub": [
+      {
+        "key": "sonata_5",
+        "op": "in",
+        "value": ["羽落空尘之歌"]
+      },
+      {
+        "key": "modal",
+        "op": "=",
+        "value": "phantom"
+      }
+    ],
+    "choose": "calc-phantom-featherfall.json"
+  },
+  {
+    "key": "sonata_5",
+    "op": "in",
+    "value": ["羽落空尘之歌"],
+    "choose": "calc-featherfall.json"
+  },
+  {
+    "choose": "calc-phantom.json",
+    "key": "modal",
+    "op": "=",
+    "value": "phantom"
+  }
+]
