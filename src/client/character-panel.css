@@ -366,6 +366,37 @@ body[data-ds-dark-theme] .ww-panel-chains li[data-unlocked='true'] {
   white-space: nowrap;
   text-align: end;
 }
+/* Effective substats follow WWUID's gold / purple / blue tiers; a max roll tints the number. */
+.ww-panel-stat-name[data-stat-color='s'],
+.ww-panel-stat-value[data-stat-color='s'] {
+  color: #8a6d00;
+}
+.ww-panel-stat-name[data-stat-color='a'],
+.ww-panel-stat-value[data-stat-color='a'] {
+  color: #7a3fa8;
+}
+.ww-panel-stat-name[data-stat-color='b'],
+.ww-panel-stat-value[data-stat-color='b'] {
+  color: #0b6ea8;
+}
+.ww-panel-stat-value[data-stat-color='max'] {
+  color: #b42318;
+}
+body[data-ds-dark-theme] .ww-panel-stat-name[data-stat-color='s'],
+body[data-ds-dark-theme] .ww-panel-stat-value[data-stat-color='s'] {
+  color: #eab704;
+}
+body[data-ds-dark-theme] .ww-panel-stat-name[data-stat-color='a'],
+body[data-ds-dark-theme] .ww-panel-stat-value[data-stat-color='a'] {
+  color: #c084fc;
+}
+body[data-ds-dark-theme] .ww-panel-stat-name[data-stat-color='b'],
+body[data-ds-dark-theme] .ww-panel-stat-value[data-stat-color='b'] {
+  color: #6cc7ff;
+}
+body[data-ds-dark-theme] .ww-panel-stat-value[data-stat-color='max'] {
+  color: #ff7a68;
+}
 
 .ww-panel-echo {
   display: grid;

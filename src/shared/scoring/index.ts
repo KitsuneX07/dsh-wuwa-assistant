@@ -1,4 +1,6 @@
 export { selectCalcMap } from './calc-maps.ts';
+export { echoStatColors } from './stat-colors.ts';
+export type { StatColor } from './stat-colors.ts';
 
 const levels = ['c', 'b', 'a', 's', 'ss', 'sss'] as const;
 const costIndices = { 1: 0, 3: 1, 4: 2 } as const;
@@ -17,6 +19,11 @@ export interface CalcMap {
   readonly skill_weight?: readonly number[];
   readonly score_max: readonly number[];
   readonly props_grade: readonly (readonly number[])[];
+  readonly grade?: {
+    readonly valid_s?: readonly string[];
+    readonly valid_a?: readonly string[];
+    readonly valid_b?: readonly string[];
+  };
 }
 
 export function scoreEcho({

@@ -1,6 +1,6 @@
 import type * as React from 'react';
 import type { Character } from '../shared/protocol.ts';
-import { scoreEcho, selectCalcMap } from '../shared/scoring/index.ts';
+import { echoStatColors, scoreEcho, selectCalcMap } from '../shared/scoring/index.ts';
 import aeroStatIcon from './artwork/stats/aero-dmg-bonus.webp';
 import atkStatIcon from './artwork/stats/atk.webp';
 import basicStatIcon from './artwork/stats/basic-attack-dmg-bonus.webp';
@@ -407,6 +407,9 @@ export function createCharacterPanel(
                           {stats.map((stat, statIndex) => {
                             const icon = echoStatIcon(stat.name, echoElement, stat.iconUrl);
                             const elementIcon = isElementEchoStat(stat.name);
+                            // WWUID colors substats only; the two main stats keep the default text color.
+                            const colors =
+                              calcMap && statIndex >= 2 ? echoStatColors(stat.name, stat.value, calcMap) : undefined;
                             return (
                               <li key={`${stat.name}-${statIndex}`}>
                                 <span className="ww-panel-stat-label">
@@ -420,11 +423,13 @@ export function createCharacterPanel(
                                       loading="lazy"
                                     />
                                   )}
-                                  <span className="ww-panel-stat-name" title={stat.name}>
+                                  <span className="ww-panel-stat-name" data-stat-color={colors?.name} title={stat.name}>
                                     {stat.name}
                                   </span>
                                 </span>
-                                <span className="ww-panel-stat-value">{stat.value}</span>
+                                <span className="ww-panel-stat-value" data-stat-color={colors?.value}>
+                                  {stat.value}
+                                </span>
                               </li>
                             );
                           })}

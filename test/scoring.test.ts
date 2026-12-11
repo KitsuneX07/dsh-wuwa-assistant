@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseCalcFile } from '../src/shared/scoring/conditions.ts';
-import { scoreEcho, selectCalcMap } from '../src/shared/scoring/index.ts';
+import { echoStatColors, scoreEcho, selectCalcMap } from '../src/shared/scoring/index.ts';
 import calcFeibiBase from '../vendor/wwuid/character/菲比/calc.json' with { type: 'json' };
 import calcFeibiLight from '../vendor/wwuid/character/菲比/calc-新光套.json' with { type: 'json' };
 import calcHeart1 from '../vendor/wwuid/character/心/calc.json' with { type: 'json' };
@@ -171,6 +171,21 @@ test('skips unsupported conditions and normalizes comparisons and list membershi
     { threshold: '6%', options: ['3%', '8'] },
   );
   assert.equal(selected, 'valid');
+});
+
+test('colors effective substats and flags max rolls', () => {
+  const lily = selectCalcMap('1512');
+  assert.deepEqual(echoStatColors('生命', '580', lily), { name: 's', value: 'max' });
+  assert.deepEqual(echoStatColors('生命', '470', lily), { name: 's', value: 's' });
+  assert.deepEqual(echoStatColors('生命百分比', '11.6%', lily), { name: 's', value: 'max' });
+  assert.deepEqual(echoStatColors('共鸣效率', '12.4%', lily), { name: 's', value: 'max' });
+  assert.deepEqual(echoStatColors('暴击', '10.5%', lily), { name: 'a', value: 'max' });
+  assert.deepEqual(echoStatColors('暴击', '9.3%', lily), { name: 'a', value: 'a' });
+  assert.deepEqual(echoStatColors('攻击', '60', lily), {});
+
+  const moning = selectCalcMap('1209');
+  assert.deepEqual(echoStatColors('暴击', '6%', moning), { name: 'b', value: 'b' });
+  assert.deepEqual(echoStatColors('热熔伤害加成', '10%', moning), { name: 'a', value: 'a' });
 });
 
 test('falls back to the default map for an unknown or unreleased role', () => {
