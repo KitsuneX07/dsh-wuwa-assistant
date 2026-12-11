@@ -1,5 +1,6 @@
 import type * as React from 'react';
 import type { Character } from '../shared/protocol.ts';
+import { scoreEcho, selectCalcMap } from '../shared/scoring/index.ts';
 import aeroStatIcon from './artwork/stats/aero-dmg-bonus.webp';
 import atkStatIcon from './artwork/stats/atk.webp';
 import basicStatIcon from './artwork/stats/basic-attack-dmg-bonus.webp';
@@ -38,14 +39,6 @@ export interface CharacterPanelProps {
   row: CharacterRow;
   back(): void;
 }
-
-/**
- * Scores are placeholders: no scoring rule exists yet, and the digits must not read as a result.
- * They stay the same for every echo so nothing here can be mistaken for a computed value.
- */
-const placeholderScore = '00.0';
-const placeholderTotalScore = '000.0';
-const placeholderGrade = '--';
 
 /**
  * The character theme whose label names this resonator in either dictionary, independent of
@@ -200,6 +193,13 @@ export function createCharacterPanel(
         } as React.CSSProperties)
       : undefined;
     const echoElement = character?.element.name ?? '';
+    const calcMap =
+      showEchoScores && character
+        ? selectCalcMap(String(character.id), {
+            chain: character.chainUnlocked,
+            ph: character.echoes.items.find(({ sonata }) => sonata && sonata.pieces >= 5)?.sonata?.name,
+          })
+        : undefined;
 
     return (
       <div className="ww-character-panel">
@@ -366,19 +366,20 @@ export function createCharacterPanel(
               {character.echoes.items.length === 0 ? (
                 <p className="ww-secondary">{t('echoesEmpty')}</p>
               ) : (
-                <>
-                  {showEchoScores && (
-                    <p className="ww-panel-score-total">
-                      <span>{t('echoScoreTotal')}</span>
-                      <b>{placeholderTotalScore}</b>
-                      <span>
-                        {t('echoScoreGrade')} {placeholderGrade}
-                      </span>
-                    </p>
-                  )}
-                  {showEchoScores && <p className="ww-secondary">{t('echoScorePlaceholder')}</p>}
-                  <ul className="ww-panel-echoes">
-                    {character.echoes.items.map((echo, index) => (
+                <ul className="ww-panel-echoes">
+                  {character.echoes.items.map((echo, index) => {
+                    const stats = [...echo.mainStats, ...echo.subStats];
+                    const { cost } = echo;
+                    const result =
+                      calcMap && (cost === 1 || cost === 3 || cost === 4)
+                        ? scoreEcho({
+                            cost,
+                            props: stats.map(stat => ({ attributeName: stat.name, attributeValue: stat.value })),
+                            calcMap,
+                            element: echoElement,
+                          })
+                        : undefined;
+                    return (
                       // `echo.id` is the echo's type id, so two equipped echoes can share it; the
                       // slot keeps each card its own state when an update replaces the list.
                       <li key={`${index}:${echo.id}`} className="ww-panel-echo">
@@ -393,16 +394,17 @@ export function createCharacterPanel(
                               <span>
                                 {t('echoCost')} {echo.cost}
                               </span>
-                              {showEchoScores && (
+                              {result && Number.isFinite(result.score) && (
                                 <span className="ww-panel-score">
-                                  {t('echoScore')} {placeholderScore} · {t('echoScoreGrade')} {placeholderGrade}
+                                  {t('echoScore')} {result.score.toFixed(2)} · {t('echoScoreGrade')}{' '}
+                                  {result.level.toUpperCase()}
                                 </span>
                               )}
                             </p>
                           </div>
                         </div>
                         <ul className="ww-panel-echo-stats">
-                          {[...echo.mainStats, ...echo.subStats].map((stat, statIndex) => {
+                          {stats.map((stat, statIndex) => {
                             const icon = echoStatIcon(stat.name, echoElement, stat.iconUrl);
                             const elementIcon = isElementEchoStat(stat.name);
                             return (
@@ -428,9 +430,9 @@ export function createCharacterPanel(
                           })}
                         </ul>
                       </li>
-                    ))}
-                  </ul>
-                </>
+                    );
+                  })}
+                </ul>
               )}
             </section>
           </>

@@ -1,0 +1,42 @@
+name: Sync WWUID weights
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-wwuid
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run sync:wwuid
+      - run: npm run check
+      - run: npm test
+      - uses: peter-evans/create-pull-request@v7
+        with:
+          add-paths: |
+            vendor/wwuid
+            src/shared/scoring/weights.generated.json
+          branch: wwuid-weights
+          delete-branch-on-merge: true
+          title: 'chore: sync WWUID weights'
+          commit-message: 'chore: sync WWUID weights'
+          body: |
+            Snapshot of `MoonShadow1976/WutheringWavesUID` (`WutheringWavesUID/utils/map/character`).
+
+            Weight values change the score of every echo for that character: review the diff before merging.
+            The upstream commit is recorded in `vendor/wwuid/source.json`.

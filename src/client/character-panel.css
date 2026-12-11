@@ -396,15 +396,7 @@ body[data-ds-dark-theme] .ww-panel-chains li[data-unlocked='true'] {
 /* Element damage art joins the monochrome echo stat set; alpha edges stay intact. */
 .ww-panel-echo-stat-element-icon { filter: brightness(0) invert(1); }
 
-/* Placeholder scores read as secondary text, so they never compete with the game data. */
-.ww-panel-score,
-.ww-panel-score-total {
+.ww-panel-score {
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
-}
-.ww-panel-score-total {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 6px;
 }
