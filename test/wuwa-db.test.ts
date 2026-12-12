@@ -20,10 +20,10 @@ import {
 import type { NanokaRow } from '../src/host/db/store.ts';
 import { apply as applyPreset } from '../src/host/preset.ts';
 import {
+  collectionUrl,
   detailUrl,
   indexUrl,
   MANIFEST_URL,
-  sonataUrl,
   wikiRevisionsUrl,
   wikiSearchUrl,
 } from '../src/host/db/upstream.ts';
@@ -128,7 +128,7 @@ function nanokaRoutes(): Record<string, Route> {
   const routes: Record<string, Route> = { [MANIFEST_URL]: { body: manifest } };
   routes[indexUrl(VERSION, 'character')] = { body: characterIndex };
   routes[indexUrl(VERSION, 'weapon')] = { body: weaponIndex };
-  routes[sonataUrl(VERSION, 'zh')] = { body: sonata };
+  routes[collectionUrl(VERSION, 'zh', 'sonata')] = { body: sonata };
   routes[detailUrl(VERSION, 'zh', 'character', '1204')] = { body: mortefi, etag: '"m1"' };
   routes[detailUrl(VERSION, 'zh', 'character', '1102')] = { body: sanhua };
   return routes;
@@ -606,7 +606,7 @@ test('keeps a shared sonata file usable for one set and for all sets', async () 
     );
     assert.deepEqual(all.rows, [['凝夜白霜', '冷凝伤害提升10%']]);
     assert.ok(all.coverage.some(line => line.includes('sonata') && line.includes('complete')));
-    assert.equal(log.filter(url => url === sonataUrl(VERSION, 'zh')).length, 1);
+    assert.equal(log.filter(url => url === collectionUrl(VERSION, 'zh', 'sonata')).length, 1);
   } finally {
     db.dispose();
     await rm(home, { recursive: true, force: true });
@@ -870,6 +870,94 @@ test('caps an unqualified query at the default row limit', async () => {
   }
 });
 
+test('selects the active tower and wastes by calendar day even with cached past and future cycles', async () => {
+  let now = Date.parse('2026-12-06T15:59:59Z');
+  const { home, create } = open({ now: () => now });
+  const routes = nanokaRoutes();
+  const cycles = {
+    41: { begin: '2026-11-09', end: '2026-12-07' },
+    42: { begin: '2026-12-07', end: '2027-01-04' },
+    43: { begin: '2027-01-04', end: '2027-02-01' },
+  };
+  for (const kind of ['tower', 'slash']) {
+    routes[indexUrl(VERSION, kind)] = { body: cycles };
+    for (const [id, dates] of Object.entries(cycles)) {
+      routes[detailUrl(VERSION, 'zh', kind, id)] = {
+        body: { ...dates, area: { 1: { floor: { 1: { area_name: '残响之塔' } } } } },
+      };
+    }
+  }
+  const log: string[] = [];
+  const db = create(routes, log);
+  const run = () =>
+    db.tool.execute(
+      {
+        operation: 'query',
+        load: ['nanoka:tower:current', 'nanoka:slash:current'],
+        sql: `SELECT id, $slash, data->>'begin', data->>'$.area.1.floor.1.area_name' FROM nanoka
+      WHERE version=$version AND lang=$lang AND kind='tower' AND level='detail' AND id=$tower`,
+      },
+      { signal },
+    );
+  try {
+    assert.deepEqual((await run()).rows, [['41', '41', '2026-11-09', '残响之塔']]);
+    now += 1000;
+    assert.deepEqual((await run()).rows, [['42', '42', '2026-12-07', '残响之塔']]);
+    assert.ok(!log.some(url => url.endsWith('/43.json')));
+    now = Date.parse('2027-02-01T00:00:00Z');
+    await assert.rejects(run(), /No unique tower cycle/);
+  } finally {
+    db.dispose();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('queries localized item, achievement, matrix, monster and version change records', async () => {
+  const { home, create } = open();
+  const routes = nanokaRoutes();
+  const root = `https://static.nanoka.cc/ww/${VERSION}`;
+  routes[`${root}/zh/item.json`] = { body: { 2: { name: '贝币' } } };
+  routes[`${root}/zh/item_all.json`] = { body: { 2: { name: '贝币', desc: '货币' }, 3: { name: '星声' } } };
+  routes[`${root}/zh/achievement/achievement.json`] = { body: { achievement: { 100101: { name: '抛瓦！' } } } };
+  routes[`${root}/diff/zh.json`] = {
+    body: { fromVersion: '3.7', toVersion: VERSION, items: [{ id: '1508', name: '千咲' }] },
+  };
+  routes[`${root}/newtower.json`] = { body: { 18: { name: { zh: '奇点扩张' } } } };
+  routes[`${root}/monster.json`] = { body: { 310000010: { zh: '先锋幼岩' } } };
+  routes[`${root}/zh/monster/310000010.json`] = { body: { base_stats: { damage_resistance_phys: 1000 } } };
+  const db = create(routes);
+  try {
+    const result = await db.tool.execute(
+      {
+        operation: 'query',
+        load: [
+          'nanoka:item:index',
+          'nanoka:item:2',
+          'nanoka:achievement',
+          'nanoka:diff',
+          'nanoka:newtower:index',
+          'nanoka:monster:310000010',
+        ],
+        sql: `SELECT kind, name, coalesce(data->>'desc', data->>'fromVersion', data->>'$.base_stats.damage_resistance_phys')
+        FROM nanoka WHERE version=$version AND lang=$lang ORDER BY kind, level`,
+      },
+      { signal },
+    );
+    assert.deepEqual(result.rows, [
+      ['achievement', '抛瓦！', null],
+      ['diff', '千咲', '3.7'],
+      ['item', '贝币', '货币'],
+      ['item', '贝币', null],
+      ['monster', '先锋幼岩', 1000],
+      ['monster', '先锋幼岩', null],
+      ['newtower', '奇点扩张', null],
+    ]);
+  } finally {
+    db.dispose();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test('validates load selectors and query parameters', () => {
   assert.deepEqual(parseSelector('nanoka:character:1204'), { source: 'nanoka', kind: 'character', ids: ['1204'] });
   assert.deepEqual(parseSelector('nanoka:character:index'), {
@@ -880,7 +968,8 @@ test('validates load selectors and query parameters', () => {
   assert.deepEqual(parseSelector('nanoka:sonata'), { source: 'nanoka', kind: 'sonata' });
   assert.deepEqual(parseSelector('wiki:频整器'), { source: 'wiki', text: '频整器' });
   assert.throws(() => parseSelector('nanoka:sonata:index'), /no index level/);
-  assert.throws(() => parseSelector('nanoka:monster'), /unknown Nanoka kind/);
+  assert.throws(() => parseSelector('nanoka:unknown'), /unknown Nanoka kind/);
+  assert.throws(() => parseSelector('nanoka:newtower:current'), /numeric entity ID/);
   assert.throws(() => parseSelector('nanoka:character:abc'), /numeric entity ID/);
   assert.throws(() => parseSelector('character'), /must start with nanoka: or wiki:/);
   assert.throws(() => parseSelector('wiki:'), /title or search text/);

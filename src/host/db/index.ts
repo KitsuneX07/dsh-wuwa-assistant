@@ -3,8 +3,7 @@ import { existsSync } from 'node:fs';
 import { createCache } from './loader.ts';
 import type { Selector } from './loader.ts';
 import { checkStatement, MAX_BYTES, MAX_ROWS, MAX_SQL_LENGTH, QUERY_TIMEOUT, runReadOnlyQuery } from './query.ts';
-import { BUDGET_BYTES, databaseFile } from './store.ts';
-import type { Kind } from './store.ts';
+import { BUDGET_BYTES, databaseFile, isCollection, KINDS } from './store.ts';
 import { dbLocale } from './text.ts';
 import type { DbText } from './text.ts';
 import type { FetchLike } from './upstream.ts';
@@ -13,7 +12,6 @@ const DEFAULT_MAX_ROWS = 20;
 const MAX_LOAD = 8;
 const TOOL_TIMEOUT = 180_000;
 const LANGS = ['zh', 'en', 'ja', 'ko'] as const;
-const KINDS: readonly Kind[] = ['character', 'weapon', 'echo', 'sonata'];
 
 const coverageNotes = {
   'single localized file': 'coverageSonata',
@@ -186,10 +184,11 @@ export function parseSelector(value: string, t = dbLocale('en').t): Selector {
   const kind = KINDS.find(candidate => candidate === rawKind);
   if (kind === undefined) throw new Error(t('unknownKind', { kind: rawKind, kinds: KINDS.join(', ') }));
   if (target === undefined) return { source: 'nanoka', kind };
+  if (target === 'current' && (kind === 'tower' || kind === 'slash')) {
+    return { source: 'nanoka', kind, current: true };
+  }
   if (target === 'index') {
-    if (kind === 'sonata') {
-      throw new Error(t('sonataIndex'));
-    }
+    if (isCollection(kind) && kind !== 'item') throw new Error(t('noIndex', { kind }));
     return { source: 'nanoka', kind, indexOnly: true };
   }
   if (!/^\d{1,12}$/.test(target)) {
@@ -249,10 +248,15 @@ export function createWuwaDb(options: WuwaDbOptions = {}) {
 
   async function query(args: Input, exec: ToolRun): Promise<ToolValue> {
     const notices: string[] = [];
-    if (args.load.length > 0) await cache.load(args.load, args.version, args.lang, exec.signal, notices);
+    const bindings =
+      args.load.length > 0 ? await cache.load(args.load, args.version, args.lang, exec.signal, notices) : undefined;
     cache.open();
     const started = now();
-    const outcome = await runReadOnlyQuery(file, args.sql ?? '', { maxRows: args.maxRows, timeoutMs: QUERY_TIMEOUT });
+    const outcome = await runReadOnlyQuery(file, args.sql ?? '', {
+      maxRows: args.maxRows,
+      timeoutMs: QUERY_TIMEOUT,
+      bindings,
+    });
     const elapsedMs = Math.max(0, now() - started);
     if (outcome.kind === 'timeout') {
       throw new Error(t('queryTimeout', { seconds: QUERY_TIMEOUT / 1000 }));

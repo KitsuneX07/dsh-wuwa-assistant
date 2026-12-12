@@ -74,13 +74,17 @@ export function detailUrl(version: string, lang: string, kind: string, id: strin
   return `${NANOKA}/ww/${version}/${lang}/${kind}/${id}.json`;
 }
 
-export function sonataUrl(version: string, lang: string): string {
-  return `${NANOKA}/ww/${version}/${lang}/sonata.json`;
+export function collectionUrl(version: string, lang: string, kind: string): string {
+  if (kind === 'diff') return `${NANOKA}/ww/${version}/diff/${lang}.json`;
+  const file = kind === 'achievement' ? 'achievement/achievement' : kind === 'item' ? 'item_all' : kind;
+  return `${NANOKA}/ww/${version}/${lang}/${file}.json`;
 }
 
 /** Index entries name an entity in every language; prefer the requested one. */
 export function readIndexEntry(raw: unknown, lang: string): { name?: string } {
-  const entry = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined;
+  const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : undefined;
+  if (typeof record?.name === 'string') return { name: record.name };
+  const entry = (record?.name as Record<string, unknown> | undefined) ?? record;
   for (const key of [lang, 'zh', 'en']) {
     const value = entry?.[key];
     if (typeof value === 'string' && value.trim()) return { name: value };

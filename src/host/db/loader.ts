@@ -5,6 +5,7 @@ import {
   dropStaleRemote,
   dropVersions,
   enforceBudget,
+  isCollection,
   openStore,
   readRemote,
   writeCoverage,
@@ -15,6 +16,7 @@ import {
 import type { Kind, NanokaRow } from './store.ts';
 import type { DbText } from './text.ts';
 import {
+  collectionUrl,
   detailUrl,
   indexUrl,
   MANIFEST_URL,
@@ -25,7 +27,6 @@ import {
   readWikiSearch,
   request,
   resolveVersion,
-  sonataUrl,
   wikiPageUrl,
   wikiRevisionsUrl,
   wikiSearchUrl,
@@ -41,7 +42,7 @@ const WIKI_SEARCH_LIMIT = 2;
 const WIKI_KEEP = 200;
 
 export type Selector =
-  | { source: 'nanoka'; kind: Kind; ids?: string[]; indexOnly?: boolean }
+  | { source: 'nanoka'; kind: Kind; ids?: string[]; indexOnly?: boolean; current?: boolean }
   | { source: 'wiki'; text: string };
 
 interface LoadState {
@@ -49,6 +50,7 @@ interface LoadState {
   signal: AbortSignal;
   notice(message: string): void;
   manifest?: Manifest;
+  bindings: Record<string, string>;
 }
 
 interface FetchFailure {
@@ -176,14 +178,31 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
     return version;
   }
 
+  // Replace complete snapshots atomically so removed entries cannot win a later date lookup.
+  function saveRows(rows: NanokaRow[], version: string, lang: string, kind: Kind, replace?: 'index' | 'detail') {
+    const database = store();
+    database.exec('BEGIN');
+    try {
+      if (replace) {
+        database
+          .prepare('DELETE FROM nanoka WHERE version = ? AND lang = ? AND kind = ? AND level = ?')
+          .run(version, lang, kind, replace);
+      }
+      writeNanoka(database, rows);
+      database.exec('COMMIT');
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   async function readIndex(
     state: LoadState,
     version: string,
     kind: Kind,
   ): Promise<{ ids: string[]; names: Map<string, string> }> {
-    const url = indexUrl(version, kind);
-    // The index file is language independent, so its body is kept to build rows
-    // for another language without downloading it again.
+    const url = indexUrl(kind === 'item' ? `${version}/${state.lang}` : version, kind);
+    // Most indexes carry all languages. Retain the body for subsequent locales.
     const outcome = await fetchUrl(state, url, DATA_TTL, true);
     const body = outcome.kind === 'payload' ? outcome.body : outcome.kind === 'unchanged' ? outcome.body : undefined;
     if (body !== undefined) {
@@ -205,13 +224,13 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
             fetchedAt: stamp,
           });
         }
-        writeNanoka(store(), rows);
+        saveRows(rows, version, state.lang, kind, 'index');
       } catch (error) {
         state.notice(t('indexUnreadable', { kind, reason: reasonText(error) }));
       }
     } else if (outcome.kind === 'failed') {
       state.notice(t('indexUnavailable', { kind, reason: outcome.message }));
-    } else if (outcome.kind === 'missing') {
+    } else {
       state.notice(t('indexStatus', { kind, status: outcome.status }));
     }
     const rows = store()
@@ -224,40 +243,45 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
     return { ids: rows.map(row => String(row.id)), names };
   }
 
-  async function writeSonata(state: LoadState, version: string, ids: readonly string[] | undefined): Promise<number> {
-    const url = sonataUrl(version, state.lang);
+  async function loadCollection(state: LoadState, version: string, kind: Kind, ids?: string[]) {
+    const url = collectionUrl(version, state.lang, kind);
     const outcome = await fetchUrl(state, url, DATA_TTL, true);
-    const body = outcome.kind === 'payload' ? outcome.body : outcome.kind === 'unchanged' ? outcome.body : undefined;
-    if (body !== undefined) {
+    if (outcome.kind === 'failed') {
+      state.notice(t('collectionUnavailable', { kind, reason: outcome.message }));
+    } else if (outcome.kind === 'missing' || outcome.body === undefined) {
+      state.notice(t('collectionStatus', { kind, status: outcome.status }));
+    } else {
       try {
-        const parsed = JSON.parse(body) as Record<string, unknown>;
-        const stamp = new Date(now()).toISOString();
+        const parsed = JSON.parse(outcome.body);
+        const entries = kind === 'achievement' ? parsed.achievement : kind === 'diff' ? parsed.items : parsed;
+        const fetchedAt = new Date(now()).toISOString();
         const rows: NanokaRow[] = [];
-        for (const [key, entry] of Object.entries(parsed)) {
-          const id = String((entry as { id?: unknown } | null)?.id ?? key);
-          if (ids !== undefined && !ids.includes(id)) continue;
+        for (const [key, value] of Object.entries(entries)) {
+          const entry = value as { id?: string | number; name?: string };
+          const id = String(entry.id ?? key);
+          if (ids && !ids.includes(id)) continue;
+          const data =
+            kind === 'diff' ? { ...entry, fromVersion: parsed.fromVersion, toVersion: parsed.toVersion } : entry;
           rows.push({
             version,
             lang: state.lang,
-            kind: 'sonata',
+            kind,
             id,
             level: 'detail',
-            name: (entry as { name?: string } | null)?.name,
+            name: entry.name,
             url,
-            data: JSON.stringify(entry),
-            fetchedAt: stamp,
+            data: JSON.stringify(data),
+            fetchedAt,
           });
         }
-        writeNanoka(store(), rows);
+        saveRows(rows, version, state.lang, kind, ids ? undefined : 'detail');
+        if (ids && !rows.length) state.notice(t('detailMissing', { version, kind, ids: ids.join(', ') }));
+        return rows.length;
       } catch (error) {
-        state.notice(t('sonataUnreadable', { reason: reasonText(error) }));
+        state.notice(t('collectionUnreadable', { kind, reason: reasonText(error) }));
       }
-    } else if (outcome.kind === 'failed') {
-      state.notice(t('sonataUnavailable', { reason: outcome.message }));
-    } else if (outcome.kind === 'missing') {
-      state.notice(t('sonataStatus', { status: outcome.status }));
     }
-    return countDetails(version, state.lang, 'sonata');
+    return 0;
   }
 
   function countDetails(version: string, lang: string, kind: Kind): number {
@@ -270,16 +294,17 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
   async function ensureKind(
     state: LoadState,
     version: string,
-    selector: { kind: Kind; ids?: string[]; indexOnly?: boolean },
+    selector: Extract<Selector, { source: 'nanoka' }>,
   ): Promise<void> {
-    const { kind, ids, indexOnly } = selector;
+    const { kind, indexOnly } = selector;
+    let ids = selector.ids;
     const scope = indexOnly
       ? `nanoka:${kind}:index`
       : ids === undefined
         ? `nanoka:${kind}`
         : `nanoka:${kind}:${ids.join(',')}`;
-    if (kind === 'sonata') {
-      const records = await writeSonata(state, version, ids);
+    if (isCollection(kind) && !indexOnly) {
+      const records = await loadCollection(state, version, kind, ids);
       writeCoverage(store(), {
         source: 'nanoka',
         version,
@@ -310,6 +335,19 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
       });
       return;
     }
+    if (selector.current) {
+      // Nanoka publishes calendar dates without a reset time. Use the China calendar day.
+      const day = new Date(now() + 8 * 3600_000).toISOString().slice(0, 10);
+      const active = store()
+        .prepare(`SELECT id FROM nanoka
+        WHERE version = ? AND lang = ? AND kind = ? AND level = 'index'
+        AND json_extract(data, '$.begin') <= ? AND ? < json_extract(data, '$.end')`)
+        .all(version, state.lang, kind, day, day);
+      if (active.length !== 1 || !active[0]) throw new Error(t('noCurrent', { kind, day, version }));
+      const id = String(active[0].id);
+      state.bindings[`$${kind}`] = id;
+      ids = [id];
+    }
     const wanted = ids ?? index.ids;
     for (const id of ids ?? []) {
       if (!index.ids.includes(id)) state.notice(t('indexMissingEntity', { version, kind, id }));
@@ -338,7 +376,7 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
           problems.push(id);
           state.notice(t('detailUnreadable', { kind, id, reason: reasonText(error) }));
         }
-      } else if (outcome.kind === 'missing') {
+      } else if (outcome.kind === 'missing' || (outcome.kind === 'unchanged' && outcome.status !== 200)) {
         problems.push(id);
       } else if (outcome.kind === 'failed') {
         problems.push(id);
@@ -353,7 +391,7 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
       version,
       lang: state.lang,
       kind,
-      scope,
+      scope: selector.current ? `nanoka:${kind}:${ids?.[0]}` : scope,
       // A failed or missing record makes the snapshot incomplete, not the opposite.
       complete: ids === undefined && problems.length === 0 && wanted.length > 0,
       records:
@@ -482,11 +520,13 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
       signal: AbortSignal,
       notices: string[],
     ) {
-      const state: LoadState = { lang, signal, notice: message => notices.push(message) };
+      const bindings: Record<string, string> = { $lang: lang };
+      const state: LoadState = { lang, signal, bindings, notice: message => notices.push(message) };
       let version: string | undefined;
       for (const selector of selectors) {
         if (selector.source !== 'nanoka') continue;
         version ??= await resolveVersionFor(state, requested);
+        bindings.$version = version;
         await ensureKind(state, version, selector);
       }
       for (const selector of selectors) {
@@ -494,6 +534,7 @@ export function createCache({ file, now, fetch, budgetBytes, t }: CacheOptions) 
       }
       // Reclaim after either source, so a wiki-only workload also stays bounded.
       maintain(version, state);
+      return bindings;
     },
     open: store,
     dispose(): void {

@@ -58,7 +58,24 @@ CREATE VIEW IF NOT EXISTS entry AS
          lang, url, data, fetched_at FROM wiki;
 `;
 
-export type Kind = 'character' | 'weapon' | 'echo' | 'sonata';
+export const KINDS = [
+  'character',
+  'weapon',
+  'echo',
+  'monster',
+  'tower',
+  'slash',
+  'newtower',
+  'sonata',
+  'item',
+  'achievement',
+  'diff',
+] as const;
+export type Kind = (typeof KINDS)[number];
+
+export function isCollection(kind: Kind) {
+  return kind === 'sonata' || kind === 'item' || kind === 'achievement' || kind === 'diff';
+}
 
 export interface NanokaRow {
   version: string;

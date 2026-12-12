@@ -9,6 +9,7 @@ export const MAX_BYTES = 64 * 1024;
 export interface QueryLimits {
   maxRows: number;
   timeoutMs: number;
+  bindings?: Record<string, string>;
 }
 
 export type QueryOutcome =
@@ -94,7 +95,8 @@ function main() {
   let truncated = false;
   const started = Date.now();
   try {
-    for (const row of statement.iterate()) {
+    statement.setAllowUnknownNamedParameters(true);
+    for (const row of statement.iterate(request.bindings ?? {})) {
       if (rows.length === request.maxRows) {
         truncated = true;
         break;
@@ -213,6 +215,7 @@ export async function runReadOnlyQuery(file: string, sql: string, limits: QueryL
     JSON.stringify({
       file,
       sql,
+      bindings: limits.bindings,
       maxRows: limits.maxRows,
       maxBytes: MAX_BYTES,
       deadline: Math.max(1, Math.floor(limits.timeoutMs * 0.8)),
