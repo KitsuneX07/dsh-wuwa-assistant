@@ -19,6 +19,8 @@
   "exports": {
     ".": "./dist/host.js",
     "./preset": "./dist/preset.js",
+    "./preset/icon": "./icon.svg",
+    "./preset/locale/*.json": "./locale/preset/*.json",
     "./preset-policy": "./dist/preset-policy.js",
     "./wuwa-db": "./dist/wuwa-db.js",
     "./wuwa-tools": "./dist/wuwa-tools.js",
