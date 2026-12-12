@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseCalcFile } from '../src/shared/scoring/conditions.ts';
-import { echoStatColors, scoreEcho, selectCalcMap } from '../src/shared/scoring/index.ts';
+import { echoStatColors, scoreEcho, selectCalcMap, totalGrade } from '../src/shared/scoring/index.ts';
 import calcFeibiBase from '../vendor/wwuid/character/菲比/calc.json' with { type: 'json' };
 import calcFeibiLight from '../vendor/wwuid/character/菲比/calc-新光套.json' with { type: 'json' };
 import calcHeart1 from '../vendor/wwuid/character/心/calc.json' with { type: 'json' };
@@ -96,6 +96,14 @@ test('floors the displayed score to two decimals and leaves high scores uncapped
   assert.equal(result.score, Math.floor(expectedPercent * 50 * 100) / 100);
   assert.ok(result.score < Number((expectedPercent * 50).toFixed(2)));
   assert.ok(scoreEcho({ cost: 3, props: [prop('生命', '300%')], calcMap: lily }).score > 50);
+});
+
+test('grades totals against the selected scheme on a 250 point scale', () => {
+  for (const [index, score] of [0, 120, 150, 175, 195, 210].entries()) {
+    assert.equal(totalGrade(score, defaultCalc), grades[index]);
+    if (index) assert.equal(totalGrade(score - 0.01, defaultCalc), grades[index - 1]);
+  }
+  assert.equal(totalGrade(210, { ...lily, total_grade: [0, 0.48, 0.6, 0.7, 0.78, 0.9] }), 'ss');
 });
 
 test('assigns the echo grade at and immediately below every threshold', () => {

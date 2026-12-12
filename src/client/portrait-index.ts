@@ -44,8 +44,9 @@ export function normalizeName(name: string): string {
     .replace(/[\s·・•\-—_]/g, '');
 }
 
-/** Index entries that have art, by game id and by folded name. */
+/** Localized names by game id, plus art lookups for entries with a usable background. */
 export interface PortraitCatalog {
+  names: ReadonlyMap<number, { zh?: string; en?: string }>;
   byId: ReadonlyMap<number, string>;
   /** Folded name to the ids that carry it; more than one means the name alone cannot decide. */
   byName: ReadonlyMap<string, readonly number[]>;
@@ -59,24 +60,29 @@ export interface PortraitCatalog {
 export function parsePortraitCatalog(value: unknown): PortraitCatalog {
   const byId = new Map<number, string>();
   const byName = new Map<string, number[]>();
+  const names = new Map<number, { zh?: string; en?: string }>();
   const entries = asRecord(value);
-  if (!entries) return { byId, byName };
+  if (!entries) return { byId, byName, names };
   for (const [key, entry] of Object.entries(entries)) {
     const id = Number(key);
     const record = asRecord(entry);
-    const background = record && typeof record.background === 'string' ? record.background : undefined;
+    if (!Number.isInteger(id) || !record) continue;
+    const zh = typeof record.zh === 'string' ? record.zh : undefined;
+    const en = typeof record.en === 'string' ? record.en : undefined;
+    if (zh || en) names.set(id, { zh, en });
+    const background = typeof record.background === 'string' ? record.background : undefined;
     const url = background ? assetUrl(background) : undefined;
-    if (!Number.isInteger(id) || !url) continue;
+    if (!url) continue;
     byId.set(id, url);
-    for (const name of [record?.zh, record?.en]) {
-      if (typeof name !== 'string' || !name) continue;
+    for (const name of [zh, en]) {
+      if (!name) continue;
       const folded = normalizeName(name);
       const ids = byName.get(folded);
       if (!ids) byName.set(folded, [id]);
       else if (!ids.includes(id)) ids.push(id);
     }
   }
-  return { byId, byName };
+  return { byId, byName, names };
 }
 
 /**

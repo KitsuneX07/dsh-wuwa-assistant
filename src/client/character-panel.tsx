@@ -1,6 +1,6 @@
 import type * as React from 'react';
 import type { Character } from '../shared/protocol.ts';
-import { echoStatColors, scoreEcho, selectCalcMap } from '../shared/scoring/index.ts';
+import { echoStatColors } from '../shared/scoring/index.ts';
 import aeroStatIcon from './artwork/stats/aero-dmg-bonus.webp';
 import atkStatIcon from './artwork/stats/atk.webp';
 import basicStatIcon from './artwork/stats/basic-attack-dmg-bonus.webp';
@@ -23,6 +23,7 @@ import { panelAttributes } from './character-attributes.ts';
 import { coreSkillTypes, createCharacterPortrait, createEquipmentIcon, elements } from './character-display.tsx';
 import { characterThemes } from './character-themes.ts';
 import type { CharacterRow } from './character-list-state.ts';
+import { characterScores } from './character-scores.ts';
 import type { CharactersStore } from './characters.ts';
 import { words } from './locales.ts';
 import type { Translate } from './locales.ts';
@@ -193,13 +194,8 @@ export function createCharacterPanel(
         } as React.CSSProperties)
       : undefined;
     const echoElement = character?.element.name ?? '';
-    const calcMap =
-      showEchoScores && character
-        ? selectCalcMap(String(character.id), {
-            chain: character.chainUnlocked,
-            ph: character.echoes.items.find(({ sonata }) => sonata && sonata.pieces >= 5)?.sonata?.name,
-          })
-        : undefined;
+    const scoring = showEchoScores && character ? characterScores(character) : undefined;
+    const calcMap = scoring?.calcMap;
 
     return (
       <div className="ww-character-panel">
@@ -362,23 +358,28 @@ export function createCharacterPanel(
               </section>
             )}
             <section className="ww-panel-section" aria-labelledby="ww-panel-echoes">
-              <h3 id="ww-panel-echoes">{t('echoesSection')}</h3>
+              <div className="ww-panel-echo-heading">
+                <h3 id="ww-panel-echoes">{t('echoesSection')}</h3>
+                {scoring && scoring.count > 0 && (
+                  <span className="ww-panel-score ww-panel-score-total">
+                    {scoring.grade
+                      ? t('echoTotal')
+                      : `${t('echoSubtotal')} (${scoring.count}/${scoring.scores.length})`}
+                    <strong>
+                      {scoring.total.toFixed(2)}
+                      {t('echoScoreSuffix')}
+                    </strong>
+                    {scoring.grade && <b data-echo-grade={scoring.grade}>{scoring.grade.toUpperCase()}</b>}
+                  </span>
+                )}
+              </div>
               {character.echoes.items.length === 0 ? (
                 <p className="ww-secondary">{t('echoesEmpty')}</p>
               ) : (
                 <ul className="ww-panel-echoes">
                   {character.echoes.items.map((echo, index) => {
                     const stats = [...echo.mainStats, ...echo.subStats];
-                    const { cost } = echo;
-                    const result =
-                      calcMap && (cost === 1 || cost === 3 || cost === 4)
-                        ? scoreEcho({
-                            cost,
-                            props: stats.map(stat => ({ attributeName: stat.name, attributeValue: stat.value })),
-                            calcMap,
-                            element: echoElement,
-                          })
-                        : undefined;
+                    const result = scoring?.scores[index];
                     return (
                       // `echo.id` is the echo's type id, so two equipped echoes can share it; the
                       // slot keeps each card its own state when an update replaces the list.
@@ -394,10 +395,11 @@ export function createCharacterPanel(
                               <span>
                                 {t('echoCost')} {echo.cost}
                               </span>
-                              {result && Number.isFinite(result.score) && (
+                              {result && (
                                 <span className="ww-panel-score">
                                   {result.score.toFixed(2)}
-                                  {t('echoScoreSuffix')}
+                                  {t('echoScoreSuffix')}{' '}
+                                  <b data-echo-grade={result.level}>{result.level.toUpperCase()}</b>
                                 </span>
                               )}
                             </p>

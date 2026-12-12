@@ -19,6 +19,7 @@ export interface CalcMap {
   readonly skill_weight?: readonly number[];
   readonly score_max: readonly number[];
   readonly props_grade: readonly (readonly number[])[];
+  readonly total_grade: readonly number[];
   readonly grade?: {
     readonly valid_s?: readonly string[];
     readonly valid_a?: readonly string[];
@@ -74,6 +75,10 @@ function propertyScore(
 
 function weight(weights: Weights, key: string): number {
   return Object.hasOwn(weights, key) ? weights[key] : 0;
+}
+
+export function totalGrade(score: number, calcMap: CalcMap): Grade {
+  return levelFor(score / 250, calcMap.total_grade);
 }
 
 function levelFor(percent: number, thresholds: readonly number[]): Grade {

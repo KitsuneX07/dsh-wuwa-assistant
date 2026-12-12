@@ -9,13 +9,14 @@
 
 .ww-character-panel p { margin: 0; overflow-wrap: anywhere; }
 
-.ww-panel-actions {
+.ww-panel-actions,
+.ww-panel-echo-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
 }
+.ww-panel-actions { justify-content: space-between; }
 
 .ww-character-panel h2,
 .ww-character-panel h3,
@@ -427,7 +428,24 @@ body[data-ds-dark-theme] .ww-panel-stat-value[data-stat-color='max'] {
 /* Element damage art joins the monochrome echo stat set; alpha edges stay intact. */
 .ww-panel-echo-stat-element-icon { filter: brightness(0) invert(1); }
 
+.ww-panel-score-total {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+  font-size: 12px;
+}
+.ww-panel-score-total strong {
+  color: var(--dsw-alias-label-primary);
+  font-size: 15px;
+  white-space: nowrap;
+}
+
 .ww-panel-score {
+  white-space: nowrap;
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
 }

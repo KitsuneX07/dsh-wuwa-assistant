@@ -65,7 +65,8 @@
 }
 .ww-characters button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .ww-characters button:disabled { cursor: default; opacity: .5; }
-.ww-characters button:focus-visible {
+.ww-characters button:focus-visible,
+.ww-character-sort select:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
@@ -73,11 +74,68 @@
 /* The bound game role the resonators below belong to. */
 .ww-characters-scope {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.ww-characters-scope p { min-width: 0; }
+.ww-characters-scope p { min-width: 0; margin-inline-end: auto; }
+.ww-character-sort { display: flex; align-items: center; gap: 4px; }
+.ww-character-sort select {
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  line-height: 22px;
+  cursor: pointer;
+}
+.ww-character-sort select:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ww-character-sort option {
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+}
+
+/* Keep native selection and keyboard handling on browsers without customizable pickers. */
+@supports (appearance: base-select) {
+  .ww-character-sort select,
+  .ww-character-sort select::picker(select) { appearance: base-select; }
+  .ww-character-sort select { align-items: center; gap: 12px; }
+  .ww-character-sort select::picker-icon {
+    content: '';
+    width: 7px;
+    height: 7px;
+    margin: 0 2px 4px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+  .ww-character-sort select::picker(select) {
+    --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+    min-width: min(144px, calc(100vw - 24px));
+    margin-block: 4px;
+    padding: 4px;
+    border: 0;
+    border-radius: var(--dsw-radius-lg);
+    background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+    backdrop-filter: var(--dsw-menu-backdrop-filter);
+    box-shadow: var(--dsw-elevation-prominent);
+  }
+  .ww-character-sort option {
+    min-height: 34px;
+    padding: 6px 8px;
+    gap: 6px;
+    border-radius: var(--dsw-radius-md);
+    background: transparent;
+    font-size: 13px;
+    line-height: 20px;
+    cursor: pointer;
+  }
+  .ww-character-sort option:is(:hover, :focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
+  .ww-character-sort option::checkmark { order: 1; margin-inline-start: auto; }
+}
 .ww-characters-scope bdi { font-variant-numeric: tabular-nums; }
 
 .ww-character-list {
@@ -186,6 +244,63 @@
   outline-offset: 2px;
 }
 
+.ww-characters:has(.ww-character-score) { --ww-character-identity-width: 230px; }
+.ww-character-list:has(.ww-character-score) {
+  grid-template-columns: minmax(0, max-content) var(--ww-character-skills-width) var(--ww-character-weapon-width);
+  column-gap: var(--ww-character-column-gap);
+}
+.ww-character-list:has(.ww-character-score) > .ww-character-row--summary {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+.ww-character-identity:has(.ww-character-score) {
+  grid-template-columns: auto minmax(0, 1fr) max-content;
+}
+.ww-character-list:has(.ww-character-score) .ww-character-skills { justify-self: start; }
+.ww-character-score {
+  display: grid;
+  grid-template-columns: 40px 6ch;
+  margin-inline-end: 6px;
+  align-items: center;
+  justify-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.ww-character-score [data-echo-grade] {
+  font-size: 36px;
+  line-height: 40px;
+  letter-spacing: -.06em;
+}
+.ww-character-score [data-echo-grade='ss'] { font-size: 28px; }
+.ww-character-score [data-echo-grade='sss'] { font-size: 20px; }
+.ww-character-score > strong { justify-self: end; }
+.ww-character-score > span { color: var(--dsw-alias-label-secondary); font-size: 10px; }
+.ww-character-panel [data-echo-grade] {
+  display: inline-block;
+  line-height: 1.4;
+  padding-inline: 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, currentColor 11%, transparent);
+}
+.ww-characters [data-echo-grade] {
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 800;
+  font-style: italic;
+}
+.ww-characters [data-echo-grade='b'] { color: var(--dsw-alias-state-done-primary); }
+.ww-characters [data-echo-grade='a'] { color: var(--dsw-alias-state-business-primary); }
+.ww-characters [data-echo-grade='s'] {
+  color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 65%, var(--dsw-alias-state-error-primary));
+}
+.ww-characters [data-echo-grade='ss'] {
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 55%, var(--dsw-alias-state-error-primary));
+}
+.ww-characters [data-echo-grade='sss'] {
+  color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 70%, var(--dsw-alias-label-primary));
+}
+
 .ww-character-skills {
   grid-area: 1 / 2;
   justify-self: center;
@@ -225,6 +340,7 @@
   color: var(--dsw-alias-label-secondary);
   object-fit: contain;
 }
+.ww-character-list .ww-character-item-icon { background: transparent; border: 0; }
 .ww-character-weapon .ww-character-item-icon { width: 32px; height: 32px; }
 
 /* Fixed portrait viewport shared by the artwork and initials fallback. */

@@ -1,8 +1,9 @@
 import type * as React from 'react';
 import { coreSkillTypes, createCharacterAvatar, createEquipmentIcon, elements } from './character-display.tsx';
-import { listView, panelRow } from './character-list-state.ts';
-import type { PanelSelection } from './character-list-state.ts';
+import { listView, panelRow, sortedCharacters } from './character-list-state.ts';
+import type { CharacterSort, PanelSelection } from './character-list-state.ts';
 import { createCharacterPanel } from './character-panel.tsx';
+import { characterScores } from './character-scores.ts';
 import type { CharactersStore } from './characters.ts';
 import { peekCachedImage, warmImage } from './image-cache.ts';
 import type { Translate } from './locales.ts';
@@ -40,9 +41,18 @@ export function createCharacterList(
 
   return function CharacterList({ t }: CharacterListProps) {
     const state = useSyncExternalStore(characters.subscribe, characters.getSnapshot);
+    const { showEchoScores } = useSyncExternalStore(preferences.subscribe, preferences.getSnapshot);
     const portraitIndex = useSyncExternalStore(portraits.subscribe, portraits.getSnapshot);
     const { role, rows, hint, status, upstreamCode, retry } = listView(state);
     const [selection, setSelection] = useState<PanelSelection>();
+    const [manualSort, setManualSort] = useState<{
+      showEchoScores: boolean;
+      sort: CharacterSort;
+      descending: boolean;
+    }>();
+    if (manualSort && manualSort.showEchoScores !== showEchoScores) setManualSort(undefined);
+    const sort = manualSort?.sort ?? (showEchoScores ? 'score' : 'element');
+    const descending = manualSort?.descending ?? sort === 'score';
     const scroller = useRef<HTMLDivElement>(null);
     /** Where the list stood, and which binding it stood in, when the panel took over the scroller. */
     const listPlace = useRef<{ epoch: number; top: number; left: number; id: number } | undefined>(undefined);
@@ -54,6 +64,8 @@ export function createCharacterList(
     const pendingMotion = useRef<{ toPanel: boolean; request: MotionRequest } | undefined>(undefined);
     const open = panelRow(rows, selection, state.bindingEpoch);
     const panelOpen = open !== undefined;
+    const entries = panelOpen ? [] : sortedCharacters(rows, sort, descending, t('sortLanguage'), portraitIndex.catalog);
+    const directionLabel = t(descending ? 'sortAscending' : 'sortDescending');
     const updateOne = t('updateOne');
     const openPanel = t('openCharacterPanel');
 
@@ -191,6 +203,30 @@ export function createCharacterList(
                 <p className="ww-secondary">
                   {role.roleName} · {t('uid')} <bdi>{role.roleId}</bdi>
                 </p>
+                {rows.length > 0 && (
+                  <div className="ww-character-sort">
+                    <select
+                      aria-label={t('sortCharacters')}
+                      value={sort}
+                      onChange={event => {
+                        const next = event.target.value as CharacterSort;
+                        setManualSort({ showEchoScores, sort: next, descending: next === 'score' });
+                      }}
+                    >
+                      <option value="name">{t('sortName')}</option>
+                      {showEchoScores && <option value="score">{t('sortScore')}</option>}
+                      <option value="element">{t('sortElement')}</option>
+                    </select>
+                    <button
+                      type="button"
+                      title={directionLabel}
+                      aria-label={directionLabel}
+                      onClick={() => setManualSort({ showEchoScores, sort, descending: !descending })}
+                    >
+                      {descending ? '↓' : '↑'}
+                    </button>
+                  </div>
+                )}
                 <button type="button" disabled={state.busy} onClick={() => characters.updateAll()}>
                   {t('updateAll')}
                 </button>
@@ -206,7 +242,7 @@ export function createCharacterList(
             {state.cachedAt !== undefined && <p className="ww-secondary">{t('charactersCached')}</p>}
             {rows.length > 0 && (
               <ul className="ww-character-list">
-                {rows.map(({ id, character, failure }) => {
+                {entries.map(({ row: { id, character, failure }, name: displayName }) => {
                   const name = character?.name ?? failure?.name;
                   const portrait =
                     portraitIndex.catalog && name ? portraitUrl(portraitIndex.catalog, id, name) : undefined;
@@ -215,7 +251,7 @@ export function createCharacterList(
                     <button
                       type="button"
                       className="ww-character-action"
-                      aria-label={name ? `${updateOne} · ${name}` : updateOne}
+                      aria-label={displayName ? `${updateOne} · ${displayName}` : updateOne}
                       disabled={state.busy}
                       onClick={() => characters.updateOne(id)}
                     >
@@ -224,6 +260,8 @@ export function createCharacterList(
                   );
                   if (character) {
                     const { element, weapon } = character;
+                    const scoring =
+                      showEchoScores && character.echoes.items.length ? characterScores(character) : undefined;
                     const elementDisplay = Object.hasOwn(elements, element.name) ? elements[element.name] : undefined;
                     const elementLabel = elementDisplay ? t(elementDisplay.label) : element.name;
                     const skills = character.skills.filter(skill => Object.hasOwn(coreSkillTypes, skill.type));
@@ -242,10 +280,10 @@ export function createCharacterList(
                               <button
                                 type="button"
                                 className="ww-character-open"
-                                aria-label={`${openPanel} · ${character.name}`}
+                                aria-label={`${openPanel} · ${displayName}`}
                                 onClick={() => show(id, portrait)}
                               >
-                                <span title={character.name}>{character.name}</span>
+                                <span title={displayName}>{displayName}</span>
                               </button>
                               {elementDisplay && (
                                 <img
@@ -264,6 +302,19 @@ export function createCharacterList(
                               {update}
                             </p>
                           </div>
+                          {scoring && scoring.count > 0 && (
+                            <span
+                              className="ww-character-score"
+                              title={`${t('echoesSection')} · ${scoring.grade ? t('echoTotal') : t('echoSubtotal')}`}
+                            >
+                              {scoring.grade ? (
+                                <b data-echo-grade={scoring.grade}>{scoring.grade.toUpperCase()}</b>
+                              ) : (
+                                <span>{t('echoSubtotal')}</span>
+                              )}
+                              <strong>{scoring.total.toFixed(2)}</strong>
+                            </span>
+                          )}
                         </div>
                         {skills.length > 0 && (
                           <ul className="ww-character-skills" aria-label={t('characterSkills')}>
@@ -318,10 +369,10 @@ export function createCharacterList(
                             <button
                               type="button"
                               className="ww-character-open"
-                              aria-label={`${openPanel} · ${failure.name}`}
+                              aria-label={`${openPanel} · ${displayName}`}
                               onClick={() => show(id, portrait)}
                             >
-                              <span title={failure.name}>{failure.name}</span>
+                              <span title={displayName}>{displayName}</span>
                             </button>
                           </p>
                           <p className="ww-character-meta">

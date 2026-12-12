@@ -1,6 +1,10 @@
 import type { Character, CharacterFailure, Role } from '../shared/protocol.ts';
+import { characterScores } from './character-scores.ts';
+import { characterThemes } from './character-themes.ts';
 import type { CharactersState } from './characters.ts';
+import { words } from './locales.ts';
 import type { TextKey } from './locales.ts';
+import type { PortraitCatalog } from './portrait-index.ts';
 
 /** One roster row: its details when they loaded, otherwise what the roster returned. */
 export interface CharacterRow {
@@ -80,6 +84,54 @@ export function listView({ view, busy, error }: CharactersState): ListView {
     upstreamCode: error === undefined ? issue?.upstreamCode : undefined,
     retry: !busy && failed && role === undefined,
   };
+}
+
+export type CharacterSort = 'name' | 'score' | 'element';
+
+const elementOrder = ['冷凝', '热熔', '导电', '气动', '衍射', '湮灭'];
+
+const englishNames = new Map(characterThemes.map(({ label }) => [words.zh[label], words.en[label]]));
+// Use the character's reading where the default pinyin collation picks another pronunciation.
+const readings: Record<string, string> = { 长离: '常离', 仇远: '求远' };
+const collators = {
+  zh: new Intl.Collator('zh-CN-u-co-pinyin'),
+  en: new Intl.Collator('en', { sensitivity: 'base' }),
+};
+
+export function sortedCharacters(
+  rows: CharacterRow[],
+  sort: CharacterSort,
+  descending: boolean,
+  language: string,
+  catalog?: PortraitCatalog,
+) {
+  const locale = language === 'en' ? 'en' : 'zh';
+  const compare = collators[locale].compare;
+  const direction = descending ? -1 : 1;
+  const entries = rows.map(row => {
+    const { character, failure, id } = row;
+    const original = character?.name ?? failure?.name ?? '';
+    const name = catalog?.names.get(id)?.[locale] || (locale === 'en' && englishNames.get(original)) || original;
+    let value: number | undefined;
+    if (sort === 'element' && character) {
+      const index = elementOrder.indexOf(character.element.name);
+      if (index >= 0) value = index;
+    }
+    if (sort === 'score' && character?.echoes.items.length) {
+      const scoring = characterScores(character);
+      if (scoring.grade) value = scoring.total;
+    }
+    const sortName = locale === 'zh' && Object.hasOwn(readings, name) ? readings[name] : name;
+    return { row, name, sortName, value };
+  });
+  return entries.sort((a, b) => {
+    if (a.value !== b.value) {
+      if (a.value === undefined) return 1;
+      if (b.value === undefined) return -1;
+      return direction * (a.value - b.value);
+    }
+    return compare(a.sortName, b.sortName) * (sort === 'name' ? direction : 1);
+  });
 }
 
 /** The roster row the panel was opened for, and the binding change it was opened before. */

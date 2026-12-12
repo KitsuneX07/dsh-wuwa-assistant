@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { listView, panelRow } from '../src/client/character-list-state.ts';
+import { listView, panelRow, sortedCharacters } from '../src/client/character-list-state.ts';
 import { avatarSource } from '../src/client/character-list-state.ts';
 import { portraitFocus } from '../src/client/portrait-focus.ts';
 import {
@@ -15,6 +15,7 @@ import {
   portraitUrl,
 } from '../src/client/portrait-index.ts';
 import { writeRoster } from '../src/client/character-cache.ts';
+import { characterScores } from '../src/client/character-scores.ts';
 import { createCharacters } from '../src/client/characters.ts';
 import type { ConnectionState, ConnectionStore } from '../src/client/connection.ts';
 import { apply } from '../src/host/index.ts';
@@ -935,6 +936,105 @@ const savedCharacter: Character = {
   chains: [],
   echoes: { cost: 0, items: [] },
 };
+
+await test('shares echo scores across views without reusing stale scores for the same resonator id', () => {
+  const echo = {
+    id: 1,
+    name: '声骸',
+    level: 25,
+    quality: 5,
+    cost: 1,
+    mainStats: [{ name: '攻击', value: '18%' }],
+    subStats: [
+      { name: '生命', value: '2280' },
+      { name: '暴击伤害', value: '18.6%' },
+    ],
+  };
+  const character = { ...savedCharacter, echoes: { cost: 2, items: [echo, echo] } };
+  const scores = characterScores(character);
+  assert.equal(characterScores(character), scores);
+  assert.ok(scores.scores[0] && scores.scores[0].score > 0);
+  assert.equal(scores.total, scores.scores[0].score * 2);
+  assert.ok(scores.grade);
+  const partial = characterScores({ ...character, echoes: { cost: 2, items: [{ ...echo, subStats: [] }, echo] } });
+  assert.equal(partial.grade, undefined);
+  assert.equal(partial.scores[0], undefined);
+  assert.equal(partial.total, scores.scores[0].score);
+  assert.equal(characterScores(savedCharacter).grade, undefined);
+});
+
+await test('orders names by pinyin or English spelling, including rows without details or art', () => {
+  const catalog = parsePortraitCatalog({
+    1203: { zh: '安可', en: 'Encore' },
+    1205: { zh: '长离', en: 'Changli' },
+    1411: { zh: '仇远', en: 'Qiuyuan' },
+    1304: { zh: '今汐', en: 'Jinhsi' },
+  });
+  const rows = [1411, 1203, 1304, 1205].map(id => ({
+    id,
+    failure: { id, name: catalog.names.get(id)?.zh ?? '', error: { code: 'not-loaded' as const } },
+  }));
+  const names = (language: string, descending = false) =>
+    sortedCharacters(rows, 'name', descending, language, catalog).map(entry => entry.name);
+  assert.deepEqual(names('zh'), ['安可', '长离', '今汐', '仇远']);
+  assert.deepEqual(names('en'), ['Changli', 'Encore', 'Jinhsi', 'Qiuyuan']);
+  assert.deepEqual(names('en', true), ['Qiuyuan', 'Jinhsi', 'Encore', 'Changli']);
+  assert.deepEqual(
+    rows.map(row => row.id),
+    [1411, 1203, 1304, 1205],
+  );
+});
+
+await test('groups elements in either direction, keeping names ascending and unknown elements last', () => {
+  const rows = ['湮灭', '热熔', '气动', '衍射', '冷凝', '导电', '热熔', '未知'].map((name, id) => ({
+    id,
+    character: { ...savedCharacter, id, name: id === 6 ? '安可' : '长离', element: { id, name } },
+  }));
+  const roster = [...rows, { id: 8, failure: { id: 8, name: '今汐', error: { code: 'not-loaded' as const } } }];
+  const ascending = sortedCharacters(roster, 'element', false, 'zh');
+  const descending = sortedCharacters(roster, 'element', true, 'zh');
+  assert.deepEqual(
+    ascending.map(entry => entry.row.id),
+    [4, 6, 1, 5, 2, 3, 0, 7, 8],
+  );
+  assert.deepEqual(
+    descending.map(entry => entry.row.id),
+    [0, 3, 2, 5, 6, 1, 4, 7, 8],
+  );
+});
+
+await test('sorts totals numerically, breaking ties by name and keeping missing data last', () => {
+  const echo = {
+    id: 1,
+    name: '声骸',
+    level: 25,
+    quality: 5,
+    cost: 1,
+    mainStats: [{ name: '攻击', value: '18%' }],
+    subStats: [{ name: '生命', value: '2280' }],
+  };
+  const row = (id: number, name: string, items: (typeof echo)[]) => ({
+    id,
+    character: { ...savedCharacter, id, name, echoes: { cost: items.length, items } },
+  });
+  const rows = [
+    row(9001, 'Delta', [echo]),
+    row(9002, 'Bravo', [echo]),
+    row(9003, 'Echo', [echo, echo]),
+    row(9004, 'Charlie', [echo, { ...echo, subStats: [] }]),
+    { id: 9005, failure: { id: 9005, name: 'Alpha', error: { code: 'not-loaded' as const } } },
+  ];
+  const descending = sortedCharacters(rows, 'score', true, 'en');
+  const ascending = sortedCharacters(rows, 'score', false, 'en');
+  assert.deepEqual(
+    descending.map(entry => entry.row.id),
+    [9003, 9002, 9001, 9005, 9004],
+  );
+  assert.deepEqual(
+    ascending.map(entry => entry.row.id),
+    [9002, 9001, 9003, 9005, 9004],
+  );
+});
 
 await test('keeps the panel on the rows of the binding it was opened in', () => {
   const rows = [{ id: 1210, character: savedCharacter }];
