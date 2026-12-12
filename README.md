@@ -9,6 +9,10 @@
 
 这期逆境深塔怎么分队？刚刷出的声骸值得继续强化吗？wuwa助手能查当期关卡，也能结合你已有的共鸣者、武器和声骸，帮你规划配队与养成。
 
+## 安装
+
+在 DSH 中打开 **Plugins → Add plugin**，粘贴 `@kitsunex07/dsh-wuwa-assistant` 安装，然后在 Plugins 里启用。
+
 ## 能帮你做什么
 
 ### 和 AI 聊配队与养成
@@ -61,6 +65,8 @@
 开发模式支持导入和导出脱敏的共鸣者数据，方便在本地复现面板显示和声骸评分问题，无需连接库街区。
 
 欢迎通过 GitHub Issues 反馈问题或提出建议。反馈时请附上 DSH 版本、插件版本和复现步骤，并隐去手机号、UID 等个人信息。
+
+发布新版本：更新 `package.json` 的 `version` 并提交，再推送同名 tag（`git tag v<version> && git push origin v<version>`）。GitHub Actions 会在 tag 与版本号一致时把包发布到 npm。
 
 ## 许可证
 

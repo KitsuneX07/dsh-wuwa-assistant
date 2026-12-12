@@ -1,5 +1,5 @@
 - insert:
     - id: wuwa-assistant
-      name: '@local/dsh-wuwa-assistant'
+      name: '@kitsunex07/dsh-wuwa-assistant'
     - id: preset-wuwa
-      name: '@local/dsh-wuwa-assistant/preset'
+      name: '@kitsunex07/dsh-wuwa-assistant/preset'

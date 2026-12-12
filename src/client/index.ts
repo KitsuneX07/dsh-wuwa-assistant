@@ -60,12 +60,12 @@ declare global {
 
 const namespace = 'wutheringWaves';
 const slot = 'sidebar.right.pane.tab';
-const id = '@local/dsh-wuwa-assistant/daily';
+const id = '@kitsunex07/dsh-wuwa-assistant/daily';
 const shellSlot = 'shell.overlay';
 const settingsSlot = 'settings.section';
 
 window.__ModuleLoader__.load({
-  id: '@local/dsh-wuwa-assistant',
+  id: '@kitsunex07/dsh-wuwa-assistant',
   factory(require) {
     const React = require('react');
     const connection = createConnection();

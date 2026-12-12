@@ -6,7 +6,7 @@ export interface RosterCache {
   view: CharactersView;
 }
 
-const databaseName = '@local/dsh-wuwa-assistant/characters';
+const databaseName = '@kitsunex07/dsh-wuwa-assistant/characters';
 const storeName = 'roster';
 
 function openDatabase(): Promise<IDBDatabase> {

@@ -1,8 +1,19 @@
 {
-  "name": "@local/dsh-wuwa-assistant",
+  "name": "@kitsunex07/dsh-wuwa-assistant",
   "version": "0.1.1",
-  "private": true,
+  "description": "Wuthering Waves assistant for DeepSeek Harness: game data, saved resonator builds and Echo scoring.",
   "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KitsuneX07/dsh-wuwa-assistant.git"
+  },
+  "homepage": "https://github.com/KitsuneX07/dsh-wuwa-assistant#readme",
+  "bugs": {
+    "url": "https://github.com/KitsuneX07/dsh-wuwa-assistant/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
