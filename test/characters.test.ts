@@ -25,7 +25,7 @@ import type { ConnectionRoute, HostContext } from '../src/host/index.ts';
 import { CHARACTERS_PATH } from '../src/shared/protocol.ts';
 import type { CharactersRequest, CharactersResponse, CharactersView, Character } from '../src/shared/protocol.ts';
 
-const home = mkdtempSync(join(tmpdir(), 'ww-characters-'));
+const home = mkdtempSync(join(tmpdir(), 'wuwa-characters-'));
 const originalHome = process.env.DSH_HOME;
 process.env.DSH_HOME = home;
 after(() => {

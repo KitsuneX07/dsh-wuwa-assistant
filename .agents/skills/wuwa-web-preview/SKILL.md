@@ -1,6 +1,6 @@
 ---
-name: ww-web-preview
-description: Start an isolated DSH Web environment with pnpm whenever developing, debugging or verifying ww-plugin. Use for Host routes, data and cache behavior, Agent presets and tools, plugin loading, UI flows, or working with imported resonator data.
+name: wuwa-web-preview
+description: Start an isolated DSH Web environment with pnpm whenever developing, debugging or verifying dsh-wuwa-assistant. Use for Host routes, data and cache behavior, Agent presets and tools, plugin loading, UI flows, or working with imported resonator data.
 ---
 
 # Develop with an isolated DSH Web instance

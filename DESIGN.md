@@ -50,7 +50,7 @@
 ## Verify in DSH Web
 
 - Follow [DSH verification guidance](.agents/skills/dsh-doc/references/verification.md) for browser access and review.
-  Use [ww-web-preview](.agents/skills/ww-web-preview/SKILL.md) to launch the current build with pnpm or import
+  Use [wuwa-web-preview](.agents/skills/wuwa-web-preview/SKILL.md) to launch the current build with pnpm or import
   a local roster. Open the changed surface through its normal entry point and exercise the affected flow.
 - Check long names and translated labels in a narrow dock. Check the default theme and one character theme in light
   and dark mode, including text and tab readability over a wallpaper.

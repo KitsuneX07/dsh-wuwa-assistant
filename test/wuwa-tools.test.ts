@@ -68,7 +68,7 @@ test('rejects multiple targets, invalid costs and malformed stats, and excludes 
 });
 
 test('reads only saved rows of the selected binding, retaining old detail times on partial failure', async t => {
-  const home = mkdtempSync(join(tmpdir(), 'ww-tools-'));
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-tools-'));
   const original = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   t.after(() => {

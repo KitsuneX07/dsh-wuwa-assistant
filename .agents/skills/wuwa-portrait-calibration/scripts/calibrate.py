@@ -46,7 +46,7 @@ MANIFEST_URL = "https://static.nanoka.cc/manifest.json"
 INDEX_URL = "https://static.nanoka.cc/ww/{version}/character.json"
 ASSET_ROOT = "https://static.nanoka.cc/assets/ww/"
 GAME_ROOT = "/Game/Aki/UI/"
-USER_AGENT = "ww-plugin-portrait-calibration/0.1"
+USER_AGENT = "dsh-wuwa-assistant-portrait-calibration/0.1"
 DEFAULT_HEAD_SCALE = 2.2
 DEFAULT_FACE = {"x": 0.5, "y": 0.2, "width": 0.22}
 

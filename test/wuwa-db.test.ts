@@ -149,7 +149,7 @@ function nanokaRow(version: string, id: string): NanokaRow {
 }
 
 function open(options: { now?: () => number; locale?: string } = {}) {
-  const home = join(tmpdir(), `ww-db-${Math.random().toString(36).slice(2)}`);
+  const home = join(tmpdir(), `wuwa-db-${Math.random().toString(36).slice(2)}`);
   return {
     home,
     create(routes: Record<string, Route>, log: string[] = []) {

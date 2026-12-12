@@ -89,7 +89,7 @@ function mount(records = new Map<string, string>()) {
 }
 
 test('development files isolate the real grant, survive remounts and reject incompatible replacements', async t => {
-  const home = mkdtempSync(join(tmpdir(), 'ww-dev-'));
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-dev-'));
   for (const key of ['DSH_PROFILE_DIR', 'DSH_HOME']) {
     const previous = process.env[key];
     process.env[key] = home;
