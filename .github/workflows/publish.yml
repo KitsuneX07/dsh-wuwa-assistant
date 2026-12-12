@@ -32,9 +32,4 @@ jobs:
             exit 1
           fi
       - name: Publish
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          case "$version" in
-            *-*) npm publish --tag next ;;
-            *) npm publish ;;
-          esac
+        run: npm publish
