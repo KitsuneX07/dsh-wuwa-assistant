@@ -72,6 +72,7 @@ export async function apply(ctx: PresetContext): Promise<() => Promise<void>> {
   const retained = prunePlugins(findStandardPlugins(ctx.fiber.entry.parent));
   retained.push({ id: 'ww-capability-policy', name: '@local/ww-plugin/preset-policy' });
   retained.push({ id: 'ww-db', name: '@local/ww-plugin/wuwa-db' });
+  retained.push({ id: 'ww-tools', name: '@local/ww-plugin/wuwa-tools' });
   return ctx.agentPresets.register({
     id: 'ww',
     name: zh.meta.presetName,

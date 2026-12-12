@@ -26,6 +26,7 @@ interface CharacterRef {
 export interface CharacterCollection {
   /** Roster ids in API order; the client keeps rows in this order. */
   order: number[];
+  roster: CharacterFailure[];
   characters: Character[];
   failures: CharacterFailure[];
 }
@@ -334,7 +335,8 @@ function placeholder(ref: CharacterRef): CharacterFailure {
  */
 export async function readRoster(session: KuroSession, role: Role, signal: AbortSignal): Promise<CharacterCollection> {
   const refs = await loadRefs(session, role, signal);
-  return { order: refs.map(ref => Number(ref.id)), characters: [], failures: refs.map(placeholder) };
+  const roster = refs.map(placeholder);
+  return { order: roster.map(item => item.id), roster, characters: [], failures: roster };
 }
 
 /**
@@ -384,6 +386,7 @@ export async function readDetails(
 
   return {
     order,
+    roster: refs.map(placeholder),
     characters: characters.filter((character): character is Character => Boolean(character)),
     failures: failures.filter((failure): failure is CharacterFailure => Boolean(failure)),
   };

@@ -12,6 +12,7 @@ import type {
 } from '../shared/protocol.ts';
 import { readDetails, readRoster } from './characters.ts';
 import type { CharacterCollection } from './characters.ts';
+import { saveSnapshot } from './snapshot.ts';
 import { createGrantStore } from './grant.ts';
 import type { Credentials, Grant, GrantAccess } from './grant.ts';
 import {
@@ -185,6 +186,8 @@ export function createAccount(credentials: Credentials) {
         result = await collect(grant);
       }
       access.assertCurrent();
+      const fetchedAt = Date.now();
+      saveSnapshot(grant, role, result, fetchedAt);
       return {
         connected: true,
         roles,
@@ -192,7 +195,7 @@ export function createAccount(credentials: Credentials) {
         order: result.order,
         characters: result.characters,
         failures: result.failures,
-        fetchedAt: Date.now(),
+        fetchedAt,
       };
     } catch (error) {
       if (await expireIfNeeded(access, error)) return { ...DISCONNECTED, error: issue(error) };

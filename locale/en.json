@@ -2,7 +2,7 @@
   "meta": {
     "title": "wuwa Helper",
     "presetName": "wuwa Assistant Mode",
-    "presetDescription": "Standard mode plus direct queries for Wuthering Waves resonators, weapons, echoes, items, and wiki pages.",
+    "presetDescription": "Standard mode with Wuthering Waves game data, saved resonator builds and Echo scoring.",
     "description": "Connect a mainland China KuroBBS account to view and refresh Wuthering Waves activity in the conversation sidebar."
   },
   "messages": {

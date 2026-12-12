@@ -31,16 +31,20 @@ export function scoreEcho({
   props,
   calcMap,
   element,
+  onContribution,
 }: {
   cost: EchoCost;
   props: readonly EchoProp[];
   calcMap: CalcMap;
   element?: string;
+  onContribution?: (prop: EchoProp, score: number) => void;
 }): { score: number; percent: number; level: Grade } {
   const costIndex = costIndices[cost];
   const points = props.reduce((sum, prop, index) => {
     const weights = index < 2 ? calcMap.main_props[cost] : calcMap.sub_props;
-    return sum + propertyScore(prop, weights, calcMap.skill_weight, element);
+    const points = propertyScore(prop, weights, calcMap.skill_weight, element);
+    onContribution?.(prop, (points / calcMap.score_max[costIndex]) * 50);
+    return sum + points;
   }, 0);
   const percent = points / calcMap.score_max[costIndex];
   const score = Math.floor(percent * 50 * 100) / 100;

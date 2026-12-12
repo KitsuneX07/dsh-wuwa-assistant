@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { listView, panelRow } from '../src/client/character-list-state.ts';
 import { avatarSource } from '../src/client/character-list-state.ts';
@@ -15,9 +18,20 @@ import { writeRoster } from '../src/client/character-cache.ts';
 import { createCharacters } from '../src/client/characters.ts';
 import type { ConnectionState, ConnectionStore } from '../src/client/connection.ts';
 import { apply } from '../src/host/index.ts';
+import { characterTool } from '../src/host/tools/characters.ts';
+import { toolText } from '../src/host/tools/common.ts';
 import type { ConnectionRoute, HostContext } from '../src/host/index.ts';
 import { CHARACTERS_PATH } from '../src/shared/protocol.ts';
 import type { CharactersRequest, CharactersResponse, CharactersView, Character } from '../src/shared/protocol.ts';
+
+const home = mkdtempSync(join(tmpdir(), 'ww-characters-'));
+const originalHome = process.env.DSH_HOME;
+process.env.DSH_HOME = home;
+after(() => {
+  if (originalHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = originalHome;
+  rmSync(home, { recursive: true, force: true });
+});
 
 const role = {
   serverId: 'server',
@@ -285,6 +299,7 @@ function mount(records = new Map<string, string>()) {
   };
   apply(ctx);
   return {
+    query: characterTool(ctx.credentials, toolText('zh')).execute,
     records,
     dispose() {
       for (const dispose of disposers.reverse()) void dispose();
@@ -402,6 +417,16 @@ await test('reads every owned character with attributes, weapon, skills, chains,
     assert.equal(view.characters.length, 2);
     assert.deepEqual(view.failures, []);
     assert.ok(view.fetchedAt);
+    const exec = { signal: new AbortController().signal };
+    const saved = await plugin.query({ operation: 'detail', characters: ['爱弥斯', 1102] }, exec);
+    assert.equal(saved.characters[0].updatedAt, new Date(view.fetchedAt).toISOString());
+    assert.deepEqual(
+      saved.characters.map(row => row.name),
+      ['爱弥斯', '散华'],
+    );
+    assert.doesNotMatch(JSON.stringify(saved), /account-secret|data-access|https:|123456789/);
+    assert.equal(detailCalls, 2);
+    assert.equal(roleListCalls, 2);
 
     const aemeath = character(response, 1210);
     assert.equal(aemeath.name, '爱弥斯');

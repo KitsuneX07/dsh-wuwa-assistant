@@ -2,7 +2,7 @@
   "meta": {
     "title": "wuwa助手",
     "presetName": "wuwa 助手模式",
-    "presetDescription": "以标准模式为基础，可直接查询鸣潮角色、武器、声骸、道具和 Wiki 资料。",
+    "presetDescription": "以标准模式为基础，可查询鸣潮游戏资料、查看已保存的共鸣者练度并为声骸评分。",
     "description": "在对话右侧栏连接国服库街区账号，查看并刷新鸣潮实时便笺。"
   },
   "messages": {
