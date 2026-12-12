@@ -88,7 +88,7 @@ export function apply(ctx: HostContext): void {
         const view = await account.checkIn(signal);
         if (!signal.aborted) schedule(view.connected ? view.checkIn?.time : undefined);
       } catch (error) {
-        if (!signal.aborted) console.warn('[ww-plugin] check-in', issue(error).code);
+        if (!signal.aborted) console.warn('[wuwa-assistant] check-in', issue(error).code);
       }
     })();
   }

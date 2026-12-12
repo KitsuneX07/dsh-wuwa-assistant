@@ -1,6 +1,6 @@
 /* The layout owns the overlay slot, but the frame below all columns paints the image. */
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) {
-  --ww-shell-tint: 67%;
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) {
+  --wuwa-shell-tint: 67%;
   background-color: var(--dsw-alias-bg-base);
   background-image: radial-gradient(
       ellipse closest-side at center,
@@ -10,40 +10,40 @@
     ),
     linear-gradient(
       to bottom,
-      color-mix(in srgb, var(--dsw-alias-bg-base) var(--ww-shell-tint), transparent) 18%,
+      color-mix(in srgb, var(--dsw-alias-bg-base) var(--wuwa-shell-tint), transparent) 18%,
       color-mix(in srgb, var(--dsw-alias-bg-base) 93%, transparent) 100%
     ),
-    var(--ww-shell-image);
+    var(--wuwa-shell-image);
   background-position: center;
   background-repeat: no-repeat;
   background-size: cover;
 }
 
-body[data-ds-dark-theme] :has(> [data-shell-overlay] [data-ww-shell-wallpaper]) {
-  --ww-shell-tint: 76%;
+body[data-ds-dark-theme] :has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) {
+  --wuwa-shell-tint: 76%;
 }
 
 /* Match the DSH 0.2.2 layout columns and the sidebar root inside its slot wrapper. */
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]):not([data-sidebar-drawer]) > [class$='_sidebarCol'] {
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]):not([data-sidebar-drawer]) > [class$='_sidebarCol'] {
   background: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 25%, transparent);
 }
 
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]):not([data-sidebar-drawer])
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]):not([data-sidebar-drawer])
   > [class$='_sidebarCol']
   :is([class$='_root'], [class*='_root ']),
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) > [class$='_centerCol'],
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) > [data-rightbar-col],
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) [data-phase]:has([data-conversation-scroll]),
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper])
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) > [class$='_centerCol'],
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) > [data-rightbar-col],
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) [data-phase]:has([data-conversation-scroll]),
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper])
   [data-rightbar-col]
   :is([data-dockkit-content]:not([data-dockkit-float]), [data-dockkit-empty]),
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) [data-testid='task-manager-page'] {
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) [data-testid='task-manager-page'] {
   background-color: transparent;
 }
 
 /* The right dock's active tab otherwise paints an opaque block over the wallpaper.
    Keep a translucent chip so the tab still separates from the artwork. */
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper])
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper])
   [data-rightbar-col]
   [role='tab'][aria-selected='true'] {
   background-color: color-mix(in srgb, var(--dsw-alias-markdown-tag) 35%, transparent);
@@ -51,13 +51,13 @@ body[data-ds-dark-theme] :has(> [data-shell-overlay] [data-ww-shell-wallpaper]) 
 }
 
 /* A fullscreen dock covers the conversation and, except on Windows, the left column. */
-[data-rightbar-fullscreen]:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) > [class$='_centerCol'],
+[data-rightbar-fullscreen]:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) > [class$='_centerCol'],
 html:not([data-windows-titlebar])
-  [data-rightbar-fullscreen]:has(> [data-shell-overlay] [data-ww-shell-wallpaper])
+  [data-rightbar-fullscreen]:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper])
   > [class$='_sidebarCol'] {
   visibility: hidden;
 }
 
-:has(> [data-shell-overlay] [data-ww-shell-wallpaper]) [data-plugin-bar]::before {
+:has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) [data-plugin-bar]::before {
   background-color: color-mix(in srgb, var(--dsw-alias-bg-base) 70%, transparent);
 }

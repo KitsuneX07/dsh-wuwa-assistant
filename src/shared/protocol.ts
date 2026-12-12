@@ -1,5 +1,5 @@
-export const API_PATH = '/api/ww-plugin/connection';
-export const CHARACTERS_PATH = '/api/ww-plugin/characters';
+export const API_PATH = '/api/dsh-wuwa-assistant/connection';
+export const CHARACTERS_PATH = '/api/dsh-wuwa-assistant/characters';
 export const SMS_CAPTCHA_ID = 'ec4aa4174277d822d73f2442a165a2cd';
 export const PROOF_FIELDS = ['lot_number', 'captcha_output', 'pass_token', 'gen_time'] as const;
 export const MOBILE_NUMBER = /^1[3-9]\d{9}$/;

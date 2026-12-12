@@ -101,7 +101,7 @@ test('development files isolate the real grant, survive remounts and reject inco
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const grant = { token: 'private-key', deviceId: 'secret-device', roles: [storedRole], selected: storedRole.id };
   const record = JSON.stringify({ kind: 'grant', payload: grant });
-  const records = new Map([['ww-plugin/kuro-cn', record]]);
+  const records = new Map([['dsh-wuwa-assistant/kuro-cn', record]]);
   let plugin = mount(records);
   t.after(() => plugin.dispose());
   const dev = async (action: string, input: Record<string, unknown> = {}) =>
@@ -214,7 +214,7 @@ function reply(data: unknown, code = 0) {
 test('check-in runs while mounted, catches up once on startup, and respects disabling', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-01-31T07:59:00+08:00') });
   const grant = { token: 'fake', deviceId: 'test', roles: [storedRole], selected: storedRole.id };
-  const records = new Map([['ww-plugin/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]);
+  const records = new Map([['dsh-wuwa-assistant/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]);
   const calls: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
     const body = init.body as URLSearchParams;
@@ -256,7 +256,7 @@ test('check-in skips signed roles, handles duplicate results and never retries a
   const args = { role: storedRole.id };
   const grant = { token: 'fake', deviceId: 'test', roles: [storedRole], selected: storedRole.id };
   const record = JSON.stringify({ kind: 'grant', payload: grant });
-  const records = new Map([['ww-plugin/kuro-cn', record]]);
+  const records = new Map([['dsh-wuwa-assistant/kuro-cn', record]]);
   let plugin = mount(records);
   t.after(() => plugin.dispose());
   let queries = 0;
@@ -279,7 +279,7 @@ test('check-in skips signed roles, handles duplicate results and never retries a
   assert.ok('connected' in signed && signed.connected && signed.checkIn?.done);
   assert.equal(writes, 0);
   plugin.dispose();
-  plugin = mount(new Map([['ww-plugin/kuro-cn', record]]));
+  plugin = mount(new Map([['dsh-wuwa-assistant/kuro-cn', record]]));
   assert.equal(errorCode(await plugin.call('check-in', { role: 'stale' })), 'unknown-role');
   const duplicate = await plugin.call('check-in', args);
   assert.ok('connected' in duplicate && duplicate.connected && duplicate.checkIn?.done);
@@ -616,7 +616,7 @@ await test('a roster token refresh cannot restore credentials after disconnect',
   const lateToken = reply({ accessToken: 'late-data-token' });
 
   const grant = { token: 'old-token', deviceId: 'device', roles: [storedRole], selected: storedRole.id };
-  const plugin = mount(new Map([['ww-plugin/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]));
+  const plugin = mount(new Map([['dsh-wuwa-assistant/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]));
   const roster = plugin.roster();
   try {
     await started.promise;
@@ -656,7 +656,7 @@ await test('a roster expiry cannot delete credentials from a newer token login',
     roles: [storedRole],
     selected: storedRole.id,
   };
-  const plugin = mount(new Map([['ww-plugin/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]));
+  const plugin = mount(new Map([['dsh-wuwa-assistant/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]));
   const roster = plugin.roster();
   try {
     await started.promise;
@@ -679,7 +679,7 @@ await test('backfills a legacy session without SMS and continues to show metrics
   const selected = `${role.serverId}/${role.roleId}`;
   const records = new Map([
     [
-      'ww-plugin/kuro-cn',
+      'dsh-wuwa-assistant/kuro-cn',
       JSON.stringify({
         kind: 'grant',
         payload: { token, deviceId: 'device', dataToken: 'data-access', roles: [{ ...role, id: selected }], selected },
@@ -764,7 +764,7 @@ await test('fetches the avatar when the sign-in response omits it, once', async 
       avatarUrl: 'https://prod-alicdn-community.kurobbs.com/headCode/RoleHeadTwentyone.png',
     });
     assert.equal(profileCalls, 1);
-    assert.match(plugin.records.get('ww-plugin/kuro-cn') ?? '', /headCode/);
+    assert.match(plugin.records.get('dsh-wuwa-assistant/kuro-cn') ?? '', /headCode/);
     assert.doesNotMatch(JSON.stringify(signedIn), /account-secret|data-secret|"123456"/);
     const resumed = await plugin.call('refresh');
     assert.deepEqual('account' in resumed ? resumed.account : undefined, signedIn.account);
@@ -781,7 +781,7 @@ await test('drops a display name that did not come from sign-in', async t => {
   const avatar = 'https://prod-alicdn-community.kurobbs.com/headCode/RoleHeadTwentyone.png';
   const records = new Map([
     [
-      'ww-plugin/kuro-cn',
+      'dsh-wuwa-assistant/kuro-cn',
       JSON.stringify({
         kind: 'grant',
         payload: {
@@ -807,7 +807,7 @@ await test('drops a display name that did not come from sign-in', async t => {
     const view = await plugin.call('refresh');
     assert.ok('connected' in view && view.connected);
     assert.deepEqual(view.account, { id: '808642915', avatarUrl: avatar });
-    assert.doesNotMatch(plugin.records.get('ww-plugin/kuro-cn') ?? '', /2ab5ghi7/);
+    assert.doesNotMatch(plugin.records.get('dsh-wuwa-assistant/kuro-cn') ?? '', /2ab5ghi7/);
     assert.doesNotMatch(JSON.stringify(view), /signature|data-access/);
   } finally {
     plugin.dispose();

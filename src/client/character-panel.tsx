@@ -189,8 +189,8 @@ export function createCharacterPanel(
     const chainTheme = (character && themeForCharacter(character.name)) ?? theme;
     const chainAccent = chainTheme
       ? ({
-          '--ww-chain-accent-light': chainTheme.light.accent,
-          '--ww-chain-accent-dark': chainTheme.dark.accent,
+          '--wuwa-chain-accent-light': chainTheme.light.accent,
+          '--wuwa-chain-accent-dark': chainTheme.dark.accent,
         } as React.CSSProperties)
       : undefined;
     const echoElement = character?.element.name ?? '';
@@ -198,10 +198,10 @@ export function createCharacterPanel(
     const calcMap = scoring?.calcMap;
 
     return (
-      <div className="ww-character-panel">
+      <div className="wuwa-character-panel">
         <style>{css}</style>
-        <div className="ww-panel-actions">
-          <button type="button" className="ww-panel-back" ref={backButton} onClick={back}>
+        <div className="wuwa-panel-actions">
+          <button type="button" className="wuwa-panel-back" ref={backButton} onClick={back}>
             <span aria-hidden="true">←</span> {t('backToList')}
           </button>
           <button type="button" disabled={state.busy} onClick={() => characters.updateOne(row.id)}>
@@ -209,37 +209,37 @@ export function createCharacterPanel(
           </button>
         </div>
         {status && (
-          <p className="ww-alert" role="alert">
+          <p className="wuwa-alert" role="alert">
             {t(status)}
           </p>
         )}
         {reported && (
-          <p className="ww-alert" role="alert">
+          <p className="wuwa-alert" role="alert">
             {t(reported.code)}
             {reported.upstreamCode != null && ` (${reported.upstreamCode})`}
           </p>
         )}
         {state.busy && (
-          <p role="status" className="ww-secondary">
+          <p role="status" className="wuwa-secondary">
             {t('loading')}
           </p>
         )}
-        <section className="ww-panel-hero">
-          <div className="ww-panel-figure">
-            <div className="ww-panel-heading">
-              <div className="ww-panel-name-line">
-                <h2 className="ww-panel-name">{subject.name}</h2>
+        <section className="wuwa-panel-hero">
+          <div className="wuwa-panel-figure">
+            <div className="wuwa-panel-heading">
+              <div className="wuwa-panel-name-line">
+                <h2 className="wuwa-panel-name">{subject.name}</h2>
                 {level !== undefined && (
-                  <span className="ww-panel-level">
+                  <span className="wuwa-panel-level">
                     {t('level')} {level}
                   </span>
                 )}
               </div>
               {elementLabel && (
-                <span className="ww-panel-element">
+                <span className="wuwa-panel-element">
                   {elementDisplay ? (
                     <img
-                      className="ww-character-element"
+                      className="wuwa-character-element"
                       src={elementDisplay.icon}
                       alt={elementLabel}
                       title={elementLabel}
@@ -256,40 +256,40 @@ export function createCharacterPanel(
               version={index.version}
             />
           </div>
-          <div className="ww-panel-identity">
+          <div className="wuwa-panel-identity">
             {character && (
               <>
-                <h3 className="ww-panel-hero-heading">{t('characterAttributes')}</h3>
+                <h3 className="wuwa-panel-hero-heading">{t('characterAttributes')}</h3>
                 {attributes.length === 0 ? (
-                  <p className="ww-secondary">{t('unavailable')}</p>
+                  <p className="wuwa-secondary">{t('unavailable')}</p>
                 ) : (
-                  <ul className="ww-panel-attributes">
+                  <ul className="wuwa-panel-attributes">
                     {attributes.map((attribute, index) => (
                       <li key={attribute.id ?? `${attribute.name}-${index}`}>
-                        <span className="ww-panel-stat-label">
+                        <span className="wuwa-panel-stat-label">
                           {attribute.iconUrl && <EquipmentIcon source={attribute.iconUrl} />}
-                          <span className="ww-panel-stat-name" title={attribute.name}>
+                          <span className="wuwa-panel-stat-name" title={attribute.name}>
                             {attribute.name}
                           </span>
                         </span>
-                        <span className="ww-panel-stat-value">{attribute.value}</span>
+                        <span className="wuwa-panel-stat-value">{attribute.value}</span>
                       </li>
                     ))}
                   </ul>
                 )}
-                <div className="ww-panel-weapon-slot">
+                <div className="wuwa-panel-weapon-slot">
                   {character.weapon ? (
                     <>
-                      <div className="ww-panel-weapon">
+                      <div className="wuwa-panel-weapon">
                         <EquipmentIcon source={character.weapon.iconUrl} />
-                        <div className="ww-panel-item-text">
-                          <p className="ww-panel-item-name">{character.weapon.name}</p>
-                          <p className="ww-panel-meta">
+                        <div className="wuwa-panel-item-text">
+                          <p className="wuwa-panel-item-name">{character.weapon.name}</p>
+                          <p className="wuwa-panel-meta">
                             <span>
                               {t('level')} {character.weapon.level}
                             </span>
                             {character.weapon.resonanceLevel !== undefined && (
-                              <span className="ww-character-weapon-rank" data-rank={character.weapon.resonanceLevel}>
+                              <span className="wuwa-character-weapon-rank" data-rank={character.weapon.resonanceLevel}>
                                 {t('weaponRank')} {character.weapon.resonanceLevel}
                               </span>
                             )}
@@ -298,41 +298,41 @@ export function createCharacterPanel(
                         </div>
                       </div>
                       {weaponStats.length > 0 && (
-                        <ul className="ww-panel-weapon-stats">
+                        <ul className="wuwa-panel-weapon-stats">
                           {weaponStats.map((stat, index) => (
                             <li key={`${stat.name}-${index}`}>
-                              <span className="ww-panel-stat-label">
+                              <span className="wuwa-panel-stat-label">
                                 {stat.iconUrl && <EquipmentIcon source={stat.iconUrl} />}
-                                <span className="ww-panel-stat-name" title={stat.name}>
+                                <span className="wuwa-panel-stat-name" title={stat.name}>
                                   {stat.name}
                                 </span>
                               </span>
-                              <span className="ww-panel-stat-value">{stat.value}</span>
+                              <span className="wuwa-panel-stat-value">{stat.value}</span>
                             </li>
                           ))}
                         </ul>
                       )}
                     </>
                   ) : (
-                    <p className="ww-secondary">{t('weaponUnequipped')}</p>
+                    <p className="wuwa-secondary">{t('weaponUnequipped')}</p>
                   )}
                 </div>
               </>
             )}
-            {!character && <p className="ww-secondary">{t('not-loaded')}</p>}
+            {!character && <p className="wuwa-secondary">{t('not-loaded')}</p>}
           </div>
         </section>
         {character && (
           <>
             {character.chains.length > 0 && (
-              <section className="ww-panel-section" aria-label={t('chains')}>
-                <ul className="ww-panel-chains" style={chainAccent}>
+              <section className="wuwa-panel-section" aria-label={t('chains')}>
+                <ul className="wuwa-panel-chains" style={chainAccent}>
                   {character.chains.map(chain => (
                     <li key={chain.order} data-unlocked={chain.unlocked}>
-                      <span className="ww-panel-chain-icon">
+                      <span className="wuwa-panel-chain-icon">
                         <EquipmentIcon source={chain.iconUrl} />
                       </span>
-                      <span className="ww-panel-chain-state">
+                      <span className="wuwa-panel-chain-state">
                         {chain.name} {chain.unlocked ? t('chainUnlocked') : t('chainLocked')}
                       </span>
                     </li>
@@ -341,14 +341,14 @@ export function createCharacterPanel(
               </section>
             )}
             {coreSkills.length > 0 && (
-              <section className="ww-panel-section" aria-label={t('characterSkills')}>
-                <ul className="ww-panel-skills">
+              <section className="wuwa-panel-section" aria-label={t('characterSkills')}>
+                <ul className="wuwa-panel-skills">
                   {coreSkills.map((skill, index) => {
                     const label = t(coreSkillTypes[skill.type]);
                     return (
                       <li key={skill.id ?? `${skill.type}-${index}`} title={label}>
-                        <span className="ww-panel-skill-name">{label}</span>
-                        <span className="ww-character-skill-level" data-level={skill.level}>
+                        <span className="wuwa-panel-skill-name">{label}</span>
+                        <span className="wuwa-character-skill-level" data-level={skill.level}>
                           {t('level')} {skill.level}
                         </span>
                       </li>
@@ -357,11 +357,11 @@ export function createCharacterPanel(
                 </ul>
               </section>
             )}
-            <section className="ww-panel-section" aria-labelledby="ww-panel-echoes">
-              <div className="ww-panel-echo-heading">
-                <h3 id="ww-panel-echoes">{t('echoesSection')}</h3>
+            <section className="wuwa-panel-section" aria-labelledby="wuwa-panel-echoes">
+              <div className="wuwa-panel-echo-heading">
+                <h3 id="wuwa-panel-echoes">{t('echoesSection')}</h3>
                 {scoring && scoring.count > 0 && (
-                  <span className="ww-panel-score ww-panel-score-total">
+                  <span className="wuwa-panel-score wuwa-panel-score-total">
                     {scoring.grade
                       ? t('echoTotal')
                       : `${t('echoSubtotal')} (${scoring.count}/${scoring.scores.length})`}
@@ -374,21 +374,21 @@ export function createCharacterPanel(
                 )}
               </div>
               {character.echoes.items.length === 0 ? (
-                <p className="ww-secondary">{t('echoesEmpty')}</p>
+                <p className="wuwa-secondary">{t('echoesEmpty')}</p>
               ) : (
-                <ul className="ww-panel-echoes">
+                <ul className="wuwa-panel-echoes">
                   {character.echoes.items.map((echo, index) => {
                     const stats = [...echo.mainStats, ...echo.subStats];
                     const result = scoring?.scores[index];
                     return (
                       // `echo.id` is the echo's type id, so two equipped echoes can share it; the
                       // slot keeps each card its own state when an update replaces the list.
-                      <li key={`${index}:${echo.id}`} className="ww-panel-echo">
-                        <div className="ww-panel-echo-head">
+                      <li key={`${index}:${echo.id}`} className="wuwa-panel-echo">
+                        <div className="wuwa-panel-echo-head">
                           <EquipmentIcon source={echo.iconUrl} />
-                          <div className="ww-panel-item-text">
-                            <p className="ww-panel-item-name">{echo.name}</p>
-                            <p className="ww-panel-meta">
+                          <div className="wuwa-panel-item-text">
+                            <p className="wuwa-panel-item-name">{echo.name}</p>
+                            <p className="wuwa-panel-meta">
                               <span>
                                 {t('level')} {echo.level}
                               </span>
@@ -396,7 +396,7 @@ export function createCharacterPanel(
                                 {t('echoCost')} {echo.cost}
                               </span>
                               {result && (
-                                <span className="ww-panel-score">
+                                <span className="wuwa-panel-score">
                                   {result.score.toFixed(2)}
                                   {t('echoScoreSuffix')}{' '}
                                   <b data-echo-grade={result.level}>{result.level.toUpperCase()}</b>
@@ -405,7 +405,7 @@ export function createCharacterPanel(
                             </p>
                           </div>
                         </div>
-                        <ul className="ww-panel-echo-stats">
+                        <ul className="wuwa-panel-echo-stats">
                           {stats.map((stat, statIndex) => {
                             const icon = echoStatIcon(stat.name, echoElement, stat.iconUrl);
                             const elementIcon = isElementEchoStat(stat.name);
@@ -414,22 +414,26 @@ export function createCharacterPanel(
                               calcMap && statIndex >= 2 ? echoStatColors(stat.name, stat.value, calcMap) : undefined;
                             return (
                               <li key={`${stat.name}-${statIndex}`}>
-                                <span className="ww-panel-stat-label">
+                                <span className="wuwa-panel-stat-label">
                                   {icon && (
                                     <img
-                                      className={`ww-panel-echo-stat-icon${
-                                        elementIcon ? ' ww-panel-echo-stat-element-icon' : ''
+                                      className={`wuwa-panel-echo-stat-icon${
+                                        elementIcon ? ' wuwa-panel-echo-stat-element-icon' : ''
                                       }`}
                                       src={icon}
                                       alt=""
                                       loading="lazy"
                                     />
                                   )}
-                                  <span className="ww-panel-stat-name" data-stat-color={colors?.name} title={stat.name}>
+                                  <span
+                                    className="wuwa-panel-stat-name"
+                                    data-stat-color={colors?.name}
+                                    title={stat.name}
+                                  >
                                     {stat.name}
                                   </span>
                                 </span>
-                                <span className="ww-panel-stat-value" data-stat-color={colors?.value}>
+                                <span className="wuwa-panel-stat-value" data-stat-color={colors?.value}>
                                   {stat.value}
                                 </span>
                               </li>

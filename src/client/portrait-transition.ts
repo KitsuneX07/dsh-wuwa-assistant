@@ -102,7 +102,7 @@ export function playPortraitMotion(
   const origin = layer.getBoundingClientRect();
   const keys = motionKeyframes(relativePose(request.from, origin), relativePose(to, origin));
   const frame = document.createElement('div');
-  frame.className = 'ww-portrait-motion-frame';
+  frame.className = 'wuwa-portrait-motion-frame';
   const image = document.createElement('img');
   image.alt = '';
   image.src = request.source;

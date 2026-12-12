@@ -21,7 +21,7 @@ export interface DevelopmentState {
 
 function path() {
   const root = process.env.DSH_PROFILE_DIR || process.env.DSH_HOME || join(homedir(), '.dsh');
-  return join(root, 'ww-plugin', 'development.json');
+  return join(root, 'dsh-wuwa-assistant', 'development.json');
 }
 
 export function readState(reviver?: (key: string, value: unknown) => unknown): DevelopmentState {

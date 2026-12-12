@@ -2,7 +2,7 @@ import type { CommunityAccount, IssueCode, Role } from '../shared/protocol.ts';
 import { KuroError } from './kuro.ts';
 import type { KuroSession } from './kuro.ts';
 
-const RECORD = 'ww-plugin/kuro-cn';
+const RECORD = 'dsh-wuwa-assistant/kuro-cn';
 
 export interface Grant extends KuroSession {
   account?: CommunityAccount;

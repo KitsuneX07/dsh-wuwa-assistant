@@ -70,11 +70,11 @@ function findStandardPlugins(group: ComposedGroup | undefined): readonly PresetP
 
 export async function apply(ctx: PresetContext): Promise<() => Promise<void>> {
   const retained = prunePlugins(findStandardPlugins(ctx.fiber.entry.parent));
-  retained.push({ id: 'ww-capability-policy', name: '@local/ww-plugin/preset-policy' });
-  retained.push({ id: 'ww-db', name: '@local/ww-plugin/wuwa-db' });
-  retained.push({ id: 'ww-tools', name: '@local/ww-plugin/wuwa-tools' });
+  retained.push({ id: 'wuwa-capability-policy', name: '@local/dsh-wuwa-assistant/preset-policy' });
+  retained.push({ id: 'wuwa-db', name: '@local/dsh-wuwa-assistant/wuwa-db' });
+  retained.push({ id: 'wuwa-tools', name: '@local/dsh-wuwa-assistant/wuwa-tools' });
   return ctx.agentPresets.register({
-    id: 'ww',
+    id: 'wuwa-assistant',
     name: zh.meta.presetName,
     description: zh.meta.presetDescription,
     plugins: retained,

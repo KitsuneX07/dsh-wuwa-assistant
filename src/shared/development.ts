@@ -1,6 +1,6 @@
 import type { Character, CharacterFailure, DailyNote } from './protocol.ts';
 
-export const DEVELOPMENT_PATH = '/api/ww-plugin/development';
+export const DEVELOPMENT_PATH = '/api/dsh-wuwa-assistant/development';
 export const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 
 export interface ExportRole {
@@ -17,7 +17,7 @@ export interface ExportRole {
 }
 
 export interface DevelopmentFile {
-  format: 'ww-plugin-dev-data';
+  format: 'dsh-wuwa-assistant-dev-data';
   schemaVersion: 1;
   exportedAt: string;
   pluginVersion: string;

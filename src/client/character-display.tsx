@@ -58,7 +58,7 @@ export function createCharacterAvatar(React: ReactRuntime) {
       const view = portraitWindow(face);
       const scale = frame / view.window;
       return (
-        <span className="ww-character-avatar ww-character-avatar--portrait">
+        <span className="wuwa-character-avatar wuwa-character-avatar--portrait">
           <img
             src={portrait}
             alt=""
@@ -80,7 +80,7 @@ export function createCharacterAvatar(React: ReactRuntime) {
 
     if (source === undefined) {
       return (
-        <span className="ww-character-avatar" aria-hidden="true">
+        <span className="wuwa-character-avatar" aria-hidden="true">
           {initial(character.name)}
         </span>
       );
@@ -91,7 +91,7 @@ export function createCharacterAvatar(React: ReactRuntime) {
     const x = focus.x * 100;
     const y = focus.y * 100;
     return (
-      <span className="ww-character-avatar">
+      <span className="wuwa-character-avatar">
         <img
           src={source}
           alt=""
@@ -137,14 +137,14 @@ export function createCharacterPortrait(React: ReactRuntime) {
 
     if (!source || source === failed || !image) {
       return (
-        <span className="ww-character-portrait" aria-hidden="true">
+        <span className="wuwa-character-portrait" aria-hidden="true">
           {initial(name)}
         </span>
       );
     }
     return (
       <img
-        className="ww-character-portrait"
+        className="wuwa-character-portrait"
         src={image}
         alt=""
         width={PORTRAIT_WIDTH}
@@ -165,14 +165,14 @@ export function createEquipmentIcon(React: ReactRuntime) {
     const [failed, setFailed] = useState<string>();
     if (!source || source === failed) {
       return (
-        <span className="ww-character-item-icon" role="img" aria-label={label} aria-hidden={!label}>
+        <span className="wuwa-character-item-icon" role="img" aria-label={label} aria-hidden={!label}>
           –
         </span>
       );
     }
     return (
       <img
-        className="ww-character-item-icon"
+        className="wuwa-character-item-icon"
         src={source}
         alt={label ?? ''}
         loading="lazy"

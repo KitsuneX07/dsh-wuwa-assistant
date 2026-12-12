@@ -1,16 +1,16 @@
 /* Resonator list: a narrow single column that scrolls on its own. */
-.ww-characters {
+.wuwa-characters {
   /* Fit the avatar, a name like 漂泊者-女-导电, and its element icon. */
-  --ww-character-identity-width: 170px;
-  --ww-character-skills-width: 136px;
-  --ww-character-weapon-width: 144px;
-  --ww-character-column-gap: 12px;
-  --ww-character-row-width: calc(
-    var(--ww-character-identity-width) + var(--ww-character-skills-width) + var(--ww-character-weapon-width) +
-      var(--ww-character-column-gap) * 2
+  --wuwa-character-identity-width: 170px;
+  --wuwa-character-skills-width: 136px;
+  --wuwa-character-weapon-width: 144px;
+  --wuwa-character-column-gap: 12px;
+  --wuwa-character-row-width: calc(
+    var(--wuwa-character-identity-width) + var(--wuwa-character-skills-width) + var(--wuwa-character-weapon-width) +
+      var(--wuwa-character-column-gap) * 2
   );
   display: grid;
-  grid-template-columns: minmax(var(--ww-character-row-width), 1fr);
+  grid-template-columns: minmax(var(--wuwa-character-row-width), 1fr);
   align-content: start;
   gap: 12px;
   height: 100%;
@@ -24,7 +24,7 @@
 
 /* The portrait transition's layer: pinned to the scroller's top-left corner, clipped by it, and
    never in the way of the pointer. */
-.ww-portrait-motion {
+.wuwa-portrait-motion {
   position: absolute;
   top: 0;
   left: 0;
@@ -33,37 +33,37 @@
   height: 0;
   pointer-events: none;
 }
-.ww-portrait-motion-frame {
+.wuwa-portrait-motion-frame {
   position: absolute;
   overflow: hidden;
 }
-.ww-portrait-motion-frame img {
+.wuwa-portrait-motion-frame img {
   position: absolute;
   display: block;
   max-width: none;
   max-height: none;
 }
 
-.ww-characters p { margin: 0; overflow-wrap: anywhere; }
-.ww-characters .ww-secondary { color: var(--dsw-alias-label-secondary); }
-.ww-characters .ww-alert { color: var(--dsw-alias-state-error-primary); }
+.wuwa-characters p { margin: 0; overflow-wrap: anywhere; }
+.wuwa-characters .wuwa-secondary { color: var(--dsw-alias-label-secondary); }
+.wuwa-characters .wuwa-alert { color: var(--dsw-alias-state-error-primary); }
 
 /* The panel has no fixed columns: it reflows to the dock instead of scrolling sideways. */
-.ww-characters--panel { grid-template-columns: minmax(0, 1fr); }
+.wuwa-characters--panel { grid-template-columns: minmax(0, 1fr); }
 
 /* The bound game role the resonators below belong to. */
-.ww-characters-scope {
+.wuwa-characters-scope {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.ww-characters-scope p { min-width: 0; margin-inline-end: auto; }
-.ww-character-sort { display: flex; align-items: center; gap: 4px; }
-.ww-characters-scope bdi { font-variant-numeric: tabular-nums; }
+.wuwa-characters-scope p { min-width: 0; margin-inline-end: auto; }
+.wuwa-character-sort { display: flex; align-items: center; gap: 4px; }
+.wuwa-characters-scope bdi { font-variant-numeric: tabular-nums; }
 
-.ww-character-list {
+.wuwa-character-list {
   display: grid;
   gap: 8px;
   margin: 0;
@@ -71,40 +71,40 @@
   list-style: none;
 }
 
-.ww-character-row {
+.wuwa-character-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
 }
 
-.ww-character-row--summary {
+.wuwa-character-row--summary {
   /* Keep space for five skill tiles even when some are missing. */
   grid-template-columns:
-    minmax(var(--ww-character-identity-width), 1fr)
-    var(--ww-character-skills-width)
-    minmax(var(--ww-character-weapon-width), 1fr);
-  column-gap: var(--ww-character-column-gap);
+    minmax(var(--wuwa-character-identity-width), 1fr)
+    var(--wuwa-character-skills-width)
+    minmax(var(--wuwa-character-weapon-width), 1fr);
+  column-gap: var(--wuwa-character-column-gap);
   padding-block: 8px;
   border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
-.ww-character-identity,
-.ww-character-weapon {
+.wuwa-character-identity,
+.wuwa-character-weapon {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.ww-character-identity { grid-area: 1 / 1; position: relative; }
-.ww-character-weapon {
+.wuwa-character-identity { grid-area: 1 / 1; position: relative; }
+.wuwa-character-weapon {
   grid-area: 1 / 3;
   justify-self: end;
-  inline-size: var(--ww-character-weapon-width);
+  inline-size: var(--wuwa-character-weapon-width);
 }
 
-.ww-character-meta {
+.wuwa-character-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -113,13 +113,13 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.ww-character-meta span { white-space: nowrap; }
-.ww-character-weapon .ww-character-meta {
+.wuwa-character-meta span { white-space: nowrap; }
+.wuwa-character-weapon .wuwa-character-meta {
   flex-wrap: nowrap;
   column-gap: 3px;
 }
-.ww-character-weapon-level { min-inline-size: 5.25ch; }
-.ww-character-element {
+.wuwa-character-weapon-level { min-inline-size: 5.25ch; }
+.wuwa-character-element {
   flex: none;
   width: 18px;
   height: 18px;
@@ -127,14 +127,14 @@
 }
 
 /* A resonator whose details were not returned keeps the row's skill and weapon columns. */
-.ww-character-missing {
+.wuwa-character-missing {
   grid-area: 1 / 2 / 2 / 4;
   align-self: center;
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
 }
 
-.ww-characters .ww-character-action {
+.wuwa-characters .wuwa-character-action {
   min-height: 24px;
   padding: 2px 4px;
   border: 0;
@@ -146,7 +146,7 @@
 }
 
 /* The resonator's name opens its panel; the hit area covers the whole identity beside it. */
-.ww-characters .ww-character-open {
+.wuwa-characters .wuwa-character-open {
   min-height: 0;
   padding: 0;
   border: 0;
@@ -156,33 +156,33 @@
   font: inherit;
   text-align: start;
 }
-.ww-characters .ww-character-open:enabled:hover { background: none; }
-.ww-characters .ww-character-open::after {
+.wuwa-characters .wuwa-character-open:enabled:hover { background: none; }
+.wuwa-characters .wuwa-character-open::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: 4px;
 }
-.ww-characters .ww-character-open:focus-visible { outline: none; }
-.ww-characters .ww-character-open:focus-visible::after {
+.wuwa-characters .wuwa-character-open:focus-visible { outline: none; }
+.wuwa-characters .wuwa-character-open:focus-visible::after {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
 
-.ww-characters:has(.ww-character-score) { --ww-character-identity-width: 230px; }
-.ww-character-list:has(.ww-character-score) {
-  grid-template-columns: minmax(0, max-content) var(--ww-character-skills-width) var(--ww-character-weapon-width);
-  column-gap: var(--ww-character-column-gap);
+.wuwa-characters:has(.wuwa-character-score) { --wuwa-character-identity-width: 230px; }
+.wuwa-character-list:has(.wuwa-character-score) {
+  grid-template-columns: minmax(0, max-content) var(--wuwa-character-skills-width) var(--wuwa-character-weapon-width);
+  column-gap: var(--wuwa-character-column-gap);
 }
-.ww-character-list:has(.ww-character-score) > .ww-character-row--summary {
+.wuwa-character-list:has(.wuwa-character-score) > .wuwa-character-row--summary {
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
 }
-.ww-character-identity:has(.ww-character-score) {
+.wuwa-character-identity:has(.wuwa-character-score) {
   grid-template-columns: auto minmax(0, 1fr) max-content;
 }
-.ww-character-list:has(.ww-character-score) .ww-character-skills { justify-self: start; }
-.ww-character-score {
+.wuwa-character-list:has(.wuwa-character-score) .wuwa-character-skills { justify-self: start; }
+.wuwa-character-score {
   display: grid;
   grid-template-columns: 40px 6ch;
   margin-inline-end: 6px;
@@ -193,40 +193,40 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.ww-character-score [data-echo-grade] {
+.wuwa-character-score [data-echo-grade] {
   font-size: 36px;
   line-height: 40px;
   letter-spacing: -.06em;
 }
-.ww-character-score [data-echo-grade='ss'] { font-size: 28px; }
-.ww-character-score [data-echo-grade='sss'] { font-size: 20px; }
-.ww-character-score > strong { justify-self: end; }
-.ww-character-score > span { color: var(--dsw-alias-label-secondary); font-size: 10px; }
-.ww-character-panel [data-echo-grade] {
+.wuwa-character-score [data-echo-grade='ss'] { font-size: 28px; }
+.wuwa-character-score [data-echo-grade='sss'] { font-size: 20px; }
+.wuwa-character-score > strong { justify-self: end; }
+.wuwa-character-score > span { color: var(--dsw-alias-label-secondary); font-size: 10px; }
+.wuwa-character-panel [data-echo-grade] {
   display: inline-block;
   line-height: 1.4;
   padding-inline: 5px;
   border-radius: 5px;
   background: color-mix(in srgb, currentColor 11%, transparent);
 }
-.ww-characters [data-echo-grade] {
+.wuwa-characters [data-echo-grade] {
   color: var(--dsw-alias-label-secondary);
   font-weight: 800;
   font-style: italic;
 }
-.ww-characters [data-echo-grade='b'] { color: var(--dsw-alias-state-done-primary); }
-.ww-characters [data-echo-grade='a'] { color: var(--dsw-alias-state-business-primary); }
-.ww-characters [data-echo-grade='s'] {
+.wuwa-characters [data-echo-grade='b'] { color: var(--dsw-alias-state-done-primary); }
+.wuwa-characters [data-echo-grade='a'] { color: var(--dsw-alias-state-business-primary); }
+.wuwa-characters [data-echo-grade='s'] {
   color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 65%, var(--dsw-alias-state-error-primary));
 }
-.ww-characters [data-echo-grade='ss'] {
+.wuwa-characters [data-echo-grade='ss'] {
   color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 55%, var(--dsw-alias-state-error-primary));
 }
-.ww-characters [data-echo-grade='sss'] {
+.wuwa-characters [data-echo-grade='sss'] {
   color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 70%, var(--dsw-alias-label-primary));
 }
 
-.ww-character-skills {
+.wuwa-character-skills {
   grid-area: 1 / 2;
   justify-self: center;
   display: flex;
@@ -236,23 +236,23 @@
   padding: 0;
   list-style: none;
 }
-.ww-character-skills li {
+.wuwa-character-skills li {
   display: grid;
   justify-items: center;
   gap: 2px;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.ww-character-skill-level { color: var(--dsw-alias-label-secondary); }
-.ww-character-skill-level:is([data-level='6'], [data-level='7'], [data-level='8'], [data-level='9']),
-.ww-character-weapon-rank:is([data-rank='2'], [data-rank='3'], [data-rank='4']) {
+.wuwa-character-skill-level { color: var(--dsw-alias-label-secondary); }
+.wuwa-character-skill-level:is([data-level='6'], [data-level='7'], [data-level='8'], [data-level='9']),
+.wuwa-character-weapon-rank:is([data-rank='2'], [data-rank='3'], [data-rank='4']) {
   color: var(--dsw-alias-state-done-primary);
 }
-.ww-character-skill-level[data-level='10'],
-.ww-character-weapon-rank[data-rank='5'] {
+.wuwa-character-skill-level[data-level='10'],
+.wuwa-character-weapon-rank[data-rank='5'] {
   color: color-mix(in srgb, var(--dsw-alias-state-warn-label) 70%, var(--dsw-alias-label-primary));
 }
-.ww-character-item-icon {
+.wuwa-character-item-icon {
   display: grid;
   place-items: center;
   width: 24px;
@@ -265,11 +265,11 @@
   color: var(--dsw-alias-label-secondary);
   object-fit: contain;
 }
-.ww-character-list .ww-character-item-icon { background: transparent; border: 0; }
-.ww-character-weapon .ww-character-item-icon { width: 32px; height: 32px; }
+.wuwa-character-list .wuwa-character-item-icon { background: transparent; border: 0; }
+.wuwa-character-weapon .wuwa-character-item-icon { width: 32px; height: 32px; }
 
 /* Fixed portrait viewport shared by the artwork and initials fallback. */
-.ww-character-avatar {
+.wuwa-character-avatar {
   position: relative;
   display: grid;
   place-items: center;
@@ -278,13 +278,13 @@
   overflow: hidden;
   font-size: 16px;
 }
-.ww-character-avatar:has(> img) {
+.wuwa-character-avatar:has(> img) {
   mask-image:
     linear-gradient(to right, transparent, black 10%, black 90%, transparent),
     linear-gradient(to bottom, transparent, black 8%, black 84%, transparent);
   mask-composite: intersect;
 }
-.ww-character-avatar img {
+.wuwa-character-avatar img {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -292,25 +292,25 @@
   object-fit: cover;
 }
 /* The calibrated crop positions the image by pixels; `inset` would stretch it back. */
-.ww-character-avatar--portrait img {
+.wuwa-character-avatar--portrait img {
   inset: auto;
   max-width: none;
   max-height: none;
   object-fit: fill;
 }
 
-.ww-character-text { min-width: 0; }
+.wuwa-character-text { min-width: 0; }
 
-.ww-character-name { font-weight: 650; }
-.ww-character-identity .ww-character-name {
+.wuwa-character-name { font-weight: 650; }
+.wuwa-character-identity .wuwa-character-name {
   display: flex;
   align-items: center;
   gap: 4px;
 }
-.ww-character-identity .ww-character-name > span,
-.ww-character-identity .ww-character-name > .ww-character-open > span {
+.wuwa-character-identity .wuwa-character-name > span,
+.wuwa-character-identity .wuwa-character-name > .wuwa-character-open > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ww-character-identity .ww-character-open > span { display: block; }
+.wuwa-character-identity .wuwa-character-open > span { display: block; }

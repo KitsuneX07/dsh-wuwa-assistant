@@ -6,7 +6,7 @@ import { isTextKey } from './locales.ts';
 import type { TextKey } from './locales.ts';
 
 /** Right-dock tab type holding the resonator list. */
-export const CHARACTERS_TAB_ID = '@local/ww-plugin/characters';
+export const CHARACTERS_TAB_ID = '@local/dsh-wuwa-assistant/characters';
 export const CHARACTERS_TAB_KIND = 'wuthering-waves-characters';
 
 /** A roster answer for the current binding, or the report that there is no session. */

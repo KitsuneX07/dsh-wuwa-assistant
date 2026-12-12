@@ -70,6 +70,6 @@ export function saveSnapshot(grant: Grant, role: Role, result: CharacterCollecti
   } catch (error) {
     // A read-only cache directory must not turn a successful Web update into a failed request.
     if ((error as NodeJS.ErrnoException).syscall === 'rename') rmSync(temp, { force: true });
-    console.warn('[ww-plugin] snapshot', (error as NodeJS.ErrnoException).code);
+    console.warn('[wuwa-assistant] snapshot', (error as NodeJS.ErrnoException).code);
   }
 }

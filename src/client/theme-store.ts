@@ -43,7 +43,7 @@ export interface ThemeStore {
 
 function openDatabase(): Promise<IDBDatabase> {
   const { promise, resolve, reject } = Promise.withResolvers<IDBDatabase>();
-  const request = indexedDB.open('@local/ww-plugin/theme', 1);
+  const request = indexedDB.open('@local/dsh-wuwa-assistant/theme', 1);
   request.onupgradeneeded = () => request.result.createObjectStore(storeName);
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(request.error);
@@ -98,7 +98,7 @@ export function createThemeStore(service: ThemeService): ThemeStore {
     const theme = characterThemes.find(item => item.id === next.themeId);
     if (state.theme !== theme) {
       const previous = releasePalette;
-      releasePalette = theme && service.overrideTokens('@local/ww-plugin', themeOverrides(theme));
+      releasePalette = theme && service.overrideTokens('@local/dsh-wuwa-assistant', themeOverrides(theme));
       previous?.();
     }
     if (preferences.background !== next.background) {

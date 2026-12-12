@@ -1,6 +1,6 @@
 # Issue tracker
 
-Track issues and specs in GitHub Issues for `KitsuneX07/ww-plugin`. Use `gh` and target this repository explicitly with `--repo KitsuneX07/ww-plugin` for issue commands.
+Track issues and specs in GitHub Issues for `KitsuneX07/dsh-wuwa-assistant`. Use `gh` and target this repository explicitly with `--repo KitsuneX07/dsh-wuwa-assistant` for issue commands.
 
 - Publish a ticket with `gh issue create` and pass multiline content via `--body-file`.
 - Fetch a ticket with `gh issue view <number> --json number,title,body,labels,comments`. Use `gh issue list` to find tickets by state or label.

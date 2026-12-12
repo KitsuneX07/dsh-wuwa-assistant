@@ -89,11 +89,11 @@ export function createSettings(
     }
 
     return (
-      <div className="ww-settings">
+      <div className="wuwa-settings">
         <style>{controls}</style>
         <style>{css}</style>
-        <section aria-labelledby="ww-settings-account">
-          <h2 id="ww-settings-account">{t('accountSection')}</h2>
+        <section aria-labelledby="wuwa-settings-account">
+          <h2 id="wuwa-settings-account">{t('accountSection')}</h2>
           {!connected && !development.local && (
             <form
               onSubmit={event => {
@@ -109,7 +109,7 @@ export function createSettings(
               <label>
                 {t('loginMethod')}
                 <select
-                  className="ww-picker"
+                  className="wuwa-picker"
                   value={method}
                   disabled={connectionBusy}
                   onChange={event => setMethod(event.target.value === 'token' ? 'token' : 'sms')}
@@ -120,7 +120,7 @@ export function createSettings(
               </label>
               {method === 'sms' ? (
                 <>
-                  <p className="ww-secondary">{t('consent')}</p>
+                  <p className="wuwa-secondary">{t('consent')}</p>
                   <label>
                     {t('phone')}
                     <input
@@ -138,7 +138,7 @@ export function createSettings(
                       }}
                     />
                   </label>
-                  <div className="ww-actions">
+                  <div className="wuwa-actions">
                     <button
                       type="button"
                       disabled={connectionBusy || waiting || !MOBILE_NUMBER.test(phone)}
@@ -164,8 +164,8 @@ export function createSettings(
                     </label>
                   )}
                   {ticket && (
-                    <div className="ww-actions">
-                      <button className="ww-primary" type="submit" disabled={connectionBusy || !SMS_CODE.test(code)}>
+                    <div className="wuwa-actions">
+                      <button className="wuwa-primary" type="submit" disabled={connectionBusy || !SMS_CODE.test(code)}>
                         {t('login')}
                       </button>
                     </div>
@@ -173,7 +173,7 @@ export function createSettings(
                 </>
               ) : (
                 <>
-                  <p className="ww-secondary">{t('tokenConsent')}</p>
+                  <p className="wuwa-secondary">{t('tokenConsent')}</p>
                   <label>
                     {t('token')}
                     <textarea
@@ -186,9 +186,9 @@ export function createSettings(
                       onChange={event => setToken(event.target.value)}
                     />
                   </label>
-                  <p className="ww-secondary">{t('tokenHint')}</p>
-                  <div className="ww-actions">
-                    <button className="ww-primary" type="submit" disabled={connectionBusy || !token.trim()}>
+                  <p className="wuwa-secondary">{t('tokenHint')}</p>
+                  <div className="wuwa-actions">
+                    <button className="wuwa-primary" type="submit" disabled={connectionBusy || !token.trim()}>
                       {t('login')}
                     </button>
                   </div>
@@ -205,7 +205,7 @@ export function createSettings(
             <label>
               {t('bindRole')}
               <select
-                className="ww-picker"
+                className="wuwa-picker"
                 value={connected.selected}
                 disabled={connectionBusy}
                 onChange={event => void connection.run({ action: 'select-role', role: event.target.value })}
@@ -229,12 +229,12 @@ export function createSettings(
             />
           )}
           {connected && !role && (
-            <div className="ww-actions">
+            <div className="wuwa-actions">
               {connected.roles.length > 0 ? (
                 <label>
                   {t('bindRole')}
                   <select
-                    className="ww-picker"
+                    className="wuwa-picker"
                     value=""
                     disabled={busy}
                     onChange={event => void connection.run({ action: 'select-role', role: event.target.value })}
@@ -250,7 +250,7 @@ export function createSettings(
                   </select>
                 </label>
               ) : (
-                <p className="ww-secondary">{t('empty')}</p>
+                <p className="wuwa-secondary">{t('empty')}</p>
               )}
               <button type="button" disabled={busy} onClick={() => void connection.run({ action: 'refresh' })}>
                 {t('refresh')}
@@ -258,14 +258,14 @@ export function createSettings(
             </div>
           )}
           {connected && (
-            <div className="ww-actions">
+            <div className="wuwa-actions">
               <button type="button" disabled={busy} onClick={() => void connection.run({ action: 'disconnect' })}>
                 {t('disconnect')}
               </button>
             </div>
           )}
           {status && (
-            <p className="ww-alert" role="alert">
+            <p className="wuwa-alert" role="alert">
               {t(status.code)}
               {status.upstreamCode != null && ` (${status.upstreamCode})`}
               {status.upstreamPath && <code> · {status.upstreamPath}</code>}
@@ -273,12 +273,12 @@ export function createSettings(
           )}
         </section>
 
-        <section aria-labelledby="ww-settings-appearance">
-          <h2 id="ww-settings-appearance">{t('appearanceSection')}</h2>
+        <section aria-labelledby="wuwa-settings-appearance">
+          <h2 id="wuwa-settings-appearance">{t('appearanceSection')}</h2>
           <label>
             {t('characterTheme')}
             <select
-              className="ww-picker"
+              className="wuwa-picker"
               value={themeState.theme?.id ?? ''}
               disabled={themeState.pending}
               onChange={event => void theme.select(event.target.value)}
@@ -293,13 +293,13 @@ export function createSettings(
           </label>
           {themeState.theme && (
             <>
-              <label className="ww-file">
+              <label className="wuwa-file">
                 <span>{t('themeImportBackground')}</span>
-                <span className="ww-file-button" aria-hidden="true">
+                <span className="wuwa-file-button" aria-hidden="true">
                   {t('chooseImage')}
                 </span>
                 <input
-                  className="ww-file-input"
+                  className="wuwa-file-input"
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
                   disabled={themeState.pending}
@@ -311,8 +311,8 @@ export function createSettings(
                 />
               </label>
               {themeState.customBackgroundName && (
-                <div className="ww-wallpaper">
-                  <span className="ww-secondary">{themeState.customBackgroundName}</span>
+                <div className="wuwa-wallpaper">
+                  <span className="wuwa-secondary">{themeState.customBackgroundName}</span>
                   <button type="button" disabled={themeState.pending} onClick={() => void theme.resetBackground()}>
                     {t('themeResetBackground')}
                   </button>
@@ -321,27 +321,27 @@ export function createSettings(
             </>
           )}
           {themeState.error && (
-            <p className="ww-alert" role="alert">
+            <p className="wuwa-alert" role="alert">
               {t(themeState.error)}
             </p>
           )}
-          <div className="ww-switch">
-            <span id="ww-settings-echo-scores">{t('showEchoScores')}</span>
+          <div className="wuwa-switch">
+            <span id="wuwa-settings-echo-scores">{t('showEchoScores')}</span>
             <button
               type="button"
               role="switch"
               aria-checked={themeState.showEchoScores}
-              aria-labelledby="ww-settings-echo-scores"
-              aria-describedby="ww-settings-echo-scores-hint"
+              aria-labelledby="wuwa-settings-echo-scores"
+              aria-describedby="wuwa-settings-echo-scores-hint"
               disabled={themeState.pending}
               onClick={() => void theme.setShowEchoScores(!themeState.showEchoScores)}
             >
-              <span className="ww-switch-track" aria-hidden="true">
-                <span className="ww-switch-thumb" />
+              <span className="wuwa-switch-track" aria-hidden="true">
+                <span className="wuwa-switch-thumb" />
               </span>
             </button>
           </div>
-          <p id="ww-settings-echo-scores-hint" className="ww-secondary">
+          <p id="wuwa-settings-echo-scores-hint" className="wuwa-secondary">
             {t('showEchoScoresHint')}
           </p>
         </section>

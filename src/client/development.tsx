@@ -27,7 +27,7 @@ function download(file: DevelopmentFile) {
   if (blob.size > MAX_IMPORT_BYTES) throw new Error('developerTooLarge');
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.download = `ww-dev-${file.exportedAt.slice(0, 10)}.json`;
+  link.download = `wuwa-dev-${file.exportedAt.slice(0, 10)}.json`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
@@ -96,25 +96,25 @@ export function createUseDevelopment(React: ReactRuntime, connection: Connection
     }
 
     const section = (
-      <section aria-labelledby="ww-developer">
-        <h2 id="ww-developer">{t('developerSection')}</h2>
-        <div className="ww-switch">
-          <span id="ww-mode">{t('developerMode')}</span>
+      <section aria-labelledby="wuwa-developer">
+        <h2 id="wuwa-developer">{t('developerSection')}</h2>
+        <div className="wuwa-switch">
+          <span id="wuwa-mode">{t('developerMode')}</span>
           <button
             type="button"
             role="switch"
-            aria-labelledby="ww-mode"
-            aria-describedby="ww-mode-hint"
+            aria-labelledby="wuwa-mode"
+            aria-describedby="wuwa-mode-hint"
             aria-checked={Boolean(state?.enabled)}
             disabled={disabled || !state}
             onClick={() => void run({ action: 'enable', enabled: !state?.enabled })}
           >
-            <span className="ww-switch-track" aria-hidden="true">
-              <span className="ww-switch-thumb" />
+            <span className="wuwa-switch-track" aria-hidden="true">
+              <span className="wuwa-switch-thumb" />
             </span>
           </button>
         </div>
-        <p id="ww-mode-hint" className="ww-secondary">
+        <p id="wuwa-mode-hint" className="wuwa-secondary">
           {t('developerHint')}
         </p>
         {state?.enabled && (
@@ -122,7 +122,7 @@ export function createUseDevelopment(React: ReactRuntime, connection: Connection
             <label>
               {t('developerSource')}
               <select
-                className="ww-picker"
+                className="wuwa-picker"
                 disabled={disabled}
                 value={local ? 'local' : 'live'}
                 onChange={event => void run({ action: 'source', local: event.currentTarget.value === 'local' })}
@@ -134,7 +134,7 @@ export function createUseDevelopment(React: ReactRuntime, connection: Connection
               </select>
             </label>
             {imported && (
-              <div className="ww-data-summary">
+              <div className="wuwa-data-summary">
                 <strong>{imported.fileName}</strong>
                 <p>
                   {t('developerCount')} · {imported.loaded} / {imported.count}
@@ -147,12 +147,12 @@ export function createUseDevelopment(React: ReactRuntime, connection: Connection
                 </p>
               </div>
             )}
-            <div className="ww-data-actions">
-              <label className="ww-file">
-                <span className="ww-file-button">{t('developerImport')}</span>
+            <div className="wuwa-data-actions">
+              <label className="wuwa-file">
+                <span className="wuwa-file-button">{t('developerImport')}</span>
                 <input
                   type="file"
-                  className="ww-file-input"
+                  className="wuwa-file-input"
                   accept=".json,application/json"
                   disabled={disabled}
                   onChange={event => {
@@ -176,7 +176,7 @@ export function createUseDevelopment(React: ReactRuntime, connection: Connection
               )}
             </div>
             {confirm && (
-              <div className="ww-data-actions">
+              <div className="wuwa-data-actions">
                 <p>{t('developerConfirm')}</p>
                 <button type="button" onClick={() => setConfirm(false)}>
                   {t('developerCancel')}
@@ -186,12 +186,12 @@ export function createUseDevelopment(React: ReactRuntime, connection: Connection
                 </button>
               </div>
             )}
-            {local && <p className="ww-secondary">{t('developerLocalHint')}</p>}
+            {local && <p className="wuwa-secondary">{t('developerLocalHint')}</p>}
             {downloaded && <p role="status">{t('developerDownloaded')}</p>}
           </>
         )}
         {error && (
-          <p className="ww-alert" role="alert">
+          <p className="wuwa-alert" role="alert">
             {t(error)}
           </p>
         )}

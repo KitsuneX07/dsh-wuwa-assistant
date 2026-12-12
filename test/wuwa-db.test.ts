@@ -551,12 +551,12 @@ test('mounts the tool only through the wuwa preset', async () => {
   assert.equal(registered.length, 2);
   const [preset, nested] = registered;
   assert.deepEqual(nested, preset);
-  assert.equal(preset.id, 'ww');
+  assert.equal(preset.id, 'wuwa-assistant');
   assert.match(preset.name, /wuwa/);
   assert.match(preset.description, /鸣潮/);
   const names = preset.plugins.map(plugin => plugin.name);
-  assert.ok(names.includes('@local/ww-plugin/wuwa-db'));
-  assert.ok(names.includes('@local/ww-plugin/preset-policy'));
+  assert.ok(names.includes('@local/dsh-wuwa-assistant/wuwa-db'));
+  assert.ok(names.includes('@local/dsh-wuwa-assistant/preset-policy'));
   assert.ok(!names.includes('@deepseek-ai/dsh-tool-subagent'));
   assert.ok(names.includes('@deepseek-ai/dsh-tool-bash'));
 });

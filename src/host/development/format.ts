@@ -105,7 +105,7 @@ const roster = z
 const role = z.object({ id: name, name, daily: daily.optional(), roster });
 const v1 = z
   .object({
-    format: z.literal('ww-plugin-dev-data'),
+    format: z.literal('dsh-wuwa-assistant-dev-data'),
     schemaVersion: z.literal(1),
     exportedAt: z.iso.datetime({ offset: true }),
     pluginVersion: name.max(80),
@@ -118,7 +118,7 @@ const v1 = z
 
 export function envelope(roles: ExportRole[], selectedRole: string): DevelopmentFile {
   return {
-    format: 'ww-plugin-dev-data',
+    format: 'dsh-wuwa-assistant-dev-data',
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
     pluginVersion: manifest.version,
@@ -179,7 +179,11 @@ function migrateLegacy(input: Record<string, unknown>) {
 export function parseFile(value: unknown): DevelopmentFile {
   const input = asRecord(value);
   if (!input) throw new KuroError('bad-data');
-  if (input.format === 'ww-plugin-dev-data' && typeof input.schemaVersion === 'number' && input.schemaVersion > 1) {
+  if (
+    input.format === 'dsh-wuwa-assistant-dev-data' &&
+    typeof input.schemaVersion === 'number' &&
+    input.schemaVersion > 1
+  ) {
     throw new KuroError('newer-schema');
   }
   try {

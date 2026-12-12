@@ -26,32 +26,32 @@ export function createAccountCard(React: ReactRuntime) {
     const [tip, setTip] = useState(false);
 
     return (
-      <div className="ww-account-card">
+      <div className="wuwa-account-card">
         <style>{css}</style>
-        <div className="ww-account-grid">
-          <div className="ww-identity">
+        <div className="wuwa-account-grid">
+          <div className="wuwa-identity">
             {avatar && failedAvatar !== avatar ? (
               <img
-                className="ww-avatar"
+                className="wuwa-avatar"
                 src={avatar}
                 alt=""
                 referrerPolicy="no-referrer"
                 onError={() => setFailedAvatar(avatar)}
               />
             ) : (
-              <span className="ww-avatar" aria-hidden="true">
+              <span className="wuwa-avatar" aria-hidden="true">
                 {String.fromCodePoint(role.roleName.codePointAt(0) ?? 0x003f)}
               </span>
             )}
             <div>
-              <p className="ww-account-name">{role.roleName}</p>
-              <p className="ww-account-id">
+              <p className="wuwa-account-name">{role.roleName}</p>
+              <p className="wuwa-account-id">
                 {t('uid')} <bdi>{role.roleId}</bdi>
               </p>
             </div>
           </div>
-          <dl className="ww-metrics">
-            <div className="ww-metric">
+          <dl className="wuwa-metrics">
+            <div className="wuwa-metric">
               <dt>
                 <img src={waveplateIcon} alt="" width={30} height={30} />
                 {t('energy')}
@@ -66,7 +66,7 @@ export function createAccountCard(React: ReactRuntime) {
                 )}
               </dd>
             </div>
-            <div className="ww-metric">
+            <div className="wuwa-metric">
               <dt>
                 <img src={activityIcon} alt="" width={30} height={30} />
                 {t('activity')}
@@ -83,7 +83,7 @@ export function createAccountCard(React: ReactRuntime) {
             </div>
           </dl>
           <button
-            className="ww-refresh"
+            className="wuwa-refresh"
             type="button"
             aria-label={t('refresh')}
             disabled={busy}
@@ -104,7 +104,7 @@ export function createAccountCard(React: ReactRuntime) {
               <path d="M21 3v5h-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
             {tip && (
-              <span className="ww-tip" role="tooltip">
+              <span className="wuwa-tip" role="tooltip">
                 {t('refresh')}
               </span>
             )}

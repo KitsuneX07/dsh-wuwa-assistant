@@ -378,7 +378,7 @@ await test('reads every owned character with attributes, weapon, skills, chains,
 
   const records = new Map([
     [
-      'ww-plugin/kuro-cn',
+      'dsh-wuwa-assistant/kuro-cn',
       JSON.stringify({
         kind: 'grant',
         payload: {
@@ -546,7 +546,7 @@ await test('rotates an expired data token and reports per-character failures', a
 
   const records = new Map([
     [
-      'ww-plugin/kuro-cn',
+      'dsh-wuwa-assistant/kuro-cn',
       JSON.stringify({
         kind: 'grant',
         payload: {
@@ -576,7 +576,7 @@ await test('rotates an expired data token and reports per-character failures', a
       },
     ]);
     assert.equal(sanhuaCalls, 4);
-    assert.match(plugin.records.get('ww-plugin/kuro-cn') ?? '', /data-access-2/);
+    assert.match(plugin.records.get('dsh-wuwa-assistant/kuro-cn') ?? '', /data-access-2/);
     assert.doesNotMatch(JSON.stringify(response), /account-secret|data-access/);
   } finally {
     plugin.dispose();
@@ -606,7 +606,7 @@ await test('stops scheduling blocked character details and keeps roster data unt
     assert.ok(entry);
     return reply(detail(1210, { role: entry }));
   });
-  const key = 'ww-plugin/kuro-cn';
+  const key = 'dsh-wuwa-assistant/kuro-cn';
   const grant = JSON.stringify({
     kind: 'grant',
     payload: { token: 'account-secret', deviceId: 'device', dataToken: 'data-access', roles: [role], selected },
@@ -665,7 +665,7 @@ await test('returns the bound roles without data when no role is selected', asyn
   });
   const records = new Map([
     [
-      'ww-plugin/kuro-cn',
+      'dsh-wuwa-assistant/kuro-cn',
       JSON.stringify({
         kind: 'grant',
         payload: { token: 'account-secret', deviceId: 'device', roles: [role, secondRole] },
@@ -699,7 +699,7 @@ await test('drops the grant when KuroBBS rejects the account token', async t => 
   });
   const records = new Map([
     [
-      'ww-plugin/kuro-cn',
+      'dsh-wuwa-assistant/kuro-cn',
       JSON.stringify({
         kind: 'grant',
         payload: {
@@ -736,7 +736,7 @@ await test('fetches details only for the row the user updates', async t => {
   });
   const records = new Map([
     [
-      'ww-plugin/kuro-cn',
+      'dsh-wuwa-assistant/kuro-cn',
       JSON.stringify({
         kind: 'grant',
         payload: {
@@ -845,7 +845,7 @@ await test('keeps the saved details when the list opens before the connection re
   const plugin = mount(
     new Map([
       [
-        'ww-plugin/kuro-cn',
+        'dsh-wuwa-assistant/kuro-cn',
         JSON.stringify({
           kind: 'grant',
           payload: { token: 'account-secret', deviceId: 'device', dataToken: 'data-access', roles: [role], selected },

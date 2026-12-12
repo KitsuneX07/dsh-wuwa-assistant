@@ -5,7 +5,7 @@
 - Before changing a control, layout, or theme, read the [DSH UI guidance](.agents/skills/dsh-doc/references/practices.md#ui).
   Match the nearest built-in surface for typography, spacing, sizing, and interaction. If the pattern is unclear,
   [locate the installed sources](.agents/skills/dsh-doc/references/locate-docs.md) and inspect the component and its CSS together.
-- Implement controls locally under `ww-` classes. Harness Client packages are private. Use `--dsw-alias-*` for
+- Implement controls locally under `wuwa-` classes. Harness Client packages are private. Use `--dsw-alias-*` for
   semantic colors and `--dsw-radius-*` for corners. Keep shared button and picker states in
   [controls.css](src/client/controls.css). Preserve native keyboard behavior and a visible focus indicator.
 - Start with the narrow dock. Allow long names and translated labels to wrap where space is limited.

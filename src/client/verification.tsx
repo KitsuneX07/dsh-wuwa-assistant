@@ -33,7 +33,7 @@ declare global {
 // This function runs in the sandboxed frame. It takes its configuration as an argument.
 function loadVerification(captchaId: string) {
   const send = (kind: VerificationMessage['kind'], proof?: CaptchaProof) => {
-    parent.postMessage({ source: 'ww-kuro-verification', kind, proof }, '*');
+    parent.postMessage({ source: 'wuwa-kuro-verification', kind, proof }, '*');
   };
   const fail = () => send('error');
   const script = document.createElement('script');
@@ -91,7 +91,7 @@ export function createVerification(React: ReactRuntime) {
       const onMessage = (event: MessageEvent<{ source: string } & VerificationMessage>) => {
         if (event.source !== frame.current?.contentWindow || event.origin !== 'null') return;
         const message = event.data;
-        if (message?.source !== 'ww-kuro-verification') return;
+        if (message?.source !== 'wuwa-kuro-verification') return;
         if (message.kind === 'ready') {
           clearTimeout(timeout);
           setReady(true);
@@ -111,7 +111,7 @@ export function createVerification(React: ReactRuntime) {
     return (
       <section>
         {!ready && (
-          <p role="status" className="ww-secondary">
+          <p role="status" className="wuwa-secondary">
             {t('captchaLoading')}
           </p>
         )}

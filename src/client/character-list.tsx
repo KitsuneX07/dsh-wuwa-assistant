@@ -88,7 +88,7 @@ export function createCharacterList(
     /** The row's avatar and where its crop is drawn, when the row shows the Nanoka art. */
     function avatarOf(id: number): { avatar: HTMLElement; pose: PortraitPose } | undefined {
       const avatar = scroller.current?.querySelector<HTMLElement>(
-        `[data-character-id="${id}"] .ww-character-avatar--portrait`,
+        `[data-character-id="${id}"] .wuwa-character-avatar--portrait`,
       );
       const image = avatar?.querySelector('img');
       if (!avatar || !image) return undefined;
@@ -128,8 +128,8 @@ export function createCharacterList(
       motion.current?.cancel();
       if (panelOpen) {
         element.scrollTop = 0;
-        const portrait = element.querySelector<HTMLImageElement>('img.ww-character-portrait');
-        const panel = element.querySelector('.ww-character-panel');
+        const portrait = element.querySelector<HTMLImageElement>('img.wuwa-character-portrait');
+        const panel = element.querySelector('.wuwa-character-panel');
         if (pending?.toPanel && portrait && panel) {
           const box = rectBox(portrait.getBoundingClientRect());
           play(pending.request, { frame: box, image: box }, portrait, [panel]);
@@ -142,9 +142,9 @@ export function createCharacterList(
       if (!place || place.epoch !== state.bindingEpoch) return;
       element.scrollTop = place.top;
       element.scrollLeft = place.left;
-      const opener = element.querySelector<HTMLButtonElement>(`[data-character-id="${place.id}"] .ww-character-open`);
+      const opener = element.querySelector<HTMLButtonElement>(`[data-character-id="${place.id}"] .wuwa-character-open`);
       // `preventScroll`: focusing must not scroll the list away from the restored place.
-      (opener ?? element.querySelector<HTMLButtonElement>('.ww-character-open'))?.focus({ preventScroll: true });
+      (opener ?? element.querySelector<HTMLButtonElement>('.wuwa-character-open'))?.focus({ preventScroll: true });
       // The art returns only to a crop the user can see; the rest of the list fades in around it.
       if (!pending || pending.toPanel || pending.request.id !== place.id) return;
       const target = avatarOf(place.id);
@@ -174,7 +174,7 @@ export function createCharacterList(
     function close() {
       const stopped = stopMotion();
       const element = scroller.current;
-      const portrait = element?.querySelector<HTMLImageElement>('img.ww-character-portrait');
+      const portrait = element?.querySelector<HTMLImageElement>('img.wuwa-character-portrait');
       const box = portrait ? rectBox(portrait.getBoundingClientRect()) : undefined;
       // The art leaves from wherever an opening stopped, or from the portrait while it is in view.
       const visible = element && box && overlaps(box, rectBox(element.getBoundingClientRect()));
@@ -189,26 +189,26 @@ export function createCharacterList(
 
     return (
       <div
-        className={open ? 'ww-characters ww-characters--panel' : 'ww-characters'}
+        className={open ? 'wuwa-characters wuwa-characters--panel' : 'wuwa-characters'}
         aria-busy={state.busy}
         ref={scroller}
       >
         <style>{controls}</style>
         <style>{css}</style>
-        <div className="ww-portrait-motion" ref={layer} aria-hidden="true" />
+        <div className="wuwa-portrait-motion" ref={layer} aria-hidden="true" />
         {open ? (
           <CharacterPanel t={t} row={open} back={close} />
         ) : (
           <>
             {role && (
-              <div className="ww-characters-scope">
-                <p className="ww-secondary">
+              <div className="wuwa-characters-scope">
+                <p className="wuwa-secondary">
                   {role.roleName} · {t('uid')} <bdi>{role.roleId}</bdi>
                 </p>
                 {rows.length > 0 && (
-                  <div className="ww-character-sort">
+                  <div className="wuwa-character-sort">
                     <select
-                      className="ww-picker"
+                      className="wuwa-picker"
                       aria-label={t('sortCharacters')}
                       value={sort}
                       onChange={event => {
@@ -235,16 +235,16 @@ export function createCharacterList(
                 </button>
               </div>
             )}
-            {hint && <p className="ww-secondary">{t(hint)}</p>}
+            {hint && <p className="wuwa-secondary">{t(hint)}</p>}
             {status && (
-              <p className="ww-alert" role="alert">
+              <p className="wuwa-alert" role="alert">
                 {t(status)}
                 {status !== 'charactersVerification' && upstreamCode != null && ` (${upstreamCode})`}
               </p>
             )}
-            {state.cachedAt !== undefined && <p className="ww-secondary">{t('charactersCached')}</p>}
+            {state.cachedAt !== undefined && <p className="wuwa-secondary">{t('charactersCached')}</p>}
             {rows.length > 0 && (
-              <ul className="ww-character-list">
+              <ul className="wuwa-character-list">
                 {entries.map(({ row: { id, character, failure }, name: displayName }) => {
                   const name = character?.name ?? failure?.name;
                   const portrait =
@@ -253,7 +253,7 @@ export function createCharacterList(
                   const update = (
                     <button
                       type="button"
-                      className="ww-character-action"
+                      className="wuwa-character-action"
                       aria-label={displayName ? `${updateOne} · ${displayName}` : updateOne}
                       disabled={state.busy}
                       onClick={() => characters.updateOne(id)}
@@ -271,18 +271,18 @@ export function createCharacterList(
                     return (
                       <li
                         key={character.id}
-                        className="ww-character-row ww-character-row--summary"
+                        className="wuwa-character-row wuwa-character-row--summary"
                         data-character-id={id}
                         onPointerEnter={() => prefetchPortrait(id, name)}
                         onFocus={() => prefetchPortrait(id, name)}
                       >
-                        <div className="ww-character-identity">
+                        <div className="wuwa-character-identity">
                           <CharacterAvatar character={character} portrait={portrait} face={face} />
-                          <div className="ww-character-text">
-                            <p className="ww-character-name">
+                          <div className="wuwa-character-text">
+                            <p className="wuwa-character-name">
                               <button
                                 type="button"
-                                className="ww-character-open"
+                                className="wuwa-character-open"
                                 aria-label={`${openPanel} · ${displayName}`}
                                 onClick={() => show(id, portrait)}
                               >
@@ -290,14 +290,14 @@ export function createCharacterList(
                               </button>
                               {elementDisplay && (
                                 <img
-                                  className="ww-character-element"
+                                  className="wuwa-character-element"
                                   src={elementDisplay.icon}
                                   alt={elementLabel}
                                   title={elementLabel}
                                 />
                               )}
                             </p>
-                            <p className="ww-character-meta">
+                            <p className="wuwa-character-meta">
                               {!elementDisplay && <span>{elementLabel}</span>}
                               <span>
                                 {t('level')} {character.level}
@@ -307,7 +307,7 @@ export function createCharacterList(
                           </div>
                           {scoring && scoring.count > 0 && (
                             <span
-                              className="ww-character-score"
+                              className="wuwa-character-score"
                               title={`${t('echoesSection')} · ${scoring.grade ? t('echoTotal') : t('echoSubtotal')}`}
                             >
                               {scoring.grade ? (
@@ -320,13 +320,13 @@ export function createCharacterList(
                           )}
                         </div>
                         {skills.length > 0 && (
-                          <ul className="ww-character-skills" aria-label={t('characterSkills')}>
+                          <ul className="wuwa-character-skills" aria-label={t('characterSkills')}>
                             {skills.map(skill => {
                               const label = t(coreSkillTypes[skill.type]);
                               return (
                                 <li key={skill.type} title={`${label} · ${skill.name}`}>
                                   <EquipmentIcon source={skill.iconUrl} label={label} />
-                                  <span className="ww-character-skill-level" data-level={skill.level}>
+                                  <span className="wuwa-character-skill-level" data-level={skill.level}>
                                     {skill.level}
                                   </span>
                                 </li>
@@ -335,16 +335,16 @@ export function createCharacterList(
                           </ul>
                         )}
                         {weapon && (
-                          <div className="ww-character-weapon">
+                          <div className="wuwa-character-weapon">
                             <EquipmentIcon source={weapon.iconUrl} />
-                            <div className="ww-character-text">
-                              <p className="ww-character-name">{weapon.name}</p>
-                              <p className="ww-character-meta">
-                                <span className="ww-character-weapon-level">
+                            <div className="wuwa-character-text">
+                              <p className="wuwa-character-name">{weapon.name}</p>
+                              <p className="wuwa-character-meta">
+                                <span className="wuwa-character-weapon-level">
                                   {t('level')} {weapon.level}
                                 </span>
                                 {weapon.resonanceLevel !== undefined && (
-                                  <span className="ww-character-weapon-rank" data-rank={weapon.resonanceLevel}>
+                                  <span className="wuwa-character-weapon-rank" data-rank={weapon.resonanceLevel}>
                                     {t('weaponRank')} {weapon.resonanceLevel}
                                   </span>
                                 )}
@@ -360,25 +360,25 @@ export function createCharacterList(
                   return (
                     <li
                       key={`failed-${failure.id}`}
-                      className="ww-character-row ww-character-row--summary"
+                      className="wuwa-character-row wuwa-character-row--summary"
                       data-character-id={id}
                       onPointerEnter={() => prefetchPortrait(id, name)}
                       onFocus={() => prefetchPortrait(id, name)}
                     >
-                      <div className="ww-character-identity">
+                      <div className="wuwa-character-identity">
                         <CharacterAvatar character={failure} portrait={portrait} face={face} />
-                        <div className="ww-character-text">
-                          <p className="ww-character-name">
+                        <div className="wuwa-character-text">
+                          <p className="wuwa-character-name">
                             <button
                               type="button"
-                              className="ww-character-open"
+                              className="wuwa-character-open"
                               aria-label={`${openPanel} · ${displayName}`}
                               onClick={() => show(id, portrait)}
                             >
                               <span title={displayName}>{displayName}</span>
                             </button>
                           </p>
-                          <p className="ww-character-meta">
+                          <p className="wuwa-character-meta">
                             {failure.level !== undefined && (
                               <span>
                                 {t('level')} {failure.level}
@@ -387,18 +387,18 @@ export function createCharacterList(
                             {update}
                           </p>
                           {failure.error.code !== 'upstream-verification' && failure.error.code !== 'not-loaded' && (
-                            <p className="ww-alert">{t(failure.error.code)}</p>
+                            <p className="wuwa-alert">{t(failure.error.code)}</p>
                           )}
                         </div>
                       </div>
-                      <p className="ww-character-missing">{t('not-loaded')}</p>
+                      <p className="wuwa-character-missing">{t('not-loaded')}</p>
                     </li>
                   );
                 })}
               </ul>
             )}
             {state.busy && (
-              <p role="status" className="ww-secondary">
+              <p role="status" className="wuwa-secondary">
                 {t('loading')}
               </p>
             )}

@@ -45,7 +45,7 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
     }
 
     return (
-      <section className="ww-check-in">
+      <section className="wuwa-check-in">
         <div>
           <span role="status">
             {t(state.done ? 'checkedIn' : state.done === false ? 'notCheckedIn' : 'gameCheckIn')}
@@ -57,7 +57,7 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
           )}
         </div>
         {state.failure && (
-          <p className="ww-alert" role="alert">
+          <p className="wuwa-alert" role="alert">
             {t(state.failure)}
           </p>
         )}
@@ -77,7 +77,7 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
             </button>
           )}
         </div>
-        <p className="ww-secondary">{t('checkInHint')}</p>
+        <p className="wuwa-secondary">{t('checkInHint')}</p>
       </section>
     );
   }
@@ -95,7 +95,7 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
     const status = error ?? view?.error;
 
     return (
-      <div className="ww-daily" aria-busy={busy}>
+      <div className="wuwa-daily" aria-busy={busy}>
         <style>{controls}</style>
         <style>{css}</style>
         {role && connected ? (
@@ -108,8 +108,8 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
             onRefresh={() => void connection.run({ action: 'refresh' })}
           />
         ) : (
-          <section className="ww-hint">
-            <p className="ww-secondary">
+          <section className="wuwa-hint">
+            <p className="wuwa-secondary">
               {connected ? (connected.roles.length ? t('bindHint') : t('empty')) : t('connectHint')}
             </p>
             {view == null && !busy && (
@@ -123,12 +123,12 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
           <CheckIn key={role.id} t={t} role={role.id} state={connected.checkIn} busy={busy} />
         )}
         {busy && (
-          <p role="status" className="ww-secondary">
+          <p role="status" className="wuwa-secondary">
             {t('loading')}
           </p>
         )}
         {status && (
-          <p className="ww-alert" role="alert">
+          <p className="wuwa-alert" role="alert">
             {t(status.code)}
             {status.upstreamCode != null && ` (${status.upstreamCode})`}
           </p>

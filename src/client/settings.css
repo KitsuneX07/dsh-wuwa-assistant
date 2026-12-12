@@ -1,4 +1,4 @@
-.ww-settings {
+.wuwa-settings {
   display: grid;
   gap: 24px;
   color: var(--dsw-alias-label-primary);
@@ -6,36 +6,36 @@
   line-height: 22px;
 }
 
-.ww-settings section {
+.wuwa-settings section {
   min-width: 0;
   display: grid;
   gap: 12px;
   align-content: start;
 }
 
-.ww-settings h2 {
+.wuwa-settings h2 {
   margin: 0;
   font-size: 16px;
   font-weight: 600;
 }
 
-.ww-settings p { margin: 0; overflow-wrap: anywhere; }
-.ww-settings .ww-secondary { color: var(--dsw-alias-label-secondary); }
-.ww-settings .ww-alert { color: var(--dsw-alias-state-error-primary); }
+.wuwa-settings p { margin: 0; overflow-wrap: anywhere; }
+.wuwa-settings .wuwa-secondary { color: var(--dsw-alias-label-secondary); }
+.wuwa-settings .wuwa-alert { color: var(--dsw-alias-state-error-primary); }
 
-.ww-settings form,
-.ww-settings .ww-actions {
+.wuwa-settings form,
+.wuwa-settings .wuwa-actions {
   display: grid;
   min-width: 0;
   gap: 12px;
   align-content: start;
 }
-.ww-settings .ww-actions { justify-items: start; }
+.wuwa-settings .wuwa-actions { justify-items: start; }
 
-.ww-settings label { display: grid; min-width: 0; gap: 6px; }
+.wuwa-settings label { display: grid; min-width: 0; gap: 6px; }
 
-.ww-settings input:not([type='file']),
-.ww-settings textarea {
+.wuwa-settings input:not([type='file']),
+.wuwa-settings textarea {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -47,20 +47,20 @@
   color: inherit;
   font: inherit;
 }
-.ww-settings textarea { resize: vertical; }
-.ww-settings :is(input, textarea):focus { border-color: var(--dsw-alias-state-business-primary); }
-.ww-settings :is(input, textarea):disabled,
-.ww-settings .ww-file:has(:disabled) .ww-file-button { opacity: .6; cursor: default; }
-.ww-settings .ww-primary {
+.wuwa-settings textarea { resize: vertical; }
+.wuwa-settings :is(input, textarea):focus { border-color: var(--dsw-alias-state-business-primary); }
+.wuwa-settings :is(input, textarea):disabled,
+.wuwa-settings .wuwa-file:has(:disabled) .wuwa-file-button { opacity: .6; cursor: default; }
+.wuwa-settings .wuwa-primary {
   color: var(--dsw-alias-state-business-primary);
   background: var(--dsw-alias-state-business-tertiary);
   border-color: transparent;
   font-weight: 600;
 }
 
-.ww-settings label:has(.ww-picker),
-.ww-settings .ww-file,
-.ww-settings .ww-wallpaper {
+.wuwa-settings label:has(.wuwa-picker),
+.wuwa-settings .wuwa-file,
+.wuwa-settings .wuwa-wallpaper {
   width: 100%;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -72,13 +72,13 @@
 }
 
 /* One settings row: the label on the left, a switch on the right. */
-.ww-settings .ww-switch {
+.wuwa-settings .wuwa-switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
 }
-.ww-settings .ww-switch button {
+.wuwa-settings .wuwa-switch button {
   flex: none;
   width: 40px;
   height: 22px;
@@ -88,12 +88,12 @@
   border-radius: 11px;
   background: var(--dsw-alias-border-l2);
 }
-.ww-settings .ww-switch button:enabled:hover { background: var(--dsw-alias-border-l2); }
-.ww-settings .ww-switch button[aria-checked='true'],
-.ww-settings .ww-switch button[aria-checked='true']:enabled:hover {
+.wuwa-settings .wuwa-switch button:enabled:hover { background: var(--dsw-alias-border-l2); }
+.wuwa-settings .wuwa-switch button[aria-checked='true'],
+.wuwa-settings .wuwa-switch button[aria-checked='true']:enabled:hover {
   background: var(--dsw-alias-state-business-primary);
 }
-.ww-settings .ww-switch-track {
+.wuwa-settings .wuwa-switch-track {
   display: grid;
   align-items: center;
   width: 100%;
@@ -101,23 +101,23 @@
   padding: 3px;
   box-sizing: border-box;
 }
-.ww-settings .ww-switch-thumb {
+.wuwa-settings .wuwa-switch-thumb {
   width: 16px;
   height: 16px;
   border-radius: 50%;
   background: var(--dsw-alias-bg-module-platform);
 }
-.ww-settings .ww-switch button[aria-checked='true'] .ww-switch-thumb { justify-self: end; }
+.wuwa-settings .wuwa-switch button[aria-checked='true'] .wuwa-switch-thumb { justify-self: end; }
 
-.ww-settings .ww-file-button { display: inline-flex; align-items: center; }
-.ww-settings .ww-file:hover:has(:enabled) .ww-file-button { background: var(--dsw-alias-interactive-bg-hover); }
-.ww-settings .ww-file:focus-within .ww-file-button {
+.wuwa-settings .wuwa-file-button { display: inline-flex; align-items: center; }
+.wuwa-settings .wuwa-file:hover:has(:enabled) .wuwa-file-button { background: var(--dsw-alias-interactive-bg-hover); }
+.wuwa-settings .wuwa-file:focus-within .wuwa-file-button {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
 }
 
 /* Hide the native control: its button and "no file chosen" text follow the browser locale. */
-.ww-settings .ww-file-input {
+.wuwa-settings .wuwa-file-input {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -130,7 +130,7 @@
   white-space: nowrap;
 }
 
-.ww-settings .ww-data-summary {
+.wuwa-settings .wuwa-data-summary {
   padding: 12px 14px;
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-module-platform);
@@ -138,12 +138,12 @@
   overflow-wrap: anywhere;
   font-size: 13px;
 }
-.ww-data-summary strong { color: var(--dsw-alias-label-primary); }
-.ww-data-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.ww-settings .ww-data-actions .ww-file { width: auto; }
-.ww-data-actions p { flex-basis: 100%; }
+.wuwa-data-summary strong { color: var(--dsw-alias-label-primary); }
+.wuwa-data-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wuwa-settings .wuwa-data-actions .wuwa-file { width: auto; }
+.wuwa-data-actions p { flex-basis: 100%; }
 
-.ww-settings iframe {
+.wuwa-settings iframe {
   width: 100%;
   height: 360px;
   border: 1px solid var(--dsw-alias-border-l2);

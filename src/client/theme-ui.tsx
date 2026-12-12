@@ -34,9 +34,9 @@ export function createShellWallpaper(React: ReactRuntime, store: ThemeStore): Re
           onLoad={() => setLoaded(true)}
         />
         {loaded && (
-          <style data-ww-shell-wallpaper>{`
-            :has(> [data-shell-overlay] [data-ww-shell-wallpaper]) {
-              --ww-shell-image: url(${CSS.escape(source)});
+          <style data-wuwa-shell-wallpaper>{`
+            :has(> [data-shell-overlay] [data-wuwa-shell-wallpaper]) {
+              --wuwa-shell-image: url(${CSS.escape(source)});
             }
             ${css}
           `}</style>

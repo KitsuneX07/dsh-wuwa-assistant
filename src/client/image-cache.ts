@@ -7,7 +7,7 @@
  * so remounting the panel can reuse the same decoded resource.
  */
 
-const cachePrefix = '@local/ww-plugin/portraits-v1';
+const cachePrefix = '@local/dsh-wuwa-assistant/portraits-v1';
 
 /** One blob URL per `version:source`; cleared when the plugin is disposed. */
 const memory = new Map<string, string>();
