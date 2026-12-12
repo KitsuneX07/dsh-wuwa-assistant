@@ -1,4 +1,4 @@
-import type { CommunityAccount, Role } from '../shared/protocol.ts';
+import type { CommunityAccount, IssueCode, Role } from '../shared/protocol.ts';
 import { KuroError } from './kuro.ts';
 import type { KuroSession } from './kuro.ts';
 
@@ -10,6 +10,7 @@ export interface Grant extends KuroSession {
   accountComplete?: boolean;
   roles?: Role[];
   selected?: string;
+  checkIn?: { time?: string; attempted?: string; failure?: IssueCode };
 }
 
 type GrantRecord = { kind: 'grant'; payload: Grant };

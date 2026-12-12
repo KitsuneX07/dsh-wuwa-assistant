@@ -75,15 +75,20 @@ export function createConnection(): ConnectionStore {
         return {};
       }
       const previous = state.view;
-      const view =
-        request.action === 'refresh' &&
-        next.connected &&
-        !next.daily &&
-        previous?.connected &&
-        previous.selected === next.selected
-          ? { ...next, daily: previous.daily }
-          : next;
-      publish({ view, busy: false });
+      if (next.connected && previous?.connected && previous.selected === next.selected) {
+        if (
+          request.action === 'refresh' ||
+          request.action === 'check-in' ||
+          request.action === 'schedule-check-in' ||
+          request.action === 'check-in-status'
+        ) {
+          next.daily ??= previous.daily;
+          if (next.checkIn && next.checkIn.day === previous.checkIn?.day) {
+            next.checkIn.done ??= previous.checkIn.done;
+          }
+        }
+      }
+      publish({ view: next, busy: false });
       return {};
     } catch {
       if (controller.signal.aborted || disposed) return {};

@@ -1,4 +1,6 @@
 import type * as React from 'react';
+import { checkInClock } from '../shared/protocol.ts';
+import type { CheckInView } from '../shared/protocol.ts';
 import { createAccountCard } from './account-card.tsx';
 import type { ConnectionStore } from './connection.ts';
 import { CHARACTERS_TAB_KIND } from './characters.ts';
@@ -18,10 +20,67 @@ export interface PaneProps {
   useTabInfo(): PaneTabInfo;
 }
 
-/** Sidebar summary: the read-only account card, or where to connect and bind. */
+/** Sidebar summary and daily actions for the selected role. */
 export function createPane(React: ReactRuntime, connection: ConnectionStore): React.ComponentType<PaneProps> {
-  const { useEffect, useSyncExternalStore } = React;
+  const { useEffect, useState, useSyncExternalStore } = React;
   const AccountCard = createAccountCard(React);
+
+  function CheckIn({ t, role, state, busy }: { t: Translate; role: string; state: CheckInView; busy: boolean }) {
+    const [time, setTime] = useState(state.time ?? '08:00');
+    useEffect(() => {
+      // Only read the Host's saved result. The Host owns all scheduled requests.
+      function sync() {
+        const now = checkInClock();
+        if (state.day !== now.day || (state.time && now.time >= state.time && !state.done && !state.failure)) {
+          void connection.run({ action: 'check-in-status', role });
+        }
+      }
+      sync();
+      const timer = window.setInterval(sync, 60_000);
+      return () => window.clearInterval(timer);
+    }, [role, state.day, state.time, state.done, state.failure]);
+
+    function schedule(value: string | null) {
+      void connection.run({ action: 'schedule-check-in', role, time: value });
+    }
+
+    return (
+      <section className="ww-check-in">
+        <div>
+          <span role="status">
+            {t(state.done ? 'checkedIn' : state.done === false ? 'notCheckedIn' : 'gameCheckIn')}
+          </span>
+          {!state.done && (
+            <button type="button" disabled={busy} onClick={() => void connection.run({ action: 'check-in', role })}>
+              {t('checkInNow')}
+            </button>
+          )}
+        </div>
+        {state.failure && (
+          <p className="ww-alert" role="alert">
+            {t(state.failure)}
+          </p>
+        )}
+        <div>
+          <label>
+            {t('autoCheckIn')}
+            <input type="time" value={time} disabled={busy} onChange={event => setTime(event.target.value)} />
+          </label>
+          {time !== state.time && (
+            <button type="button" disabled={busy || !time} onClick={() => schedule(time)}>
+              {t(state.time ? 'saveCheckIn' : 'enableCheckIn')}
+            </button>
+          )}
+          {state.time && (
+            <button type="button" disabled={busy} onClick={() => schedule(null)}>
+              {t('disableCheckIn')}
+            </button>
+          )}
+        </div>
+        <p className="ww-secondary">{t('checkInHint')}</p>
+      </section>
+    );
+  }
 
   return function Pane({ t, useTabInfo }: PaneProps) {
     const { view, busy, error } = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
@@ -59,6 +118,9 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
               </button>
             )}
           </section>
+        )}
+        {role && connected?.checkIn && (
+          <CheckIn key={role.id} t={t} role={role.id} state={connected.checkIn} busy={busy} />
         )}
         {busy && (
           <p role="status" className="ww-secondary">

@@ -336,6 +336,26 @@ export async function fetchCharacterDetail(
   return data;
 }
 
+export async function checkInGame(
+  { token, deviceId, dataToken }: KuroSession,
+  { roleId, serverId }: Role,
+  day: string,
+  signal: AbortSignal,
+  assertCurrent: () => void,
+): Promise<void> {
+  const headers = { ...appHeaders(''), token, did: deviceId, 'b-at': dataToken ?? '' };
+  const fields = { gameId: GAME_ID, serverId, roleId };
+  const status = asRecord(await post('/encourage/signIn/initSignInV2', fields, headers, signal));
+  if (status?.isSigIn === true) return;
+  if (status?.isSigIn !== false) throw new KuroError('bad-data');
+  assertCurrent();
+  try {
+    await post('/encourage/signIn/v2', { ...fields, reqMonth: day.slice(5, 7) }, headers, signal);
+  } catch (error) {
+    if (!(error instanceof KuroError && error.upstreamCode === 1511)) throw error;
+  }
+}
+
 export async function readDaily(
   { token, deviceId, dataToken }: KuroSession,
   { roleId, serverId }: Role,
@@ -358,6 +378,7 @@ export async function readDaily(
   if (data?.roleId != null && String(data.roleId) !== roleId) throw new KuroError('bad-data');
   if (data?.serverId != null && data.serverId !== serverId) throw new KuroError('bad-data');
   return {
+    hasSignIn: typeof data?.hasSignIn === 'boolean' ? data.hasSignIn : undefined,
     energy: progress(data?.energyData),
     liveness: progress(data?.livenessData),
   };

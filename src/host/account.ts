@@ -10,6 +10,7 @@ import type {
   Issue,
   Role,
 } from '../shared/protocol.ts';
+import { checkInView, runCheckIn } from './check-in.ts';
 import { readDetails, readRoster } from './characters.ts';
 import type { CharacterCollection } from './characters.ts';
 import { saveSnapshot } from './snapshot.ts';
@@ -62,7 +63,10 @@ async function resolveRole(grant: Grant, signal: AbortSignal, choose?: string) {
   const next = { ...grant, roles };
   if (role) next.selected = role.id;
   else delete next.selected;
-  if (grant.selected !== role?.id) delete next.dataToken;
+  if (grant.selected !== role?.id) {
+    delete next.dataToken;
+    delete next.checkIn;
+  }
   return { grant: next, roles, role };
 }
 
@@ -136,7 +140,14 @@ export function createAccount(credentials: Credentials) {
         daily = await readDaily(grant, role, signal);
       }
       access.assertCurrent();
-      return { connected: true, roles, selected: role.id, daily, account: grant.account };
+      return {
+        connected: true,
+        roles,
+        selected: role.id,
+        daily,
+        account: grant.account,
+        checkIn: checkInView(grant, daily.hasSignIn),
+      };
     } catch (error) {
       if (await expireIfNeeded(access, error)) return { ...DISCONNECTED, error: issue(error) };
       return {
@@ -144,6 +155,7 @@ export function createAccount(credentials: Credentials) {
         roles: grant.roles ?? [],
         selected: grant.selected,
         account: grant.account,
+        checkIn: checkInView(grant),
         error: issue(error),
       };
     }
@@ -211,6 +223,33 @@ export function createAccount(credentials: Credentials) {
     }
   }
 
+  async function checkIn(signal: AbortSignal, input?: Record<string, unknown>): Promise<ConnectionView> {
+    const access = accessGrant(signal);
+    const grant = await access.read();
+    if (!grant) return DISCONNECTED;
+    const roles = grant.roles ?? [];
+    const role = roles.find(item => item.id === grant.selected);
+    if (input && (!role || input.role !== role.id)) throw new KuroError('unknown-role');
+    if (input?.action === 'schedule-check-in') {
+      const time = input.time;
+      const state = { ...grant.checkIn };
+      if (time === null) delete state.time;
+      else if (typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) state.time = time;
+      else throw new KuroError('invalid-input');
+      grant.checkIn = state;
+      await access.save(grant);
+    }
+    if (role && input?.action !== 'check-in-status') {
+      try {
+        await runCheckIn(access, grant, role, signal, input?.action === 'check-in');
+      } catch (error) {
+        if (await expireIfNeeded(access, error)) return { ...DISCONNECTED, error: issue(error) };
+        throw error;
+      }
+    }
+    return { connected: true, roles, selected: role?.id, account: grant.account, checkIn: checkInView(grant) };
+  }
+
   async function operate(input: Record<string, unknown>, signal: AbortSignal): Promise<ConnectionResponse> {
     const access = accessGrant(signal);
     switch (input.action) {
@@ -257,6 +296,10 @@ export function createAccount(credentials: Credentials) {
         clearPending();
         return refresh(access, session, signal);
       }
+      case 'check-in':
+      case 'schedule-check-in':
+      case 'check-in-status':
+        return checkIn(signal, input);
       case 'refresh':
         return refresh(access, await access.read(), signal);
       case 'select-role':
@@ -271,5 +314,5 @@ export function createAccount(credentials: Credentials) {
     }
   }
 
-  return { operate, characters, dispose: clearPending };
+  return { operate, characters, checkIn, dispose: clearPending };
 }

@@ -25,6 +25,7 @@ export interface Progress {
 }
 
 export interface DailyNote {
+  hasSignIn?: boolean;
   energy: Progress;
   liveness: Progress;
 }
@@ -167,6 +168,19 @@ export interface CharactersView {
 export type CharactersRequest = { action: 'list' } | { action: 'update'; ids?: number[] };
 export type CharactersResponse = CharactersView | { connected: false; error?: Issue } | { error: Issue };
 
+export interface CheckInView {
+  day: string;
+  time?: string;
+  done?: boolean;
+  failure?: IssueCode;
+}
+
+/** KuroBBS uses the mainland calendar, regardless of the Host's time zone. */
+export function checkInClock() {
+  const iso = new Date(Date.now() + 8 * 3600_000).toISOString();
+  return { day: iso.slice(0, 10), time: iso.slice(11, 16) };
+}
+
 export type ConnectionView =
   | { connected: false; error?: Issue }
   | {
@@ -175,6 +189,7 @@ export type ConnectionView =
       roles: Role[];
       selected?: string;
       daily?: DailyNote;
+      checkIn?: CheckInView;
       error?: Issue;
     };
 
@@ -183,6 +198,8 @@ export type ConnectionRequest =
   | { action: 'sign-in'; ticket: string; code: string }
   | { action: 'token-login'; token: string }
   | { action: 'select-role'; role: string }
+  | { action: 'check-in' | 'check-in-status'; role: string }
+  | { action: 'schedule-check-in'; role: string; time: string | null }
   | { action: 'refresh' | 'disconnect' };
 
 export interface SmsTicket {

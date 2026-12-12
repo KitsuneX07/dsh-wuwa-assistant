@@ -6,6 +6,15 @@
     "description": "在对话右侧栏连接国服库街区账号，查看并刷新鸣潮实时便笺。"
   },
   "messages": {
+    "gameCheckIn": "鸣潮签到",
+    "checkedIn": "今日已签到",
+    "notCheckedIn": "今日未签到",
+    "checkInNow": "立即签到",
+    "autoCheckIn": "自动签到",
+    "enableCheckIn": "开启",
+    "saveCheckIn": "保存时间",
+    "disableCheckIn": "关闭",
+    "checkInHint": "只有 DSH 运行时，才会按设定的北京时间为当前角色自动签到。若错过签到时间，当天启动 DSH 或开启自动签到时会补签。",
     "developerSection": "开发者",
     "developerMode": "开发模式",
     "developerHint": "导入或导出脱敏数据，使用本地数据调试插件。",

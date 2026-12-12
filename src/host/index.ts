@@ -1,4 +1,4 @@
-import { API_PATH, asRecord, CHARACTERS_PATH } from '../shared/protocol.ts';
+import { API_PATH, asRecord, CHARACTERS_PATH, checkInClock } from '../shared/protocol.ts';
 import { DEVELOPMENT_PATH, MAX_IMPORT_BYTES } from '../shared/development.ts';
 import { createDevelopment } from './development/service.ts';
 import { localCharacters, localConnection, readState } from './development/store.ts';
@@ -61,10 +61,44 @@ export function apply(ctx: HostContext): void {
   const lifecycle = new AbortController();
   const account = createAccount(ctx.credentials);
   let source = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  let background: Promise<void> | undefined;
+  let operating = false;
+
+  function schedule(time?: string) {
+    clearTimeout(timer);
+    if (!time || lifecycle.signal.aborted) return;
+    const now = Date.now();
+    const { day } = checkInClock();
+    const target = Date.parse(`${day}T${time}:00+08:00`);
+    const delay = target > now ? target - now : target + 86400_000 - now;
+    timer = setTimeout(startCheckIn, delay).unref();
+  }
+
+  function startCheckIn() {
+    const signal = source.signal;
+    if (signal.aborted) return;
+    if (operating) {
+      timer = setTimeout(startCheckIn, 1000).unref();
+      return;
+    }
+    background = (async () => {
+      try {
+        if (readState().local) return;
+        const view = await account.checkIn(signal);
+        if (!signal.aborted) schedule(view.connected ? view.checkIn?.time : undefined);
+      } catch (error) {
+        if (!signal.aborted) console.warn('[ww-plugin] check-in', issue(error).code);
+      }
+    })();
+  }
+
   const development = createDevelopment(ctx.credentials, () => {
     source.abort();
     source = new AbortController();
     account.dispose();
+    clearTimeout(timer);
+    startCheckIn();
   });
 
   function register(
@@ -106,10 +140,24 @@ export function apply(ctx: HostContext): void {
   register(API_PATH, async (input, signal) => {
     const state = readState();
     if (state.local) return localConnection(state, input);
-    const view = await account.operate(input, signal);
-    signal.throwIfAborted();
-    if ('connected' in view) development.remember(view);
-    return view;
+    operating = true;
+    try {
+      await background;
+      signal.throwIfAborted();
+      const view = await account.operate(input, signal);
+      signal.throwIfAborted();
+      if ('connected' in view) {
+        if (!view.connected || input.action === 'schedule-check-in') {
+          schedule(view.connected ? view.checkIn?.time : undefined);
+        }
+        if (input.action !== 'check-in' && input.action !== 'schedule-check-in' && input.action !== 'check-in-status') {
+          development.remember(view);
+        }
+      }
+      return view;
+    } finally {
+      operating = false;
+    }
   });
   register(CHARACTERS_PATH, async (input, signal) => {
     const action = input.action;
@@ -125,7 +173,10 @@ export function apply(ctx: HostContext): void {
     if (state.local) return localCharacters(state, action, ids);
     return account.characters(action, ids, signal);
   });
+  startCheckIn();
   ctx.effect(() => () => {
+    clearTimeout(timer);
+    source.abort();
     lifecycle.abort();
     account.dispose();
   });

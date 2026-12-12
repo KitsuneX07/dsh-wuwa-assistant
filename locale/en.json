@@ -6,6 +6,15 @@
     "description": "Connect a mainland China KuroBBS account to view and refresh Wuthering Waves activity in the conversation sidebar."
   },
   "messages": {
+    "gameCheckIn": "Game check-in",
+    "checkedIn": "Checked in today",
+    "notCheckedIn": "Not checked in today",
+    "checkInNow": "Check in now",
+    "autoCheckIn": "Auto check-in",
+    "enableCheckIn": "Enable",
+    "saveCheckIn": "Save time",
+    "disableCheckIn": "Disable",
+    "checkInHint": "DSH must be running at the scheduled time (Beijing time) to check in for this role. If you miss it, DSH will check in when you start it or enable auto check-in later that day.",
     "developerSection": "Developer",
     "developerMode": "Developer mode",
     "developerHint": "Import or export anonymized data and debug with a local data source.",

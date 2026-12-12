@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as flushTasks } from 'node:timers/promises';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -209,6 +210,81 @@ test('development files isolate the real grant, survive remounts and reject inco
 function reply(data: unknown, code = 0) {
   return Response.json({ code, success: code === 0, data });
 }
+
+test('check-in runs while mounted, catches up once on startup, and respects disabling', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-01-31T07:59:00+08:00') });
+  const grant = { token: 'fake', deviceId: 'test', roles: [storedRole], selected: storedRole.id };
+  const records = new Map([['ww-plugin/kuro-cn', JSON.stringify({ kind: 'grant', payload: grant })]]);
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    const body = init.body as URLSearchParams;
+    calls.push(`${url.pathname}:${body.get('roleId')}:${body.get('reqMonth') ?? ''}`);
+    return reply({ isSigIn: false });
+  });
+  let plugin = mount(records);
+  t.after(() => plugin.dispose());
+  const args = { role: storedRole.id };
+  const status = async () => {
+    const view = await plugin.call('check-in-status', args);
+    assert.ok('connected' in view && view.connected && view.checkIn);
+    return view.checkIn;
+  };
+  assert.equal(errorCode(await plugin.call('schedule-check-in', { ...args, time: '24:00' })), 'invalid-input');
+  await plugin.call('schedule-check-in', { ...args, time: '08:00' });
+  assert.deepEqual(calls, []);
+  t.mock.timers.tick(60_000);
+  await flushTasks();
+  assert.deepEqual(calls, ['/encourage/signIn/initSignInV2:123456789:', '/encourage/signIn/v2:123456789:01']);
+  assert.equal((await status()).done, true);
+  await plugin.call('check-in', args);
+  plugin.dispose();
+  t.mock.timers.tick(25 * 3600_000);
+  assert.equal(calls.length, 2);
+  plugin = mount(records);
+  await flushTasks();
+  assert.equal(calls.at(-1), '/encourage/signIn/v2:123456789:02');
+  assert.equal((await status()).day, '2026-02-01');
+  plugin.dispose();
+  plugin = mount(records);
+  await plugin.call('schedule-check-in', { ...args, time: null });
+  t.mock.timers.tick(86400_000);
+  assert.equal((await status()).time, undefined);
+  assert.equal(calls.length, 4);
+});
+
+test('check-in skips signed roles, handles duplicate results and never retries a rejected automatic request on restart', async t => {
+  const args = { role: storedRole.id };
+  const grant = { token: 'fake', deviceId: 'test', roles: [storedRole], selected: storedRole.id };
+  const record = JSON.stringify({ kind: 'grant', payload: grant });
+  const records = new Map([['ww-plugin/kuro-cn', record]]);
+  let plugin = mount(records);
+  t.after(() => plugin.dispose());
+  let queries = 0;
+  let writes = 0;
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    if (url.pathname.endsWith('initSignInV2')) {
+      queries++;
+      return queries === 1 ? new Response(null, { status: 429 }) : reply({ isSigIn: queries === 2 });
+    }
+    writes++;
+    return reply(null, 1511);
+  });
+  const failed = await plugin.call('schedule-check-in', { ...args, time: '00:00' });
+  assert.ok('connected' in failed && failed.connected && failed.checkIn?.failure === 'rate-limit');
+  plugin.dispose();
+  plugin = mount(records);
+  await plugin.call('check-in-status', args);
+  assert.equal(queries, 1);
+  const signed = await plugin.call('check-in', args);
+  assert.ok('connected' in signed && signed.connected && signed.checkIn?.done);
+  assert.equal(writes, 0);
+  plugin.dispose();
+  plugin = mount(new Map([['ww-plugin/kuro-cn', record]]));
+  assert.equal(errorCode(await plugin.call('check-in', { role: 'stale' })), 'unknown-role');
+  const duplicate = await plugin.call('check-in', args);
+  assert.ok('connected' in duplicate && duplicate.connected && duplicate.checkIn?.done);
+  assert.equal(writes, 1);
+});
 
 function daily(body: URLSearchParams, current: number) {
   return {
@@ -443,6 +519,30 @@ await test('identifies a data token rejection during post-login initialization',
   } finally {
     plugin.dispose();
   }
+});
+
+test('schedule edits retain the widget check-in status only for the same day', async t => {
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, 'window');
+  });
+  const connection = createConnection();
+  t.after(() => connection.dispose());
+  const role = storedRole.id;
+  const base = { connected: true, selected: role, roles: [storedRole] };
+  const responses = [
+    { day: '2026-01-31', done: true },
+    { day: '2026-01-31', time: '09:00' },
+    { day: '2026-02-01', time: '09:00' },
+  ];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ ...base, checkIn: responses.shift() }));
+  await connection.run({ action: 'refresh' });
+  await connection.run({ action: 'schedule-check-in', time: '09:00', role });
+  const saved = connection.getSnapshot().view;
+  assert.ok(saved?.connected && saved.checkIn?.done && saved.checkIn.time === '09:00');
+  await connection.run({ action: 'check-in-status', role });
+  const tomorrow = connection.getSnapshot().view;
+  assert.ok(tomorrow?.connected && tomorrow.checkIn?.day === '2026-02-01' && !tomorrow.checkIn.done);
 });
 
 await test('keeps a failed SMS submission separate from an earlier session error', async t => {
