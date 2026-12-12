@@ -1,4 +1,53 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
-  <rect x="8" y="7" width="20" height="22" rx="5" stroke="#6685BC" stroke-width="2"/>
-  <path d="M11.5 19h3.1l2.1-5.5 3 9 2-3.5h2.8" stroke="#67A99C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="wuwa-hair" x2="0" y2="1">
+      <stop stop-color="#fff2c9"/>
+      <stop offset="1" stop-color="#f5d999"/>
+    </linearGradient>
+    <linearGradient id="wuwa-iris" x2="0" y2="1">
+      <stop stop-color="#302036"/>
+      <stop offset=".48" stop-color="#674785"/>
+      <stop offset="1" stop-color="#b9a0ed"/>
+    </linearGradient>
+    <g id="wuwa-eye">
+      <ellipse rx="22" ry="21" fill="url(#wuwa-iris)" stroke="#382439" stroke-width="4"/>
+      <path d="M-18 6Q0-1 18 6A19 19 0 0 1-18 6" fill="#b49ae6"/>
+      <ellipse cx="1" cy="13" rx="9" ry="4" fill="#e4d5ff"/>
+      <ellipse cx="3" cy="-12" rx="9" ry="5" fill="#fffdf8"/>
+    </g>
+  </defs>
+  <g transform="scale(.12)" stroke="#30232a" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Crown and broad brim -->
+    <path fill="#393049" d="M71 52C82-6 208-6 230 52Z"/>
+    <path fill="#fffefa" stroke-width="4" d="M102 21Q147 0 196 21L181 25L172 20Q162 29 152 21Q140 30 130 22Q117 29 102 21Z"/>
+    <path fill="#fffefa" d="M39 99C3 95 7 74 32 58C79 28 201 19 263 53C295 70 293 101 259 105Z"/>
+    <!-- Hair behind the shoulders -->
+    <path fill="url(#wuwa-hair)" d="M69 79Q48 61 43 89L36 111L50 105C38 150 64 180 45 211C30 236 38 263 62 257Q83 249 105 257H219C242 241 260 266 267 244C278 211 249 198 259 146C274 66 201 49 139 53Q95 55 69 79Z"/>
+    <path fill="#eac57f" stroke="none" d="M82 179Q79 223 58 241L96 233L110 201H192L221 238L250 243Q225 222 224 169Z"/>
+    <!-- Short coat, boots and scarf -->
+    <path fill="#fffdf8" d="M124 184Q109 193 102 217L91 246L107 254L123 235L119 264L205 266L195 228L206 263L237 253Q218 194 193 183Z"/>
+    <path fill="#463546" d="M119 241Q142 263 199 242L205 265Q160 285 110 257Z"/>
+    <path fill="#fffdf8" d="M159 260L116 246Q93 243 91 261Q89 281 119 280Q144 278 171 263M200 253Q187 248 168 258Q153 267 163 281Q175 297 199 276L209 256Z"/>
+    <path fill="#493943" d="M111 246Q87 248 92 268Q96 281 118 280Q122 258 111 246ZM172 257C149 266 163 298 187 284Q197 260 172 257Z"/>
+    <path fill="none" stroke-width="4" d="M125 250L134 277M194 255L201 271M100 230L114 240M204 245L230 236"/>
+    <path fill="#41354b" d="M136 184L193 185L180 221L161 211L149 226L122 208Z"/>
+    <path fill="#62b5ef" d="M134 183L156 185L158 238L144 231L128 239Z"/>
+    <path fill="#fffaf0" stroke="none" d="M158 191L161 201L168 204L161 207L158 217L155 207L148 204L155 201Z"/>
+    <!-- Face and fringe -->
+    <path fill="#fff0e9" d="M88 126C87 149 66 169 90 181C112 193 187 195 211 181C231 168 218 126 205 107L102 103Z"/>
+    <path fill="#ffb9b6" stroke="none" d="M84 165Q95 158 110 168L107 177Q91 179 84 165M183 170Q200 159 215 165Q209 179 185 178Z"/>
+    <path fill="url(#wuwa-hair)" stroke="none" d="M58 105Q64 61 145 58Q233 53 253 113L229 163L212 180L209 133L152 132L145 125L139 132L88 131L84 151L63 136Z"/>
+    <path fill="none" stroke="#cba968" stroke-width="4.5" d="M73 120Q67 146 83 155L88 130H138L145 123L151 130H209Q219 153 210 182Q236 171 245 128M101 103Q93 114 92 130M130 97Q122 111 121 130M170 97Q178 110 178 130"/>
+    <path fill="#fff9e4" stroke="none" d="M87 81Q125 56 186 67Q132 66 87 88Z"/>
+    <g transform="rotate(2 148 155)" stroke="none">
+      <use href="#wuwa-eye" x="110" y="154"/>
+      <use href="#wuwa-eye" x="187" y="154"/>
+    </g>
+    <path fill="none" stroke-width="7" d="M81 141Q97 120 128 128M171 127Q195 120 214 138"/>
+    <path fill="none" stroke="#754151" stroke-width="3.5" d="M139 172Q145 176 151 172"/>
+    <g transform="rotate(-29 207 89)" stroke-width="5">
+      <rect x="202" y="74" width="10" height="30" rx="4" fill="#9781ce"/>
+      <rect x="194" y="83" width="26" height="11" rx="5" fill="#67c6ff"/>
+    </g>
+  </g>
 </svg>
