@@ -3,6 +3,8 @@
 This repository is for developing a plugin for DeepSeek Harness (DSH). DSH hosts agents, and plugins add features through its extension points.
 
 For DSH plugin development, packaging, or debugging, consult [`dsh-doc`](.agents/skills/dsh-doc/SKILL.md).
+When development or debugging needs a running DSH instance or imported game data, use
+[`ww-web-preview`](.agents/skills/ww-web-preview/SKILL.md).
 
 ## Source and build
 
