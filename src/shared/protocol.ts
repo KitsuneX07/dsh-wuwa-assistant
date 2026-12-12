@@ -41,6 +41,7 @@ export type IssueCode =
   | 'login-expired'
   | 'not-loaded'
   | 'network'
+  | 'newer-schema'
   | 'rate-limit'
   | 'sms-expired'
   | 'unknown-role'

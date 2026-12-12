@@ -1,13 +1,16 @@
-import type { Character } from '../../shared/protocol.ts';
+import type { Character, Role } from '../../shared/protocol.ts';
 import { createGrantStore } from '../grant.ts';
 import type { Credentials } from '../grant.ts';
 import { readSnapshot } from '../snapshot.ts';
+import { localSnapshot, readState } from '../development/store.ts';
 import type { SavedRow, Snapshot } from '../snapshot.ts';
 import { fields, isTarget, output, target } from './common.ts';
 import type { Text } from './common.ts';
 import { scoreBatch } from './score.ts';
 
 const groups = ['basic', 'attributes', 'weapon', 'skills', 'chains', 'echoes', 'scoring'];
+
+const omitAssets = (key: string, value: unknown) => (key.endsWith('Url') ? undefined : value);
 
 function scores(character: Character, text: Text, summary: boolean) {
   const { items } = character.echoes;
@@ -116,15 +119,22 @@ export function characterTool(credentials: Credentials, text: Text) {
       ) {
         throw new Error(text.invalid);
       }
-      const grant = await access(signal).read();
-      if (!grant) throw new Error(text.login);
-      const role = grant.roles?.find(item => item.id === grant.selected);
-      if (!role) throw new Error(text.role);
+      const state = readState(omitAssets);
+      let role: Role | undefined;
       let snapshot: Snapshot | undefined;
-      try {
-        snapshot = readSnapshot(grant, role);
-      } catch {
-        throw new Error(text.cache);
+      if (state.local) {
+        if (!state.imported || state.imported.disconnected) throw new Error(text.login);
+        ({ role, snapshot } = localSnapshot(state.imported));
+      } else {
+        const grant = await access(signal).read();
+        if (!grant || readState().local) throw new Error(text.login);
+        role = grant.roles?.find(item => item.id === grant.selected);
+        if (!role) throw new Error(text.role);
+        try {
+          snapshot = readSnapshot(grant, role, omitAssets);
+        } catch {
+          throw new Error(text.cache);
+        }
       }
       const roster = snapshot?.rows ?? [];
       const missing: (number | string)[] = [];

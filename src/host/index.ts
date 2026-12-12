@@ -1,5 +1,7 @@
 import { API_PATH, asRecord, CHARACTERS_PATH } from '../shared/protocol.ts';
-import type { CharactersResponse, ConnectionResponse } from '../shared/protocol.ts';
+import { DEVELOPMENT_PATH, MAX_IMPORT_BYTES } from '../shared/development.ts';
+import { createDevelopment } from './development/service.ts';
+import { localCharacters, localConnection, readState } from './development/store.ts';
 import { createAccount, issue } from './account.ts';
 import type { Credentials } from './grant.ts';
 import { KuroError } from './kuro.ts';
@@ -21,11 +23,11 @@ export interface HostContext {
   credentials: Credentials;
 }
 
-function json(value: ConnectionResponse | CharactersResponse, status = 200): Response {
+function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: { 'cache-control': 'no-store' } });
 }
 
-async function readInput(request: Request): Promise<Record<string, unknown>> {
+async function readInput(request: Request, limit: number): Promise<Record<string, unknown>> {
   if (request.headers.get('content-type')?.split(';', 1)[0] !== 'application/json' || !request.body) {
     throw new KuroError('invalid-input');
   }
@@ -38,7 +40,7 @@ async function readInput(request: Request): Promise<Record<string, unknown>> {
       const { value, done } = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > 8192) {
+      if (bytes > limit) {
         // The carrier drains the rest once the handler returns.
         void reader.cancel().catch(() => {});
         throw new KuroError('invalid-input');
@@ -58,28 +60,37 @@ async function readInput(request: Request): Promise<Record<string, unknown>> {
 export function apply(ctx: HostContext): void {
   const lifecycle = new AbortController();
   const account = createAccount(ctx.credentials);
+  let source = new AbortController();
+  const development = createDevelopment(ctx.credentials, () => {
+    source.abort();
+    source = new AbortController();
+    account.dispose();
+  });
 
   function register(
     path: string,
-    operate: (input: Record<string, unknown>, signal: AbortSignal) => Promise<ConnectionResponse | CharactersResponse>,
+    operate: (input: Record<string, unknown>, signal: AbortSignal) => Promise<unknown>,
   ): void {
-    let busy = false;
+    let busy: AbortSignal | undefined;
     ctx.effect(() =>
       ctx.connection.fetch.register({
         path,
         methods: ['POST'],
         requestBody: 'streaming',
         async fetch(request) {
-          const signal = AbortSignal.any([request.signal, lifecycle.signal]);
+          const generation = path === DEVELOPMENT_PATH ? lifecycle.signal : source.signal;
+          const signal = AbortSignal.any([request.signal, lifecycle.signal, generation]);
           try {
-            const input = await readInput(request);
+            const input = await readInput(request, path === DEVELOPMENT_PATH ? MAX_IMPORT_BYTES + 4096 : 8192);
             signal.throwIfAborted();
-            if (busy) throw new KuroError('busy');
-            busy = true;
+            if (busy === generation) throw new KuroError('busy');
+            busy = generation;
             try {
-              return json(await operate(input, signal));
+              const result = await operate(input, signal);
+              signal.throwIfAborted();
+              return json(result);
             } finally {
-              busy = false;
+              if (busy === generation) busy = undefined;
             }
           } catch (error) {
             if (signal.aborted) return json({ error: { code: 'cancelled' } }, 408);
@@ -91,8 +102,16 @@ export function apply(ctx: HostContext): void {
     );
   }
 
-  register(API_PATH, account.operate);
-  register(CHARACTERS_PATH, (input, signal) => {
+  register(DEVELOPMENT_PATH, development.run);
+  register(API_PATH, async (input, signal) => {
+    const state = readState();
+    if (state.local) return localConnection(state, input);
+    const view = await account.operate(input, signal);
+    signal.throwIfAborted();
+    if ('connected' in view) development.remember(view);
+    return view;
+  });
+  register(CHARACTERS_PATH, async (input, signal) => {
     const action = input.action;
     if (action !== 'list' && action !== 'update') throw new KuroError('invalid-input');
     let ids: number[] | undefined;
@@ -102,6 +121,8 @@ export function apply(ctx: HostContext): void {
       }
       ids = input.ids as number[];
     }
+    const state = readState();
+    if (state.local) return localCharacters(state, action, ids);
     return account.characters(action, ids, signal);
   });
   ctx.effect(() => () => {

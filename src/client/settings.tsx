@@ -2,6 +2,7 @@ import type * as React from 'react';
 import { MOBILE_NUMBER, SMS_CODE } from '../shared/protocol.ts';
 import type { SmsTicket } from '../shared/protocol.ts';
 import { createAccountCard } from './account-card.tsx';
+import { createUseDevelopment } from './development.tsx';
 import type { ConnectionStore } from './connection.ts';
 import type { Translate } from './locales.ts';
 import controls from './controls.css';
@@ -26,6 +27,7 @@ export function createSettings(
   const { useCallback, useEffect, useRef, useState, useSyncExternalStore } = React;
   const Verification = createVerification(React);
   const AccountCard = createAccountCard(React);
+  const useDevelopment = createUseDevelopment(React, connection);
 
   return function Settings({ t }: SettingsProps) {
     const { view, busy, error } = useSyncExternalStore(connection.subscribe, connection.getSnapshot);
@@ -46,7 +48,8 @@ export function createSettings(
     const connected = view?.connected ? view : undefined;
     const role = connected?.roles.find(item => item.id === connected.selected);
     const status = error ?? view?.error;
-    const connectionBusy = busy || Boolean(captcha);
+    const development = useDevelopment(t, view, busy || Boolean(captcha));
+    const connectionBusy = busy || Boolean(captcha) || development.pending;
 
     useEffect(() => {
       if (!connected) return;
@@ -91,7 +94,7 @@ export function createSettings(
         <style>{css}</style>
         <section aria-labelledby="ww-settings-account">
           <h2 id="ww-settings-account">{t('accountSection')}</h2>
-          {!connected && (
+          {!connected && !development.local && (
             <form
               onSubmit={event => {
                 event.preventDefault();
@@ -192,6 +195,28 @@ export function createSettings(
                 </>
               )}
             </form>
+          )}
+          {development.local && !connected && (
+            <button type="button" disabled={connectionBusy} onClick={development.resume}>
+              {t('developerResume')}
+            </button>
+          )}
+          {development.local && connected && connected.roles.length > 1 && (
+            <label>
+              {t('bindRole')}
+              <select
+                className="ww-picker"
+                value={connected.selected}
+                disabled={connectionBusy}
+                onChange={event => void connection.run({ action: 'select-role', role: event.target.value })}
+              >
+                {connected.roles.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.roleName}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           {connected && role && (
             <AccountCard
@@ -320,6 +345,7 @@ export function createSettings(
             {t('showEchoScoresHint')}
           </p>
         </section>
+        {development.section}
       </div>
     );
   };

@@ -117,6 +117,15 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
 
   // Another account or bound role must never show the previous roster.
   const unsubscribe = connection.subscribe(() => {
+    if (connection.getSnapshot().switching) {
+      active?.abort();
+      generation += 1;
+      binding = undefined;
+      loaded = false;
+      queued = false;
+      publish({ view: null, busy: false });
+      return;
+    }
     const next = currentBinding();
     if (next === undefined) {
       // No session to name a saved roster by: wait for the connection, and show why it could not report one.
@@ -130,7 +139,8 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
     const first = binding === undefined;
     binding = next;
     if (first) {
-      if (opened) void loadForBinding();
+      if (opened && active) queued = true;
+      else if (opened) void loadForBinding();
       return;
     }
     generation += 1;
@@ -147,7 +157,7 @@ export function createCharacters(connection: ConnectionStore): CharactersStore {
   /** Storage key for the roster of the current binding; `undefined` until one exists. */
   function cacheKey(): string | undefined {
     const key = currentBinding();
-    return key === undefined || key === 'signed-out' ? undefined : key;
+    return key === undefined || key === 'signed-out' || key.startsWith('local:') ? undefined : key;
   }
 
   /** Show the saved roster for this binding, or read the roster when nothing was saved yet. */

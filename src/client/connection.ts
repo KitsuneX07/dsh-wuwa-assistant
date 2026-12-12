@@ -6,6 +6,7 @@ import type { TextKey } from './locales.ts';
 export interface ConnectionState {
   view: ConnectionView | null;
   busy: boolean;
+  switching?: boolean;
   error?: { code: TextKey; upstreamCode?: number; upstreamPath?: string };
 }
 
@@ -18,7 +19,7 @@ export interface ConnectionStore {
   subscribe(listener: () => void): () => void;
   /** Load the connection once; later calls are no-ops. */
   ensure(): void;
-  run(request: ConnectionRequest): Promise<RunResult>;
+  run(request: ConnectionRequest, switching?: boolean): Promise<RunResult>;
   dispose(): void;
 }
 
@@ -56,11 +57,12 @@ export function createConnection(): ConnectionStore {
     for (const listener of listeners) listener();
   }
 
-  async function run(request: ConnectionRequest): Promise<RunResult> {
-    if (active || disposed) return {};
+  async function run(request: ConnectionRequest, switching = false): Promise<RunResult> {
+    if (disposed || (active && !switching)) return {};
+    if (switching) active?.abort();
     const controller = new AbortController();
     active = controller;
-    publish({ ...state, busy: true, error: undefined });
+    publish(switching ? { view: null, busy: true, switching } : { ...state, busy: true, error: undefined });
     try {
       const next = await callHost(request, controller.signal);
       if (controller.signal.aborted || disposed) return {};
@@ -69,7 +71,7 @@ export function createConnection(): ConnectionStore {
         return { ticket: next };
       }
       if (!('connected' in next)) {
-        publish({ ...state, busy: false, error: next.error });
+        publish({ view: state.view, busy: false, error: next.error });
         return {};
       }
       const previous = state.view;
@@ -85,7 +87,7 @@ export function createConnection(): ConnectionStore {
       return {};
     } catch {
       if (controller.signal.aborted || disposed) return {};
-      publish({ ...state, busy: false, error: { code: 'transport' } });
+      publish({ view: state.view, busy: false, error: { code: 'transport' } });
       return {};
     } finally {
       if (active === controller) active = null;

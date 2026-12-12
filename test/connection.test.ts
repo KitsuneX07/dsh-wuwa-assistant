@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DEVELOPMENT_PATH } from '../src/shared/development.ts';
+import { characterTool } from '../src/host/tools/characters.ts';
+import { toolText } from '../src/host/tools/common.ts';
+import { saveSnapshot } from '../src/host/snapshot.ts';
 import { createConnection } from '../src/client/connection.ts';
 import { apply } from '../src/host/index.ts';
 import type { ConnectionRoute, HostContext } from '../src/host/index.ts';
@@ -75,8 +82,129 @@ function mount(records = new Map<string, string>()) {
       return response.json();
     },
     roster: () => request(CHARACTERS_PATH, { action: 'list' }),
+    request,
+    query: characterTool(ctx.credentials, toolText('zh')).execute,
   };
 }
+
+test('development files isolate the real grant, survive remounts and reject incompatible replacements', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'ww-dev-'));
+  for (const key of ['DSH_PROFILE_DIR', 'DSH_HOME']) {
+    const previous = process.env[key];
+    process.env[key] = home;
+    t.after(() => {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    });
+  }
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const grant = { token: 'private-key', deviceId: 'secret-device', roles: [storedRole], selected: storedRole.id };
+  const record = JSON.stringify({ kind: 'grant', payload: grant });
+  const records = new Map([['ww-plugin/kuro-cn', record]]);
+  let plugin = mount(records);
+  t.after(() => plugin.dispose());
+  const dev = async (action: string, input: Record<string, unknown> = {}) =>
+    (await plugin.request(DEVELOPMENT_PATH, { action, ...input })).json();
+  const exec = { signal: new AbortController().signal };
+  const row = {
+    id: 1205,
+    name: '长离',
+    level: 90,
+    starLevel: 5,
+    element: { id: 3, name: '热熔' },
+    weaponType: { id: 1, name: '迅刀' },
+    chainUnlocked: 1,
+    skills: [],
+    chains: [],
+    attributes: [],
+    echoes: { cost: 0, items: [] },
+    iconUrl: 'https://web-static.kurobbs.com/role.png',
+    portraitUrl: 'https://web-static.kurobbs.com/a.png?token=secret',
+  };
+  const failure = { id: 1102, name: '散华', error: { code: 'not-loaded' as const } };
+  saveSnapshot(
+    grant,
+    storedRole,
+    {
+      order: [1205, 1102],
+      roster: [{ ...row, error: failure.error }, failure],
+      characters: [row],
+      failures: [failure],
+    },
+    1000,
+  );
+  assert.deepEqual(await dev('status'), { enabled: false, local: false });
+  assert.equal((await dev('export')).error.code, 'invalid-input');
+  await dev('enable', { enabled: true });
+  const file = await dev('export');
+  assert.doesNotMatch(JSON.stringify(file), /secret|private-key|123456789|漂泊者/);
+  const first = file.data.roles[0];
+  assert.equal(first.roster.characters[0].iconUrl, row.iconUrl);
+  first.roster.characters[0].level = 55;
+  first.roster.characters[0].futureOptional = true;
+  file.data.roles.push({ id: 'other', name: 'other', roster: { order: [], characters: [], failures: [] } });
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<Response>();
+  t.mock.method(globalThis, 'fetch', async () => {
+    started.resolve();
+    return finish.promise;
+  });
+  const stale = plugin.roster();
+  await started.promise;
+  assert.equal((await dev('import', { file })).local, true);
+  assert.equal((await (await plugin.roster()).json()).characters[0].level, 55);
+  finish.resolve(reply({ accessToken: 'stale-token' }));
+  assert.deepEqual(await (await stale).json(), { error: { code: 'cancelled' } });
+  plugin.dispose();
+  plugin = mount(records);
+  assert.equal((await dev('import', { file: { ...file, schemaVersion: 2 } })).error.code, 'newer-schema');
+  first.roster.order.push(1205);
+  assert.equal((await dev('import', { file })).error.code, 'bad-data');
+  assert.equal((await dev('import', { file: { characters: [{ loaded: false }] } })).error.code, 'bad-data');
+  const listing = await (await plugin.roster()).json();
+  assert.deepEqual(listing.order, [1205, 1102]);
+  assert.equal(listing.characters[0].level, 55);
+  assert.equal(listing.characters[0].futureOptional, undefined);
+  const localRow = (await plugin.query({ operation: 'list' }, exec)).characters[0];
+  assert.ok('level' in localRow && localRow.level === 55);
+  for (const ids of [[1205], undefined]) {
+    const update = await (await plugin.request(CHARACTERS_PATH, { action: 'update', ids })).json();
+    assert.equal(update.characters[0].level, 55);
+    assert.equal(update.failures.length, ids ? 0 : 1);
+  }
+  assert.equal((await dev('export')).data.roles[0].roster.updatedAt[1205] > 1000, true);
+  await plugin.call('select-role', { role: 'role-2' });
+  assert.deepEqual((await plugin.query({ operation: 'list' }, exec)).characters, []);
+  await plugin.call('disconnect');
+  await assert.rejects(plugin.query({ operation: 'list' }, exec));
+  await dev('source', { local: true });
+  assert.equal(((await plugin.call('refresh')) as { selected: string }).selected, 'role-2');
+  await dev('enable', { enabled: false });
+  const liveRow = (await plugin.query({ operation: 'list' }, exec)).characters[0];
+  assert.ok('level' in liveRow && liveRow.level === 90);
+  await dev('enable', { enabled: true });
+  assert.equal((await dev('status')).imported.count, 2);
+  const legacy = {
+    characters: [
+      {
+        ...row,
+        loaded: true,
+        basic: row,
+        weapon: null,
+        chains: { items: [] },
+        echoes: {
+          cost: 4,
+          items: [{ id: 1, name: '声骸', slot: 3, cost: 4, level: 20, quality: 5, mainStats: [], subStats: [] }],
+        },
+      },
+    ],
+  };
+  await dev('import', { file: legacy });
+  assert.equal((await (await plugin.roster()).json()).characters[0].echoes.items[0].slot, 2);
+  assert.deepEqual(await dev('clear'), { enabled: true, local: false });
+  assert.equal((await dev('source', { local: true })).error.code, 'not-loaded');
+  assert.deepEqual([...records.values()], [record]);
+});
 
 function reply(data: unknown, code = 0) {
   return Response.json({ code, success: code === 0, data });
