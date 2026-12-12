@@ -7,6 +7,7 @@
 }
 
 .ww-settings section {
+  min-width: 0;
   display: grid;
   gap: 12px;
   align-content: start;
@@ -25,39 +26,44 @@
 .ww-settings form,
 .ww-settings .ww-actions {
   display: grid;
+  min-width: 0;
   gap: 12px;
   align-content: start;
 }
 .ww-settings .ww-actions { justify-items: start; }
 
-.ww-settings label { display: grid; gap: 6px; }
+.ww-settings label { display: grid; min-width: 0; gap: 6px; }
 
-.ww-settings input,
-.ww-settings select,
-.ww-settings textarea,
-.ww-settings button {
-  font: inherit;
+.ww-settings input:not([type='file']),
+.ww-settings textarea {
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
-  color: inherit;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: transparent;
   min-height: 32px;
   padding: 4px 10px;
-  box-sizing: border-box;
-}
-.ww-settings select option {
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-primary);
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: inherit;
+  font: inherit;
 }
 .ww-settings textarea { resize: vertical; }
+.ww-settings :is(input, textarea):focus { border-color: var(--dsw-alias-state-business-primary); }
+.ww-settings :is(input, textarea):disabled,
+.ww-settings .ww-file:has(:disabled) .ww-file-button { opacity: .6; cursor: default; }
+.ww-settings .ww-primary {
+  color: var(--dsw-alias-state-business-primary);
+  background: var(--dsw-alias-state-business-tertiary);
+  border-color: transparent;
+  font-weight: 600;
+}
 
-.ww-settings button { cursor: pointer; }
-.ww-settings button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.ww-settings button:disabled { cursor: default; opacity: .5; }
-.ww-settings .ww-primary { font-weight: 600; }
-
-.ww-settings .ww-file {
+.ww-settings label:has(.ww-picker),
+.ww-settings .ww-file,
+.ww-settings .ww-wallpaper {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -75,7 +81,9 @@
 .ww-settings .ww-switch button {
   flex: none;
   width: 40px;
-  min-height: 22px;
+  height: 22px;
+  min-height: 0;
+  border: 0;
   padding: 0;
   border-radius: 11px;
   background: var(--dsw-alias-border-l2);
@@ -90,7 +98,7 @@
   align-items: center;
   width: 100%;
   height: 100%;
-  padding: 2px;
+  padding: 3px;
   box-sizing: border-box;
 }
 .ww-settings .ww-switch-thumb {
@@ -101,16 +109,8 @@
 }
 .ww-settings .ww-switch button[aria-checked='true'] .ww-switch-thumb { justify-self: end; }
 
-.ww-settings .ww-file-button {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  cursor: pointer;
-}
-.ww-settings .ww-file:hover .ww-file-button { background: var(--dsw-alias-interactive-bg-hover); }
+.ww-settings .ww-file-button { display: inline-flex; align-items: center; }
+.ww-settings .ww-file:hover:has(:enabled) .ww-file-button { background: var(--dsw-alias-interactive-bg-hover); }
 .ww-settings .ww-file:focus-within .ww-file-button {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;
@@ -134,6 +134,6 @@
   width: 100%;
   height: 360px;
   border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   box-sizing: border-box;
 }

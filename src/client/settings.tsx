@@ -4,6 +4,7 @@ import type { SmsTicket } from '../shared/protocol.ts';
 import { createAccountCard } from './account-card.tsx';
 import type { ConnectionStore } from './connection.ts';
 import type { Translate } from './locales.ts';
+import controls from './controls.css';
 import css from './settings.css';
 import type { ThemeStore } from './theme-store.ts';
 import { characterThemes } from './character-themes.ts';
@@ -86,6 +87,7 @@ export function createSettings(
 
     return (
       <div className="ww-settings">
+        <style>{controls}</style>
         <style>{css}</style>
         <section aria-labelledby="ww-settings-account">
           <h2 id="ww-settings-account">{t('accountSection')}</h2>
@@ -104,6 +106,7 @@ export function createSettings(
               <label>
                 {t('loginMethod')}
                 <select
+                  className="ww-picker"
                   value={method}
                   disabled={connectionBusy}
                   onChange={event => setMethod(event.target.value === 'token' ? 'token' : 'sms')}
@@ -206,6 +209,7 @@ export function createSettings(
                 <label>
                   {t('bindRole')}
                   <select
+                    className="ww-picker"
                     value=""
                     disabled={busy}
                     onChange={event => void connection.run({ action: 'select-role', role: event.target.value })}
@@ -249,6 +253,7 @@ export function createSettings(
           <label>
             {t('characterTheme')}
             <select
+              className="ww-picker"
               value={themeState.theme?.id ?? ''}
               disabled={themeState.pending}
               onChange={event => void theme.select(event.target.value)}
@@ -281,7 +286,7 @@ export function createSettings(
                 />
               </label>
               {themeState.customBackgroundName && (
-                <div className="ww-actions">
+                <div className="ww-wallpaper">
                   <span className="ww-secondary">{themeState.customBackgroundName}</span>
                   <button type="button" disabled={themeState.pending} onClick={() => void theme.resetBackground()}>
                     {t('themeResetBackground')}

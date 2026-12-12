@@ -1,0 +1,90 @@
+:where(.ww-characters, .ww-settings, .ww-daily) button,
+.ww-settings .ww-file-button {
+  font: inherit;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: inherit;
+  box-sizing: border-box;
+  cursor: pointer;
+}
+:where(.ww-characters, .ww-settings, .ww-daily) button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
+:where(.ww-characters, .ww-settings, .ww-daily) button:disabled,
+.ww-picker:disabled { cursor: default; opacity: .6; }
+:where(.ww-characters, .ww-settings, .ww-daily) button:focus-visible,
+.ww-picker:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+.ww-picker {
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  line-height: 22px;
+  cursor: pointer;
+}
+.ww-picker:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.ww-picker option {
+  background: var(--dsw-alias-bg-module-platform);
+  color: var(--dsw-alias-label-primary);
+}
+
+/* Keep native selection and keyboard handling on browsers without customizable pickers. */
+@supports (appearance: base-select) {
+  .ww-picker,
+  .ww-picker::picker(select) { appearance: base-select; }
+  .ww-picker { align-items: center; gap: 12px; }
+  .ww-picker::picker-icon {
+    content: '';
+    flex: none;
+    width: 7px;
+    height: 7px;
+    margin: 0 2px 4px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+  }
+  .ww-picker::picker(select) {
+    --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
+    max-height: min(320px, 50vh);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    max-width: calc(100vw - 24px);
+    overflow-wrap: anywhere;
+    min-width: min(144px, calc(100vw - 24px));
+    margin-block: 4px;
+    padding: 4px;
+    border: 0;
+    border-radius: var(--dsw-radius-lg);
+    background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
+    backdrop-filter: var(--dsw-menu-backdrop-filter);
+    box-shadow: var(--dsw-elevation-prominent);
+  }
+  .ww-settings .ww-picker::picker(select) {
+    inset-inline-start: auto;
+    inset-inline-end: anchor(end);
+  }
+  .ww-picker option {
+    box-sizing: border-box;
+    min-height: 34px;
+    padding: 6px 8px;
+    gap: 6px;
+    border-radius: var(--dsw-radius-md);
+    background: transparent;
+    font-size: 13px;
+    line-height: 20px;
+    cursor: pointer;
+  }
+  .ww-picker option:enabled:is(:hover, :focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
+  .ww-picker option::checkmark { order: 1; margin-inline-start: auto; }
+}

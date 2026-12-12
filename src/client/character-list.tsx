@@ -13,6 +13,7 @@ import type { PortraitIndexStore } from './portrait-index.ts';
 import { motionAllowed, overlaps, playPortraitMotion, rectBox } from './portrait-transition.ts';
 import type { MotionRequest, PortraitMotion, PortraitPose } from './portrait-transition.ts';
 import type { ThemeStore } from './theme-store.ts';
+import controls from './controls.css';
 import css from './character-list.css';
 
 type ReactRuntime = typeof React;
@@ -192,6 +193,7 @@ export function createCharacterList(
         aria-busy={state.busy}
         ref={scroller}
       >
+        <style>{controls}</style>
         <style>{css}</style>
         <div className="ww-portrait-motion" ref={layer} aria-hidden="true" />
         {open ? (
@@ -206,6 +208,7 @@ export function createCharacterList(
                 {rows.length > 0 && (
                   <div className="ww-character-sort">
                     <select
+                      className="ww-picker"
                       aria-label={t('sortCharacters')}
                       value={sort}
                       onChange={event => {

@@ -3,6 +3,7 @@ import { createAccountCard } from './account-card.tsx';
 import type { ConnectionStore } from './connection.ts';
 import { CHARACTERS_TAB_KIND } from './characters.ts';
 import type { Translate } from './locales.ts';
+import controls from './controls.css';
 import css from './pane.css';
 
 type ReactRuntime = typeof React;
@@ -36,6 +37,7 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
 
     return (
       <div className="ww-daily" aria-busy={busy}>
+        <style>{controls}</style>
         <style>{css}</style>
         {role && connected ? (
           <AccountCard

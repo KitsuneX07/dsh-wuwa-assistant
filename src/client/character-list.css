@@ -51,26 +51,6 @@
 /* The panel has no fixed columns: it reflows to the dock instead of scrolling sideways. */
 .ww-characters--panel { grid-template-columns: minmax(0, 1fr); }
 
-.ww-characters button {
-  font: inherit;
-  min-width: 0;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  box-sizing: border-box;
-  cursor: pointer;
-}
-.ww-characters button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.ww-characters button:disabled { cursor: default; opacity: .5; }
-.ww-characters button:focus-visible,
-.ww-character-sort select:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary);
-  outline-offset: 2px;
-}
-
 /* The bound game role the resonators below belong to. */
 .ww-characters-scope {
   display: flex;
@@ -81,61 +61,6 @@
 }
 .ww-characters-scope p { min-width: 0; margin-inline-end: auto; }
 .ww-character-sort { display: flex; align-items: center; gap: 4px; }
-.ww-character-sort select {
-  height: 36px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--dsw-radius-md);
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
-  line-height: 22px;
-  cursor: pointer;
-}
-.ww-character-sort select:hover { background: var(--dsw-alias-interactive-bg-hover); }
-.ww-character-sort option {
-  background: var(--dsw-alias-bg-module-platform);
-  color: var(--dsw-alias-label-primary);
-}
-
-/* Keep native selection and keyboard handling on browsers without customizable pickers. */
-@supports (appearance: base-select) {
-  .ww-character-sort select,
-  .ww-character-sort select::picker(select) { appearance: base-select; }
-  .ww-character-sort select { align-items: center; gap: 12px; }
-  .ww-character-sort select::picker-icon {
-    content: '';
-    width: 7px;
-    height: 7px;
-    margin: 0 2px 4px;
-    border: solid currentColor;
-    border-width: 0 1.5px 1.5px 0;
-    transform: rotate(45deg);
-  }
-  .ww-character-sort select::picker(select) {
-    --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);
-    min-width: min(144px, calc(100vw - 24px));
-    margin-block: 4px;
-    padding: 4px;
-    border: 0;
-    border-radius: var(--dsw-radius-lg);
-    background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-2));
-    backdrop-filter: var(--dsw-menu-backdrop-filter);
-    box-shadow: var(--dsw-elevation-prominent);
-  }
-  .ww-character-sort option {
-    min-height: 34px;
-    padding: 6px 8px;
-    gap: 6px;
-    border-radius: var(--dsw-radius-md);
-    background: transparent;
-    font-size: 13px;
-    line-height: 20px;
-    cursor: pointer;
-  }
-  .ww-character-sort option:is(:hover, :focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
-  .ww-character-sort option::checkmark { order: 1; margin-inline-start: auto; }
-}
 .ww-characters-scope bdi { font-variant-numeric: tabular-nums; }
 
 .ww-character-list {
