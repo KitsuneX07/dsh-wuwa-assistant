@@ -34,7 +34,7 @@ export interface CombatRecord {
   baseline: CombatSnapshot;
   history: RevisionNote[];
   /** The baseline replaced by the last committed edit. One undo, then it is gone. */
-  undo?: { revision: number; baseline: CombatSnapshot; personalFingerprint: string; note: string };
+  undo?: { revision: number; name?: string; baseline: CombatSnapshot; personalFingerprint: string; note: string };
 }
 
 export function combatDirectory(home?: string): string {

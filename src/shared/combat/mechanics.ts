@@ -13,7 +13,7 @@ import type {
   MechanismScope,
 } from './contracts.ts';
 import { SUPPORTED_EFFECT_KINDS } from './contracts.ts';
-import { DAMAGE_TYPE_BY_ID, ELEMENT_BY_ID } from './units.ts';
+import { damageTypeOf, ELEMENT_BY_ID } from './units.ts';
 
 export const MECHANISM_OPERATION_KINDS = ['damageEffect', 'statModifier', 'attributeConversion'] as const;
 
@@ -115,7 +115,7 @@ export function mechanismScopeMatchesEntry(scope: MechanismScope, entry: DamageE
     const damageId = entry.multiplier.kind === 'rate_lv' ? entry.multiplier.damageId : undefined;
     if (damageId === undefined || !scope.damageIds.includes(damageId)) return false;
   }
-  const type = DAMAGE_TYPE_BY_ID[entry.damageType] ?? null;
+  const type = damageTypeOf(entry) ?? null;
   const element = ELEMENT_BY_ID[entry.element] ?? null;
   if (
     scope.damageTypes !== undefined &&

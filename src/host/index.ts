@@ -5,6 +5,8 @@ import { localCharacters, localConnection, readState } from './development/store
 import { createAccount, issue } from './account.ts';
 import type { Credentials } from './grant.ts';
 import { KuroError } from './kuro.ts';
+import { COMBAT_PATH } from '../shared/combat/editor.ts';
+import { createEditor } from './combat/editor.ts';
 
 export const inject = ['connection', 'credentials'];
 
@@ -115,7 +117,10 @@ export function apply(ctx: HostContext): void {
           const generation = path === DEVELOPMENT_PATH ? lifecycle.signal : source.signal;
           const signal = AbortSignal.any([request.signal, lifecycle.signal, generation]);
           try {
-            const input = await readInput(request, path === DEVELOPMENT_PATH ? MAX_IMPORT_BYTES + 4096 : 8192);
+            const input = await readInput(
+              request,
+              path === DEVELOPMENT_PATH ? MAX_IMPORT_BYTES + 4096 : path === COMBAT_PATH ? 2 * 1024 * 1024 : 8192,
+            );
             signal.throwIfAborted();
             if (busy === generation) throw new KuroError('busy');
             busy = generation;
@@ -137,6 +142,7 @@ export function apply(ctx: HostContext): void {
   }
 
   register(DEVELOPMENT_PATH, development.run);
+  register(COMBAT_PATH, createEditor(ctx.credentials, lifecycle.signal));
   register(API_PATH, async (input, signal) => {
     const state = readState();
     if (state.local) return localConnection(state, input);

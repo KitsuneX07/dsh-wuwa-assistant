@@ -20,8 +20,8 @@ import type {
   StageCondition,
   TimingSource,
 } from './contracts.ts';
-import { COMBAT_PLAN_SCHEMA, COMBAT_PLAN_VERSION } from './contracts.ts';
-import { DAMAGE_TYPE_BY_ID, ELEMENT_BY_ID } from './units.ts';
+import { COMBAT_PLAN_SCHEMA, COMBAT_PLAN_VERSION, effectUnit } from './contracts.ts';
+import { damageTypeOf, ELEMENT_BY_ID } from './units.ts';
 
 export const STANDARD_WINDOW_SECONDS = 120;
 export const STANDARD_ROUND_SECONDS = 30;
@@ -230,6 +230,10 @@ function inspectPlanNodes(
     if (typeof effect.id !== 'string' || effect.id === '') bad('effect id is required', `${at}.id`, 'missing-field');
     if (typeof effect.kind !== 'string') bad('effect kind is required', `${at}.kind`, 'missing-field');
     if (typeof effect.value !== 'number') bad('effect value must be a number', `${at}.value`, 'missing-field');
+    if (typeof effect.kind === 'string' && effect.unit !== effectUnit(effect.kind))
+      bad('invalid effect unit', `${at}.unit`, 'unit-anomaly');
+    if (effect.unit === 'layers' && (!Number.isInteger(effect.value) || Number(effect.value) < 0))
+      bad('layers must be a non-negative integer', `${at}.value`);
     if (!isRecord(effect.scope)) bad('effect scope is required', `${at}.scope`, 'missing-field');
     if (!isRecord(effect.source)) bad('effect source is required', `${at}.source`, 'missing-field');
   };
@@ -831,7 +835,7 @@ function filtersMatch(item: AuthoredHit, effect: PlanEffect): boolean {
     return false;
   }
   if (effect.damageTypes !== undefined && effect.damageTypes.length > 0) {
-    const type = DAMAGE_TYPE_BY_ID[item.hit.damageType];
+    const type = damageTypeOf(item.hit);
     if (type === undefined || !effect.damageTypes.includes(type)) return false;
   }
   if (effect.elements !== undefined && effect.elements.length > 0) {
@@ -920,7 +924,7 @@ function toCombatEffect(effect: PlanEffect, id: string, entryIds: string[]): Com
     ...(effect.label === undefined ? {} : { label: effect.label }),
     kind: effect.kind,
     value: effect.value,
-    unit: 'percent',
+    unit: effect.unit,
     scope: { kind: 'entries', entryIds },
     ...(effect.elements === undefined ? {} : { element: effect.elements }),
     ...(effect.damageTypes === undefined ? {} : { damageType: effect.damageTypes }),

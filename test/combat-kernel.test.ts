@@ -146,7 +146,7 @@ test('example D: life and defence base values use the same formula', () => {
 
 // --- Resistance and defence boundaries -------------------------------------
 
-test('effective resistance 0% and 80% settle; outside that band is unsupported', () => {
+test('resistance uses the linear, high and negative branches at their boundaries', () => {
   const atZero = settleDraft({
     enemies: [enemyWith({ 冷凝: 0 })],
     entries: [entry({ id: 'r0', ownerId: 1001, damageType: 4 })],
@@ -164,10 +164,7 @@ test('effective resistance 0% and 80% settle; outside that band is unsupported',
       enemies: [enemyWith({ 冷凝: resistance })],
       entries: [entry({ id: 'out', ownerId: 1001, damageType: 4 })],
     }).report;
-    assert.equal(only(report).status, 'skipped');
-    assert.ok(only(report).issues.some(item => item.code === 'resistance-out-of-range'));
-    assert.equal(report.totals.expected, 0);
-    assert.equal(report.completeness, 'partial');
+    assert.ok(Math.abs((only(report).zones?.resistance ?? 0) - 1 / (5 * (resistance / 100 + 0.2))) < 1e-12);
   }
 
   const negative = settleDraft({
@@ -175,10 +172,10 @@ test('effective resistance 0% and 80% settle; outside that band is unsupported',
     effects: [effect({ id: 'shred', kind: 'resistanceReduction', value: 5 })],
     entries: [entry({ id: 'neg', ownerId: 1001, damageType: 4 })],
   }).report;
-  assert.ok(only(negative).issues.some(item => item.code === 'resistance-out-of-range'));
+  assert.equal(only(negative).zones?.resistance, 1.025);
 });
 
-test('a single defence reduction is applied; two reductions are rejected, not summed', () => {
+test('two defense reductions stack additively before penetration', () => {
   const base = 1520 / (1520 + 1512);
   const reduced = settleDraft({
     effects: [effect({ id: 'defdown', kind: 'defenseReduction', value: 20 })],
@@ -195,8 +192,92 @@ test('a single defence reduction is applied; two reductions are rejected, not su
     ],
     entries: [entry({ id: 'two', ownerId: 1001, damageType: 4 })],
   }).report;
-  assert.equal(only(two).status, 'skipped');
-  assert.ok(only(two).issues.some(item => item.code === 'duplicate-defense-reduction'));
+  assert.equal(only(two).zones?.defense, only(reduced).zones?.defense);
+});
+
+// Captured from AFYG CoconutCore cda06c0 with panel crit disabled to isolate the multiplier chain.
+test('AFYG ordinary, status and tune damage match the reference zones and pre-crit products', () => {
+  const common = { ownerId: 1001, damageType: 4, canCrit: false };
+  const { report } = settleDraft({
+    enemies: [{ ...enemyWith({ 冷凝: 20 }, 100), dmgReduction: 20, tuneCoefficient: 10027.001 }],
+    entries: [
+      entry({ ...common, id: 'direct' }),
+      entry({ ...common, id: 'status', formula: 'effect', multiplier: { kind: 'manual', percent: 54.39 } }),
+      entry({ ...common, id: 'response', formula: 'tune', multiplier: { kind: 'manual', percent: 1600 } }),
+    ],
+    effects: [
+      ...Object.entries({
+        damageAmplify: 15,
+        vulnerability: 12,
+        damageReductionPenetration: -5,
+        resistancePenetration: 10,
+        resistanceReduction: 30,
+        defenseReduction: 20,
+        ignoreDefense: 30,
+        finalMultiplier: 10,
+        specialBonus: 20,
+        specialMultiplier: 50,
+      }).map(([kind, value]) => effect({ kind, id: kind, value })),
+      effect({ id: 'boost', kind: 'tuneBreakBoost', unit: 'points', value: 50 }),
+      effect({ id: 'strain', kind: 'tuneStrainLayer', unit: 'layers', value: 2 }),
+      effect({ id: 'unison', kind: 'unisonBoonLayer', unit: 'layers', value: 3 }),
+    ],
+  });
+  assert.deepEqual(
+    report.entries.map(r => r.perHit?.nonCrit),
+    [6356, 5603, 449891],
+  );
+  const expected = [6356.288598630574, 5602.881450028185, 449890.67389240494];
+  for (const [i, r] of report.entries.entries()) {
+    assert.ok(r.zones && r.perHit);
+    assert.ok(Math.abs(r.perHit.raw - expected[i]) < 1e-8);
+    for (const [key, value] of Object.entries({
+      damageBonus: i ? 1 : 1.7,
+      amplify: 1.15,
+      vulnerability: 0.97,
+      resistance: 1.1,
+      defense: 0.630307855626327,
+      tuneStrain: 1.12,
+      tuneBreak: i ? 1.5 : 1,
+      unison: 1.09,
+      finalMultiplier: 1.1,
+      specialMultiplier: 1.8,
+    }))
+      assert.ok(Math.abs(r.zones[key as keyof typeof r.zones] - value) < 1e-12, key);
+  }
+});
+
+test('coefficient hits use independent crit and skip bonus even when the owner has crit and element stats', () => {
+  const common = { ownerId: 1001, damageType: 4, formula: 'effect' as const };
+  const { report } = settleDraft({
+    entries: [entry({ ...common, id: 'one' }), entry({ ...common, id: 'two', canCrit: false })],
+    effects: [
+      effect({ id: 'rate', kind: 'critRateBonus', value: 100 }),
+      effect({ id: 'crit', kind: 'critDamageBonus', value: 100 }),
+      effect({ id: 'bonus', kind: 'damageBonus', value: 50 }),
+      effect({ id: 's1', kind: 'specialMultiplier', value: 10 }),
+      effect({ id: 's2', kind: 'specialMultiplier', value: 20 }),
+    ],
+  });
+  const [one, two] = report.entries;
+  assert.equal(one.zones?.specialMultiplier, 1.32);
+  assert.equal(one.zones?.damageBonus, 1);
+  assert.equal(one.effects.find(e => e.effectId === 'bonus')?.applied, false);
+  assert.equal(one.perHit?.expected, Math.round(((3674 * 0.9 * 1520) / 3032) * 1.32 * 2));
+  assert.equal(two.perHit?.expected, one.perHit?.nonCrit);
+});
+
+test('legacy unsupported inputs remain partial and new snapshots require explicit custom tune coefficients', () => {
+  const { snapshot } = settleDraft({
+    enemies: [enemyWith({ 冷凝: 100 })],
+    entries: [entry({ id: 'high', ownerId: 1001, damageType: 4 })],
+  });
+  snapshot.kernel.version = '0.3.0';
+  assert.ok(only(settle(snapshot)).issues.some(i => i.code === 'resistance-out-of-range'));
+  const missing = settleDraft({
+    entries: [entry({ id: 'tune', ownerId: 1001, formula: 'tune', damageType: 4 })],
+  }).report;
+  assert.ok(only(missing).issues.some(i => i.path.endsWith('.tuneCoefficient')));
 });
 
 // --- Crit and rounding ------------------------------------------------------
@@ -307,13 +388,7 @@ test('missing enemy resistance or base stat is a located missing input', () => {
 });
 
 test('unsupported effect kinds that reach an entry stop it instead of being ignored', () => {
-  for (const kind of [
-    'resistancePenetration',
-    'ignoreDefense',
-    'finalMultiplier',
-    'specialMultiplier',
-    'effectDamage',
-  ]) {
+  for (const kind of ['flatDamage', 'effectDamage']) {
     const report = settleDraft({
       effects: [effect({ id: `unsupported-${kind}`, kind, value: 10 })],
       entries: [entry({ id: 'unsupported-entry', ownerId: 1001, damageType: 4 })],

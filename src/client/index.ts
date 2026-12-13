@@ -4,6 +4,8 @@ import { CHARACTERS_TAB_ID, CHARACTERS_TAB_KIND, createCharacters } from './char
 import { createConnection } from './connection.ts';
 import { disposeImageCache } from './image-cache.ts';
 import { createPane } from './pane.tsx';
+import { COMBAT_TAB } from '../shared/combat/editor.ts';
+import { createCombatPanel } from './combat/panel.tsx';
 import { createPortraitIndex } from './portrait-index.ts';
 import { words } from './locales.ts';
 import type { Translate } from './locales.ts';
@@ -77,6 +79,7 @@ window.__ModuleLoader__.load({
         const characters = createCharacters(connection);
         const portraits = createPortraitIndex();
         const CharacterList = createCharacterList(React, characters, theme, portraits);
+        const CombatPanel = createCombatPanel(React, portraits, connection);
         ctx.effect(() => theme.dispose);
         ctx.effect(() => connection.dispose);
         ctx.effect(() => characters.dispose);
@@ -114,6 +117,13 @@ window.__ModuleLoader__.load({
           ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: CHARACTERS_TAB_ID, locale: namespace }, () =>
             t('charactersTitle'),
           ),
+        );
+        const combatId = '@kitsunex07/dsh-wuwa-assistant/combat';
+        const combatTitle = () => t('combatTitle');
+        ctx.effect(() => ctx.sidebarRightTabs.register({ id: combatId, kind: COMBAT_TAB, title: combatTitle }));
+        ctx.slots.inject(slot, () => ctx.slots.register({ name: slot, key: combatId, locale: namespace }, CombatPanel));
+        ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+          ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: combatId, locale: namespace }, combatTitle),
         );
         ctx.slots.inject(shellSlot, () => ctx.slots.register({ name: shellSlot, id: namespace }, ShellWallpaper));
         ctx.slots.inject(settingsSlot, () =>

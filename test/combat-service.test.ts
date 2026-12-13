@@ -12,6 +12,8 @@ import { combatDirectory, parseRecord, withRoleLock } from '../src/host/combat/r
 import { createCombatService, roleKeyFor } from '../src/host/combat/service.ts';
 import type { CombatRole } from '../src/host/combat/service.ts';
 import { combatTool } from '../src/host/tools/combat.ts';
+import { createEditor } from '../src/host/combat/editor.ts';
+import type { CombatDraft, EditorState, Library } from '../src/shared/combat/editor.ts';
 import { toolText } from '../src/host/tools/common.ts';
 import type { Character } from '../src/shared/protocol.ts';
 import type { PlanHit } from '../src/shared/combat/contracts.ts';
@@ -50,6 +52,14 @@ function character(attack = '2000'): Character {
       mainStats: [{ name: '攻击', value: '400' }],
     },
   };
+}
+
+const team = [1205, 1102, 1301];
+function teamRows(first: Character, updatedAt: number) {
+  return team.map((id, i) => {
+    const name = ['长离', '散华', '卡卡罗'][i];
+    return { id, name, character: i === 0 ? first : { ...character(), id, name }, updatedAt };
+  });
 }
 
 const nanoka: NanokaLookup = {
@@ -117,14 +127,14 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
   const combatRole: CombatRole = {
     roleKey: roleKeyFor(['me', 'a', '1']),
     roleName: '玩家',
-    rows: [{ id: 1205, name: '长离', character: character(), updatedAt: 1_000 }],
+    rows: teamRows(character(), 1_000),
     rosterAt: new Date(1_000).toISOString(),
   };
   const service = createCombatService({ home, nanoka, now: () => new Date('2026-06-01T00:00:00.000Z') });
   const created = service.create(combatRole, {
     id: 'rotation',
     name: '四轮',
-    characters: ['长离'],
+    characters: ['长离', 1102, 1301],
     hits: [
       {
         id: 'skill',
@@ -228,7 +238,7 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
   assert.equal(batchUndo.ok && batchUndo.value.windowSeconds, 120);
   assert.equal(batchUndo.ok && batchUndo.value.rounds[3]?.dps, roundDamage / 30);
 
-  combatRole.rows = [{ id: 1205, name: '长离', character: character('3000'), updatedAt: 2_000 }];
+  combatRole.rows = teamRows(character('3000'), 2_000);
   const staleData = service.refresh(combatRole, 'rotation', 1, false);
   assert.equal(staleData.ok, true);
   if (staleData.ok) assert.match(staleData.notices.join(' '), /changed|过期|confirm|updated/i);
@@ -246,7 +256,7 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
   assert.equal(copy.ok && copy.value.revision, 1);
   const other = service.create(combatRole, {
     id: 'other',
-    characters: [1205],
+    characters: team,
     hits: [
       { id: 'skill', skillType: '共鸣技能', multiplierPercent: 100, element: 2, damageType: 4, hits: 3, canCrit: true },
     ],
@@ -337,11 +347,17 @@ function harness(options?: { rate?: number[] }) {
         data: {
           id: 1205,
           stats: { '0': { '90': { life: 10000, atk: 300, def: 400 } } },
-          skill: {
-            damage: [
-              { id: '9001', element: 2, type: 4, related_property: '攻击', rate_lv: options?.rate ?? [10000, 20000] },
-              { id: '9002', element: 2, type: 1, related_property: '攻击', rate_lv: [5000] },
-            ],
+          skill_trees: {
+            '2': {
+              skill: {
+                type: '共鸣技能',
+                name: '斩',
+                damage: {
+                  '9001': { element: 2, type: 4, related_property: '攻击', rate_lv: options?.rate ?? [10000, 20000] },
+                  '9002': { element: 2, type: 1, related_property: '攻击', rate_lv: [5000] },
+                },
+              },
+            },
           },
         },
       };
@@ -368,7 +384,7 @@ function harness(options?: { rate?: number[] }) {
   const role: CombatRole = {
     roleKey: roleKeyFor(['tests', 'a', '1']),
     roleName: '玩家',
-    rows: [{ id: 1205, name: '长离', character: character(), updatedAt: 1 }],
+    rows: teamRows(character(), 1),
     rosterAt: new Date(1).toISOString(),
   };
   const service = createCombatService({ home, nanoka: lookup, now: () => new Date('2026-06-01T00:00:00.000Z') });
@@ -379,12 +395,12 @@ test('same window with different hit counts reports the window gain and the cast
   const { home, role, service } = harness();
   const once = service.create(role, {
     id: 'once',
-    characters: [1205],
+    characters: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   const twice = service.create(role, {
     id: 'twice',
-    characters: [1205],
+    characters: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 2, canCrit: true }],
   });
   assert.equal(once.ok && twice.ok, true);
@@ -410,7 +426,7 @@ test('a different enemy or a different window does not get a gain', () => {
   const { home, role, service } = harness();
   service.create(role, {
     id: 'base',
-    characters: [1205],
+    characters: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   service.saveAs(role, 'base', 'enemy');
@@ -418,10 +434,12 @@ test('a different enemy or a different window does not get a gain', () => {
   const enemy = service.batch(role, 'enemy', 1, [
     {
       op: 'set-enemy',
-      enemy: { id: 'boss', level: 100, resistance: { 热熔: 20 } },
+      enemy: { id: 'boss', level: 90, resistance: { 热熔: 10 } },
     },
   ]);
   assert.equal(enemy.ok, true, enemy.ok ? '' : enemy.issues.map(item => item.detail).join('; '));
+  const updated = service.read(role, 'enemy');
+  assert.ok(updated.ok && !updated.value.assumptions.some(item => item.id === 'default-enemy'));
   const byEnemy = service.compare(role, 'base', 'enemy');
   assert.equal(byEnemy.ok && byEnemy.value.conclusion, 'not-comparable');
   assert.equal(byEnemy.ok && byEnemy.value.reason, 'enemy-differs');
@@ -438,7 +456,8 @@ test('confirmed refresh keeps the rotation and undo restores the old fingerprint
   const { home, lookup, role, service } = harness();
   const created = service.create(role, {
     id: 'skill',
-    characters: [1205],
+    characters: team,
+    enemy: { id: 'enemy', level: 90, resistance: { 热熔: 10 } },
     hits: [{ id: 'skill', damageId: '9001', skillType: '共鸣技能', skillName: '斩', hits: 1, canCrit: true }],
   });
   assert.equal(created.ok, true, created.ok ? '' : created.issues.map(item => item.detail).join('; '));
@@ -452,7 +471,7 @@ test('confirmed refresh keeps the rotation and undo restores the old fingerprint
   if (!before.ok) return;
   const next = character();
   next.skills = [{ type: '共鸣技能', name: '斩', level: 2 }];
-  role.rows = [{ id: 1205, name: '长离', character: next, updatedAt: 2 }];
+  role.rows = teamRows(next, 2);
   const stale = service.refresh(role, 'skill', before.value.revision, false);
   assert.equal(stale.ok, true);
   if (stale.ok) assert.equal(stale.value.personalStale, true);
@@ -462,6 +481,9 @@ test('confirmed refresh keeps the rotation and undo restores the old fingerprint
   assert.equal(refreshed.ok, true);
   if (!refreshed.ok || !confirmed.ok) return;
   assert.equal(refreshed.value.personalStale, false);
+  const editor = service.editor(role, { action: 'open', id: 'skill' });
+  assert.ok(editor.ok);
+  assert.deepEqual(editor.value.snapshot.enemies, [{ id: 'enemy', level: 90, resistance: { 热熔: 10 } }]);
   assert.ok(refreshed.value.expected > before.value.expected);
   const outline = service.read(role, 'skill');
   assert.equal(outline.ok && outline.value.rounds[1]?.steps.some(step => step.hits.length > 0), true);
@@ -472,7 +494,7 @@ test('confirmed refresh keeps the rotation and undo restores the old fingerprint
   assert.equal(undone.value.expected, before.value.expected);
   assert.equal(undone.value.personalStale, true);
   const file = parseRecord(readFileSync(join(combatDirectory(home), role.roleKey, 'skill.json'), 'utf8'));
-  assert.equal(file.personalFingerprint === personalFingerprint(role.rows, [1205]), false);
+  assert.equal(file.personalFingerprint === personalFingerprint(role.rows, team), false);
   assert.ok(file.history.some(item => item.baseline.plan?.rounds[1]?.label === '自定义'));
   assert.equal(file.baseline.conditions.includes('站场'), true);
   const reopened = createCombatService({ home, nanoka: lookup }).calculate(role, 'skill');
@@ -485,7 +507,7 @@ test('illegal batch input is rejected with a path and does not change the plan',
   const { home, role, service } = harness();
   service.create(role, {
     id: 'batch',
-    characters: [1205],
+    characters: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   const bogus = service.batch(role, 'batch', 1, [{ op: 'bogus' }]);
@@ -517,7 +539,7 @@ test('illegal batch input is rejected with a path and does not change the plan',
 
 test('omitted hits stay uncounted and a same-version sonata tier is frozen', () => {
   const { home, role, service, lookup } = harness();
-  const missing = service.create(role, { id: 'empty', characters: [1205] });
+  const missing = service.create(role, { id: 'empty', characters: team });
   assert.equal(missing.ok, false);
   if (!missing.ok) {
     assert.match(missing.issues.map(item => item.detail).join(' '), /alternate branches/);
@@ -544,10 +566,10 @@ test('omitted hits stay uncounted and a same-version sonata tier is frozen', () 
       subStats: [],
     })),
   };
-  role.rows = [{ id: 1205, name: '长离', character: equipped, updatedAt: 1 }];
+  role.rows = teamRows(equipped, 1);
   const created = service.create(role, {
     id: 'set',
-    characters: [1205],
+    characters: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   assert.equal(created.ok, true, created.ok ? '' : created.notices.join('; '));
@@ -570,7 +592,7 @@ test('omitted hits stay uncounted and a same-version sonata tier is frozen', () 
   });
   const rejected = mixed.create(role, {
     id: 'mixed',
-    characters: [1205],
+    characters: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   assert.equal(rejected.ok, true);
@@ -603,7 +625,7 @@ test('a parsed weapon passive can report a fixed-rotation gain', () => {
   });
   const created = plans.create(role, {
     id: 'weapon',
-    characters: [1205],
+    characters: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   assert.equal(created.ok, true, created.ok ? '' : created.notices.join('; '));
@@ -625,6 +647,157 @@ test('a parsed weapon passive can report a fixed-rotation gain', () => {
   rmSync(home, { recursive: true, force: true });
 });
 
+test('Web and Agent share three-member plans, trial offers and revision protection', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-editor-'));
+  const original = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  const controller = new AbortController();
+  const { signal } = controller;
+  t.after(() => {
+    controller.abort();
+    if (original === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = original;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const role = { id: 'a/1', serverId: 'a', roleId: '1', roleName: 'test' };
+  const grant: Grant = { token: 'test', deviceId: 'test', roles: [role], selected: role.id, account: { id: 'test' } };
+  const rows = teamRows(character(), 1000);
+  saveSnapshot(
+    grant,
+    role,
+    {
+      roster: rows.map(({ id, name }) => ({ id, name, error: { code: 'not-loaded' as const } })),
+      order: team,
+      characters: rows.map(row => row.character),
+      failures: [],
+    },
+    1000,
+  );
+  const credentials = {
+    async readRecord() {
+      return { kind: 'grant' as const, payload: grant };
+    },
+    async modifyRecord() {
+      throw Error('mutation');
+    },
+    async deleteRecord() {
+      throw Error('mutation');
+    },
+  };
+  const editor = createEditor(credentials, signal);
+  const tool = combatTool(credentials, text, { home });
+  async function library() {
+    const result = await editor({ action: 'library' }, signal);
+    assert.ok(result.ok);
+    return result.value as Library;
+  }
+  const { roleKey } = await library();
+  const call = async (payload: Record<string, unknown>) => {
+    const v = await editor({ roleKey, ...payload }, signal);
+    assert.ok(v.ok, JSON.stringify(v.ok ? [] : v.issues));
+    return v.value as EditorState;
+  };
+  for (const members of [[1205], [1205, 1102], [1205, 1102, 1205], [...team, 1102]])
+    assert.equal((await editor({ roleKey, action: 'prepare', team: members }, signal)).ok, false);
+  await assert.rejects(tool.execute({ action: 'create', characters: [1205, 1102] }, { signal }));
+  const coefficientPlan = await tool.execute(
+    {
+      action: 'create',
+      planId: 'coefficients',
+      characters: team,
+      hits: [
+        { id: 'break', formula: 'tune' },
+        { id: 'status', status: { name: 'electro', layers: 2, burstLayers: 1 } },
+      ],
+      effects: [
+        {
+          id: 'unison',
+          kind: 'unisonBoonLayer',
+          unit: 'layers',
+          value: 2,
+          scope: { kind: 'global' },
+          source: { kind: 'manual' },
+          damageTypes: ['tune'],
+        },
+      ],
+    },
+    { signal },
+  );
+  assert.ok(coefficientPlan.ok);
+  const coefficients = await call({ action: 'open', id: 'coefficients' });
+  const [execution, status] = coefficients.report.entries;
+  assert.equal(execution.element, 'physical');
+  assert.equal(execution.baseValue, 10027.001);
+  assert.equal(execution.multiplierPercent, 1600);
+  assert.equal(execution.zones?.unison, 1.06);
+  assert.equal(status.element, '导电');
+  assert.equal(status.multiplierPercent, 140.65);
+  assert.equal(status.zones?.unison, 1);
+  assert.equal(status.perHit?.crit, null);
+  const invalid = await tool.execute(
+    {
+      action: 'create',
+      planId: 'out-of-range',
+      characters: team,
+      hits: [{ id: 'status', status: { name: 'aero', layers: 13 } }],
+    },
+    { signal },
+  );
+  assert.equal(invalid.ok, false);
+  const blank = await call({ action: 'prepare', team });
+  const plan = blank.snapshot.plan;
+  assert.ok(plan);
+  assert.equal(plan.team.length, 3);
+  assert.equal(plan.timing.windowSeconds, 120);
+  const [enemy] = blank.snapshot.enemies;
+  assert.equal(enemy.level, 100);
+  assert.deepEqual(enemy.resistance, { 冷凝: 20, 热熔: 20, 导电: 20, 气动: 20, 衍射: 20, 湮灭: 20, physical: 20 });
+  plan.templates[0].steps = [{ kind: 'combo', id: 'cast', hits: [hit(100)] }];
+  const draft: CombatDraft = { team, plan, name: 'sample', edits: [], trials: [] };
+  const saved = await call({ action: 'save', draft });
+  const planId = saved.id;
+  assert.ok(planId);
+  const base = saved.report.totals.expected;
+  assert.ok(base > 0);
+  const agent = await tool.execute({ action: 'calculate', planId }, { signal });
+  assert.ok(agent.summary && typeof agent.summary === 'object' && 'expected' in agent.summary);
+  assert.equal(agent.summary.expected, base);
+  const trial = await tool.execute({ action: 'trial', planId, trial: { character: 1205, chains: 3 } }, { signal });
+  assert.ok(trial.ok);
+  const offer = (await library()).trial;
+  assert.equal(offer?.id, planId);
+  const local = { ...draft, id: planId, revision: 1, trials: [{ character: 1205, chains: 3 }] };
+  const preview = await call({ action: 'preview', draft: local });
+  assert.equal(preview.snapshot.characters[0].chains, 3);
+  assert.equal((await call({ action: 'open', id: planId })).snapshot.characters[0].chains, 0);
+  const webDraft = structuredClone({ ...draft, id: planId, revision: 1 });
+  const third = webDraft.plan.rounds[2];
+  delete third.templateId;
+  third.steps = [{ kind: 'combo', id: 'cast', hits: [hit(200)] }];
+  const web = await call({ action: 'preview', draft: webDraft });
+  const edited = await tool.execute(
+    {
+      action: 'round',
+      planId,
+      revision: 1,
+      round: { roundId: 'round-3', steps: third.steps },
+    },
+    { signal },
+  );
+  assert.ok(edited.ok);
+  const conflict = await editor({ roleKey, action: 'save', draft: local }, signal);
+  assert.equal(!conflict.ok && conflict.code, 'stale-revision');
+  const latest = await call({ action: 'open', id: planId });
+  assert.equal(latest.report.totals.expected, web.report.totals.expected);
+  assert.equal(latest.report.turns[1].summary.expected, base / 2);
+  assert.ok(latest.report.turns[2].summary.expected > base / 2);
+  const restored = await call({ action: 'undo', id: planId, revision: 2 });
+  assert.equal(restored.report.totals.expected, base);
+  const copy = await call({ action: 'copy', draft: { ...local, revision: 3 } });
+  assert.notEqual(copy.id, planId);
+  assert.equal(copy.snapshot.characters[0].chains, 3);
+  assert.equal((await call({ action: 'open', id: planId })).revision, 3);
+});
 test('a role lock keeps two writers from committing the same revision', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'wuwa-lock-'));
   const key = roleKeyFor(['lock']);

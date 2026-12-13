@@ -15,8 +15,10 @@ import type {
   RebuildInput,
   WeaponBuildInput,
 } from '../../shared/combat/contracts.ts';
+import { BOSS_TUNE_COEFFICIENT, isCoefficientFormula } from '../../shared/combat/contracts.ts';
 import { standardFourRoundPlan } from '../../shared/combat/plan.ts';
 import type { CompactHit } from '../../shared/combat/service.ts';
+import { statusRate } from '../../shared/combat/status.ts';
 import { ELEMENT_BY_ID, ELEMENTS } from '../../shared/combat/units.ts';
 import type { Element } from '../../shared/combat/units.ts';
 import {
@@ -49,6 +51,7 @@ export interface AssembleInput {
   rows: SavedRow[];
   characters: (number | string)[];
   hits?: CompactHit[];
+  effects?: import('../../shared/combat/contracts.ts').PlanEffect[];
   enemy?: EnemyState;
   resistance?: number;
   enemyLevel?: number;
@@ -103,7 +106,7 @@ export function personalFingerprint(rows: SavedRow[], ids: number[]): string {
   return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
-export function assemblePlan(input: AssembleInput): AssembledPlan {
+export function assemblePlan(input: AssembleInput, allowDraft = false): AssembledPlan {
   const notices: string[] = [];
   const lang = input.lang ?? 'zh';
   const selected: Character[] = [];
@@ -122,9 +125,9 @@ export function assemblePlan(input: AssembleInput): AssembledPlan {
     }
     selected.push(row.character);
   }
-  if (selected.length === 0 || selected.length > 3) {
+  if (selected.length !== 3 || new Set(selected.map(item => item.id)).size !== 3) {
     return {
-      result: { ok: false, issues: [issue('invalid-value', 'characters', 'choose 1 to 3 saved resonators')] },
+      result: { ok: false, issues: [issue('invalid-value', 'characters', 'choose three distinct saved resonators')] },
       notices,
       characterIds: [],
       gameData: { kind: 'nanoka', version: input.version ?? 'unversioned', lang },
@@ -188,7 +191,9 @@ export function assemblePlan(input: AssembleInput): AssembledPlan {
   const levels = new Map(selected.map(character => [character.id, character]));
   const hits = input.hits?.length
     ? hitsFromCaller(input.hits, characters, seeds, levels, gameData, notices)
-    : missingHits(characters, seeds, notices);
+    : allowDraft
+      ? { ok: true as const, hits: [] }
+      : missingHits(characters, seeds, notices);
   if (!hits.ok) {
     return {
       result: { ok: false, issues: hits.issues },
@@ -197,14 +202,11 @@ export function assemblePlan(input: AssembleInput): AssembledPlan {
       gameData,
     };
   }
-  const enemy = input.enemy ?? defaultEnemy(input.enemyLevel ?? 90, input.resistance ?? 10);
-  if (input.enemy === undefined) {
-    notices.push(
-      input.resistance === undefined
-        ? 'enemy level and resistance were not supplied; assumed level 90 and 10% on every element'
-        : 'enemy level was not supplied; assumed level 90',
-    );
-  }
+  const level = input.enemyLevel ?? 100;
+  const resistance = input.resistance ?? 20;
+  const enemy = input.enemy ?? defaultEnemy(level, resistance);
+  const assumedEnemy = input.enemy === undefined && (input.enemyLevel === undefined || input.resistance === undefined);
+  if (assumedEnemy) notices.push(`assumed enemy settings: level ${level}, ${resistance}% resistance on every element`);
   const source = input.source ?? 'stated';
   const plan = standardFourRoundPlan({
     ...(input.planId === undefined ? {} : { id: input.planId }),
@@ -222,15 +224,16 @@ export function assemblePlan(input: AssembleInput): AssembledPlan {
         id: 'declared-timing',
         text: '120 秒窗口和每轮 30 秒来自调用方声明，不是按键或动画推算。',
       },
-      ...(input.enemy === undefined
+      ...(assumedEnemy
         ? [
             {
               id: 'default-enemy',
-              text: `敌人未提供，按 ${input.enemyLevel ?? 90} 级、全元素 ${input.resistance ?? 10}% 抗性假设。`,
+              text: `敌人条件按 ${level} 级、全元素 ${resistance}% 抗性计算。`,
             },
           ]
         : []),
     ],
+    effects: input.effects,
     enemyIds: [enemy.id],
   });
   const draft: SnapshotDraft = {
@@ -369,6 +372,16 @@ function readSeeds(data: unknown): Seed[] {
   const root = asRecord(data);
   if (!root) return [];
   const groups: { type: string; name?: string; damage: unknown }[] = [];
+  for (const node of Object.values(asRecord(root.skill_trees) ?? {})) {
+    const detail = asRecord(asRecord(node)?.skill);
+    const damage = asRecord(detail?.damage);
+    if (!detail || !damage || typeof detail.type !== 'string') continue;
+    groups.push({
+      type: detail.type,
+      name: typeof detail.name === 'string' ? detail.name : undefined,
+      damage: Object.entries(damage).map(([id, values]) => ({ ...asRecord(values), id })),
+    });
+  }
   const skill = asRecord(root.skill);
   if (skill && Array.isArray(skill.damage)) groups.push({ type: '技能', damage: skill.damage });
   for (const key of ['skills', 'skill']) {
@@ -407,6 +420,29 @@ function readSeeds(data: unknown): Seed[] {
     }
   }
   return seeds;
+}
+
+export function availableHits(snapshot: CombatSnapshot, rows: SavedRow[], lookup: NanokaLookup) {
+  const result: PlanHit[] = [];
+  const data = snapshot.provenance.gameData;
+  const levels = new Map<number, Character>();
+  for (const row of rows) if (row.character) levels.set(row.id, row.character);
+  for (const member of snapshot.characters) {
+    const cache = boundHit(lookup.character(member.id), 'character', member.id, data.lang, data.version).hit;
+    if (!cache) continue;
+    for (const seed of readSeeds(cache.data)) {
+      const option = hitsFromCaller(
+        [{ id: seed.id, ownerId: member.id, damageId: seed.id, hits: 1, canCrit: true }],
+        snapshot.characters,
+        new Map([[member.id, [seed]]]),
+        levels,
+        data,
+        [],
+      );
+      if (option.ok) result.push(...option.hits);
+    }
+  }
+  return result;
 }
 
 function missingHits(
@@ -502,7 +538,35 @@ function hitsFromCaller(
   }
   const hits: PlanHit[] = [];
   const seen = new Set<string>();
-  for (const hit of compact) {
+  for (const input of compact) {
+    let hit = input;
+    if (input.status !== undefined) {
+      const rate = input.status && statusRate(input.status);
+      if (
+        !rate ||
+        input.damageId !== undefined ||
+        input.multiplierPercent !== undefined ||
+        (input.formula !== undefined && input.formula !== 'effect')
+      )
+        return {
+          ok: false,
+          issues: [
+            issue('invalid-value', `hits.${input.id}.status`, 'invalid status layers or conflicting multiplier'),
+          ],
+        };
+      hit = {
+        ...input,
+        ...rate,
+        formula: 'effect',
+        skillName: input.skillName ?? `${input.status.name} ×${input.status.layers}`,
+      };
+    } else if (
+      input.formula === 'tune' &&
+      input.damageId === undefined &&
+      (input.element === undefined || input.element === 0)
+    ) {
+      hit = { ...input, element: 0, multiplierPercent: input.multiplierPercent ?? 1600 };
+    }
     if (!hit.id || seen.has(hit.id))
       return { ok: false, issues: [issue('duplicate-id', 'hits', 'hit ids must be unique')] };
     seen.add(hit.id);
@@ -522,7 +586,8 @@ function hitsFromCaller(
         issues: [issue('missing-input', `hits.${hit.id}`, 'supply multiplierPercent or a cached damageId')],
       };
     }
-    if (hit.canCrit === undefined) notices.push(`hit ${hit.id} can crit because no flag was supplied`);
+    const canCrit = hit.canCrit ?? !isCoefficientFormula(hit.formula);
+    if (hit.canCrit === undefined) notices.push(`hit ${hit.id} defaults to canCrit=${canCrit}`);
     if (hit.hits === undefined) notices.push(`hit ${hit.id} is counted once because no hit count was supplied`);
     const skillLevel = skillLevelOf(
       levels.get(character.id),
@@ -541,7 +606,7 @@ function hitsFromCaller(
         },
         skillLevel,
         hits: hit.hits ?? 1,
-        canCrit: hit.canCrit ?? true,
+        canCrit,
         ...(hit.formula === undefined ? {} : { formula: hit.formula }),
         ...(hit.baseStat === undefined ? {} : { baseStat: hit.baseStat }),
         gameData,
@@ -553,7 +618,8 @@ function hitsFromCaller(
       hits.push(planHit);
       continue;
     }
-    if (hit.element === undefined || hit.damageType === undefined || hit.multiplierPercent === undefined) {
+    const damageType = isCoefficientFormula(hit.formula) ? 0 : hit.damageType;
+    if (hit.element === undefined || damageType === undefined || hit.multiplierPercent === undefined) {
       return {
         ok: false,
         issues: [
@@ -565,17 +631,25 @@ function hitsFromCaller(
       id: hit.id,
       ownerId: character.id,
       skill: {
-        type: hit.skillType ?? '技能',
+        type:
+          hit.skillType ??
+          (hit.formula === 'effect'
+            ? '效应伤害'
+            : hit.formula === 'tune'
+              ? hit.element === 0
+                ? '谐度破坏'
+                : '偏谐响应'
+              : '技能'),
         ...(hit.skillName === undefined ? {} : { name: hit.skillName }),
         ...(hit.skillId === undefined ? {} : { id: hit.skillId }),
       },
       formula: hit.formula ?? 'direct',
       element: hit.element,
-      damageType: hit.damageType,
+      damageType,
       baseStat: hit.baseStat ?? 'atk',
       multiplier: { kind: 'manual', percent: hit.multiplierPercent },
       hits: hit.hits ?? 1,
-      canCrit: hit.canCrit ?? true,
+      canCrit,
       source: { kind: 'manual', note: 'caller-supplied hit', version: gameData.version, lang: gameData.lang },
     });
   }
@@ -618,6 +692,7 @@ function entryToHit(entry: {
 }
 
 function cloneSteps(prefix: string, hits: PlanHit[]): PlanStep[] {
+  if (!hits.length) return [];
   return [
     {
       id: `${prefix}-cast`,
@@ -631,6 +706,7 @@ function defaultEnemy(level: number, resistance: number): EnemyState {
   return {
     id: 'enemy',
     label: `level ${level}`,
+    tuneCoefficient: BOSS_TUNE_COEFFICIENT,
     level,
     resistance: {
       冷凝: resistance,
@@ -639,6 +715,7 @@ function defaultEnemy(level: number, resistance: number): EnemyState {
       气动: resistance,
       衍射: resistance,
       湮灭: resistance,
+      physical: resistance,
     },
   };
 }

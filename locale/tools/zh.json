@@ -28,8 +28,8 @@
   "combatAction": "list 列出方案，read 读大纲，create 从已保存练度创建四轮方案，save-as 另存，calculate 计算摘要，detail 查询一条命中的乘区、来源和缺口，rules 发现规则与参数，round 只改一轮，batch 原子批量修改，review 复核候选，candidate 添加未生效候选，trial 临时试算，compare 对比两个已保存方案，undo 撤销上一次提交，refresh 查看或确认更新练度。",
   "combatPlan": "方案 id。create 可省略，省略时自动生成。",
   "combatRevision": "上次读到的修订号。写入、撤销和 confirm 刷新时必填，与当前修订不一致时拒绝。",
-  "combatCharacters": "create 必填。1 到 3 名已保存共鸣者的中文全名或数字 ID。",
-  "combatHits": "create 需要显式 hits。Nanoka 伤害行是互斥分支，不会默认各算一次；省略时返回有界候选和 damageId。手动命中要有 element、damageType 和 multiplierPercent，并写明次数。",
+  "combatCharacters": "create 必填。固定 3 名不同的已保存共鸣者，填写中文全名或数字 ID。",
+  "combatHits": "create 需要显式 hits。Nanoka 伤害行是互斥分支，不会默认各算一次；省略时返回有界候选和 damageId。手动命中填写 id、element、damageType、multiplierPercent 和 hits。效应可传 status {name: spectro/aero/glacio/fusion/electro, layers, burstLayers?}（爆发仅电磁），或 formula=effect 配 element、multiplierPercent。formula=tune 默认物理处决 1600%，偏谐响应另填 element 和 multiplierPercent。",
   "combatRound": "round 与临时改轮时使用。示例：{\"roundId\":\"round-3\",\"label\":\"爆发\"}。只改指定轮。read 会给出每轮步骤和 entryId，detail 用 round-3::cycle-skill 这种 id。",
   "combatEdits": "batch 必填，1 到 16 个操作，全部成功才保存。示例：{\"op\":\"set-timing\",\"windowSeconds\":90,\"windowSource\":\"stated\"} 或 {\"op\":\"round\",\"roundId\":\"round-3\",\"label\":\"爆发\"}。op 只能是 round、set-parameter、select-entries、add-mechanism、remove-mechanism、review、set-conditions、set-timing、set-enemy。非法 op 或嵌套字段会返回 edits[i] 路径，不会写入。",
   "combatEntry": "detail 必填。结算后的命中 id，例如 round-3::cycle-skill。",
@@ -41,7 +41,8 @@
   "combatReview": "review 必填。reviewer、accept，以及要复核的 instanceId。",
   "combatName": "方案显示名。",
   "combatSaveAs": "save-as 的新方案 id。",
-  "combatEnemy": "可选敌人。省略时按 90 级、全元素 10% 抗性假定，并在结果中说明。",
+  "combatEnemy": "默认 100 级首领，物理与全元素抗性 20%。自定义敌人需要 id、level、resistance，可选 dmgReduction（%）。处决需 physical 抗性和 tuneCoefficient（首领 10027.001、精英 2148.675、小怪 716.186）。",
+  "combatEffects": "新建方案的效果数组。每项填写 id、kind、value、unit、scope（如 {kind:global}）、source（如 {kind:manual}）。tuneStrainLayer/unisonBoonLayer 用 layers，tuneBreakBoost/effectCoeff/tuneCoeff 用 points，其余用 percent。damageReductionPenetration 用负值抵消免伤。",
   "combatVersion": "可选 Nanoka 版本。省略时用缓存中的最新版本。",
   "combatLang": "Nanoka 语言，默认 zh。"
 }

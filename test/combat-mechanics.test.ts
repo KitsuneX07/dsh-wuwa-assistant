@@ -317,28 +317,28 @@ test('chain thresholds, candidate review, verified reuse, no overwrite, and unsu
   assert.ok(duplicate.issues.some(issue => issue.code === 'mechanism-overwrite'));
   const unsupported = createMechanismCandidate({
     declaration: {
-      id: 'test.ignore-defense',
+      id: 'test.flat-damage',
       version: '1.0.0',
-      name: '忽视防御候选',
+      name: '固定伤害候选',
       kind: 'resonance-chain',
       characterIds: [1102],
       scope: { characterIds: [1102] },
       operations: [
         {
-          id: 'ignore',
+          id: 'flat',
           kind: 'damageEffect',
-          effectKind: 'ignoreDefense' as never,
+          effectKind: 'flatDamage' as never,
           amount: { formula: 'constant', value: 30 },
         },
       ],
-      family: 'test.ignore',
+      family: 'test.flat',
     },
     nanoka: {
       version: '3.8',
       lang: 'zh',
       ref: 'character/1102/chains.6',
-      quote: '忽视目标30%防御',
-      param: ['30%'],
+      quote: '固定伤害30',
+      param: ['30'],
     },
   });
   assert.equal(unsupported.ok, false);

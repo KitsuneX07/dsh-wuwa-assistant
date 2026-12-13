@@ -35,7 +35,17 @@ export const ELEMENT_ID: Record<Element, number> = {
   湮灭: 6,
 };
 
-export const DAMAGE_TYPES = ['basic', 'heavy', 'skill', 'liberation', 'intro', 'outro', 'echo'] as const;
+export const DAMAGE_TYPES = [
+  'basic',
+  'heavy',
+  'skill',
+  'liberation',
+  'intro',
+  'outro',
+  'echo',
+  'effect',
+  'tune',
+] as const;
 export type DamageType = (typeof DAMAGE_TYPES)[number];
 
 /**
@@ -53,6 +63,11 @@ export const DAMAGE_TYPE_BY_ID: Record<number, DamageType | undefined> = {
   7: 'outro',
 };
 
+// Coefficient formulas have their own filters. Do not assign them unverified Nanoka type ids.
+export function damageTypeOf(hit: { formula: string; damageType: number }): DamageType | undefined {
+  return hit.formula === 'tune' || hit.formula === 'effect' ? hit.formula : DAMAGE_TYPE_BY_ID[hit.damageType];
+}
+
 export const DAMAGE_TYPE_LABEL: Record<DamageType, string> = {
   basic: '普攻',
   heavy: '重击',
@@ -61,6 +76,8 @@ export const DAMAGE_TYPE_LABEL: Record<DamageType, string> = {
   intro: '变奏技能',
   outro: '延奏技能',
   echo: '声骸技能',
+  effect: '效应伤害',
+  tune: '处决',
 };
 
 /** Panel/stat key for a damage-type bonus. */
@@ -72,6 +89,8 @@ export const DAMAGE_TYPE_STAT: Record<DamageType, string> = {
   intro: 'introDmg',
   outro: 'outroDmg',
   echo: 'echoDmg',
+  effect: 'effectDmg',
+  tune: 'tuneDmg',
 };
 
 export type Unit = 'points' | 'percent';

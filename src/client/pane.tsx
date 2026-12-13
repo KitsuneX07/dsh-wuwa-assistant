@@ -4,6 +4,7 @@ import type { CheckInView } from '../shared/protocol.ts';
 import { createAccountCard } from './account-card.tsx';
 import type { ConnectionStore } from './connection.ts';
 import { CHARACTERS_TAB_KIND } from './characters.ts';
+import { COMBAT_TAB } from '../shared/combat/editor.ts';
 import type { Translate } from './locales.ts';
 import controls from './controls.css';
 import css from './pane.css';
@@ -135,6 +136,9 @@ export function createPane(React: ReactRuntime, connection: ConnectionStore): Re
         )}
         <button type="button" onClick={() => tab.actions.openTab(CHARACTERS_TAB_KIND)}>
           {t('viewResonators')}
+        </button>
+        <button type="button" onClick={() => tab.actions.openTab(COMBAT_TAB)}>
+          {t('combatTitle')}
         </button>
       </div>
     );

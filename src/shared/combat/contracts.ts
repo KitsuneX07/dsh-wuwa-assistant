@@ -15,7 +15,7 @@ import type { DamageType, Element, Unit } from './units.ts';
 export const COMBAT_SCHEMA = 'dsh-wuwa-combat-snapshot';
 export const COMBAT_SCHEMA_VERSION = 2;
 export const COMBAT_KERNEL_ID = 'dsh-wuwa-combat-kernel';
-export const COMBAT_KERNEL_VERSION = '0.3.0';
+export const COMBAT_KERNEL_VERSION = '0.4.0';
 export const COMBAT_RULESET_ID = 'dsh-wuwa-combat-rules';
 export const COMBAT_RULESET_VERSION = '1';
 
@@ -204,25 +204,6 @@ export interface CombatCharacter {
   rebuild?: RebuildInput;
 }
 
-export type EffectKind =
-  | 'damageBonus'
-  | 'damageAmplify'
-  | 'vulnerability'
-  | 'resistanceReduction'
-  | 'defenseReduction'
-  | 'multiplierAdd'
-  | 'multiplierBoost'
-  | 'critDamageBonus'
-  // Accepted by validation so the caller gets a reason, never settled:
-  | 'resistancePenetration'
-  | 'ignoreDefense'
-  | 'flatDamage'
-  | 'effectDamage'
-  | 'finalMultiplier'
-  | 'specialMultiplier'
-  | 'damageReduction'
-  | 'enemyDamageReduction';
-
 export const SUPPORTED_EFFECT_KINDS = [
   'damageBonus',
   'damageAmplify',
@@ -232,9 +213,44 @@ export const SUPPORTED_EFFECT_KINDS = [
   'multiplierAdd',
   'multiplierBoost',
   'critDamageBonus',
-] as const satisfies readonly EffectKind[];
+  'resistancePenetration',
+  'ignoreDefense',
+  'enemyDamageReduction',
+  'damageReductionPenetration',
+  'finalMultiplier',
+  'specialBonus',
+  'specialMultiplier',
+  'tuneBreakBoost',
+  'tuneStrainLayer',
+  'unisonBoonLayer',
+  'effectCoeff',
+  'tuneCoeff',
+  'critRateBonus',
+] as const;
 
 export type SupportedEffectKind = (typeof SUPPORTED_EFFECT_KINDS)[number];
+export type EffectKind = SupportedEffectKind | 'flatDamage' | 'effectDamage' | 'damageReduction';
+export function effectUnit(kind: string) {
+  switch (kind) {
+    case 'tuneStrainLayer':
+    case 'unisonBoonLayer':
+      return 'layers';
+    case 'effectCoeff':
+    case 'tuneCoeff':
+    case 'tuneBreakBoost':
+      return 'points';
+    default:
+      return 'percent';
+  }
+}
+export type EffectUnit = ReturnType<typeof effectUnit>;
+export function isCoefficientFormula(formula: unknown): formula is 'effect' | 'tune' {
+  return formula === 'effect' || formula === 'tune';
+}
+export function isDamageFormula(formula: unknown): formula is DamageEntry['formula'] {
+  return formula === 'direct' || formula === 'triggered' || isCoefficientFormula(formula);
+}
+export const BOSS_TUNE_COEFFICIENT = 10027.001;
 
 export type EffectScope =
   | { kind: 'global' }
@@ -252,13 +268,13 @@ export type EffectScope =
   | { kind: 'entry'; entryId: string }
   | { kind: 'entries'; entryIds: string[] };
 
-/** One declared modifier. `value` is always percentage points of the named kind. */
+/** Each declared modifier carries the unit required by its kind. */
 export interface CombatEffect {
   id: string;
   label?: string;
   kind: EffectKind | string;
   value: number;
-  unit: 'percent';
+  unit: EffectUnit;
   scope: EffectScope;
   element?: Element[];
   damageType?: DamageType[];
@@ -533,7 +549,7 @@ export interface DamageEntry {
   /** Enemy to settle against; defaults to the only declared enemy. */
   enemyId?: string;
   skill: { type: string; name?: string; id?: string };
-  formula: 'direct' | 'triggered';
+  formula: 'direct' | 'triggered' | 'effect' | 'tune';
   /** For triggered damage: the entry/event that caused this independent settlement. */
   triggeredBy?: { entryId?: string; event?: string };
   /** Set when a combat plan expanded this entry. Settlement still uses `turnId` as the round. */
@@ -556,6 +572,8 @@ export interface EnemyState {
   level: number;
   /** Per-element resistance in percentage points (10 = 10%). `physical` is accepted for `0`. */
   resistance: Partial<Record<Element | 'physical', number>>;
+  dmgReduction?: number;
+  tuneCoefficient?: number;
 }
 
 export interface CombatTurn {
@@ -614,7 +632,7 @@ export interface PlanHit {
   ownerId: number;
   enemyId?: string;
   skill: DamageEntry['skill'];
-  formula: 'direct' | 'triggered';
+  formula: DamageEntry['formula'];
   triggeredBy?: { hitId?: string; event?: string };
   element: number;
   damageType: number;
@@ -652,7 +670,7 @@ export interface PlanEffect {
   label?: string;
   kind: EffectKind | string;
   value: number;
-  unit: 'percent';
+  unit: EffectUnit;
   scope: PlanEffectScope;
   characterIds?: number[];
   damageTypes?: DamageType[];
@@ -903,6 +921,11 @@ export interface DamageZones {
   vulnerability: number;
   resistance: number;
   defense: number;
+  tuneStrain: number;
+  tuneBreak: number;
+  unison: number;
+  finalMultiplier: number;
+  specialMultiplier: number;
 }
 
 export interface DamageResult {
@@ -914,12 +937,12 @@ export interface DamageResult {
   /** Declared upstream basis for this damage entry, kept for tracing. */
   source?: DataSourceRef;
   triggeredBy?: DamageEntry['triggeredBy'];
-  element: Element | null;
+  element: Element | 'physical' | null;
   damageType: DamageType | null;
-  formula: 'direct' | 'triggered' | 'invalid';
+  formula: DamageEntry['formula'] | 'invalid';
   status: 'computed' | 'skipped';
   hits: number;
-  baseStat: 'atk' | 'hp' | 'def';
+  baseStat: DamageEntry['baseStat'] | 'effectCoeff' | 'tuneCoeff';
   baseValue?: number;
   multiplierPercent?: number;
   zones?: DamageZones;

@@ -1,7 +1,7 @@
 // Report: global, turn, character, skill and damage-type rollups plus per-entry traces.
 //
 // Completeness is derived, not declared:
-//   - any error issue (unknown type, missing input, unsupported effect, out-of-band resistance)
+//   - any error issue (unknown type, missing input, unsupported effect)
 //     makes the report partial;
 //   - any assumption (conditional passive, partial skill tree, display precision) makes it estimated;
 //   - only a report with neither is complete.
@@ -18,6 +18,7 @@ import type {
   SummaryGroup,
 } from '../../shared/combat/contracts.ts';
 import { DAMAGE_TYPE_BY_ID, DAMAGE_TYPE_LABEL, DAMAGE_TYPE_STAT, ELEMENT_BY_ID } from '../../shared/combat/units.ts';
+import { isCoefficientFormula } from '../../shared/combat/contracts.ts';
 import { settleSnapshot, skillReference } from './settle.ts';
 import { resolveMechanismPlan } from './mechanisms.ts';
 
@@ -54,6 +55,7 @@ function group(
 }
 
 function usedStats(entry: CombatSnapshot['entries'][number]): Set<string> {
+  if (isCoefficientFormula(entry.formula)) return new Set<string>();
   const used = new Set<string>([entry.baseStat]);
   if (entry.canCrit) {
     used.add('critRate');

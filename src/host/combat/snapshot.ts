@@ -5,6 +5,8 @@
 import {
   COMBAT_KERNEL_ID,
   COMBAT_KERNEL_VERSION,
+  effectUnit,
+  isDamageFormula,
   COMBAT_RULESET_ID,
   COMBAT_RULESET_VERSION,
   COMBAT_SCHEMA,
@@ -481,8 +483,8 @@ function validateEffect(
   if (!Number.isFinite(effect.value)) {
     issues.push(issue('invalid-value', 'error', `${path}.value`, `effect value is not finite`));
   }
-  if (effect.unit !== 'percent') {
-    issues.push(issue('unit-anomaly', 'error', `${path}.unit`, `effect unit ${String(effect.unit)} is not percent`));
+  if (effect.unit !== effectUnit(effect.kind)) {
+    issues.push(issue('unit-anomaly', 'error', `${path}.unit`, `expected ${effectUnit(effect.kind)}`));
   }
   if (!isRecord(effect.source) || !SOURCE_KINDS.has(String(effect.source.kind))) {
     issues.push(issue('invalid-source', 'error', `${path}.source.kind`, 'effect source kind is not a declared basis'));
@@ -556,7 +558,7 @@ function validateEntry(
   const formula = (entry as { formula?: unknown }).formula;
   if (formula === undefined) {
     issues.push(issue('missing-field', 'error', `${path}.formula`, 'formula is required'));
-  } else if (formula !== 'direct' && formula !== 'triggered') {
+  } else if (!isDamageFormula(formula)) {
     issues.push(issue('unknown-formula', 'error', `${path}.formula`, `formula "${String(formula)}" is not supported`));
   }
   if (typeof (entry as { canCrit?: unknown }).canCrit !== 'boolean') {
@@ -589,7 +591,7 @@ function validateEntry(
       issue('unknown-reference', 'error', `${path}.enemyId`, `enemy ${entry.enemyId} is not in the snapshot`),
     );
   }
-  if (!Number.isInteger(entry.element) || entry.element < 1 || entry.element > 6) {
+  if (!Number.isInteger(entry.element) || entry.element < (formula === 'tune' ? 0 : 1) || entry.element > 6) {
     issues.push(
       issue(
         'unknown-element',
@@ -709,6 +711,11 @@ export function validateSnapshot(snapshot: CombatSnapshot): CombatIssue[] {
     enemyIds.add(enemy.id);
     if (!Number.isFinite(enemy.level) || enemy.level < 1) {
       issues.push(issue('invalid-value', 'error', `enemies[${index}].level`, `enemy level ${enemy.level} is invalid`));
+    }
+    for (const key of ['tuneCoefficient', 'dmgReduction'] as const) {
+      const amount = enemy[key];
+      if (amount !== undefined && (!Number.isFinite(amount) || amount < 0))
+        issues.push(issue('invalid-value', 'error', `enemies[${index}].${key}`, 'expected a non-negative number'));
     }
     const resistance = isRecord(enemy.resistance) ? enemy.resistance : {};
     for (const [element, value] of Object.entries(resistance)) {

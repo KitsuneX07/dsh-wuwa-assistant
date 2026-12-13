@@ -139,7 +139,7 @@ function hitLines(report: CombatReport): string[] {
   return report.entries
     .map(
       item =>
-        `${item.entryId}|hits=${item.hits}|skill=${item.skill.id ?? item.skill.name ?? ''}|type=${item.damageType ?? ''}|${item.status}`,
+        `${item.entryId}|hits=${item.hits}|skill=${item.skill.id ?? item.skill.name ?? ''}|type=${item.damageType ?? ''}|${item.formula}|${item.baseStat}|${item.multiplierPercent}|${item.status}`,
     )
     .sort();
 }
@@ -257,7 +257,12 @@ function enemyKey(snapshot: CombatSnapshot): string {
 
 function enemyLabel(enemies: EnemyState[] | EnemyState): string {
   const list = Array.isArray(enemies) ? enemies : [enemies];
-  return list.map(enemy => `${enemy.id}|level=${enemy.level}|${JSON.stringify(enemy.resistance)}`).join(',');
+  return list
+    .map(
+      enemy =>
+        `${enemy.id}|level=${enemy.level}|reduction=${enemy.dmgReduction ?? 0}|tune=${enemy.tuneCoefficient ?? ''}|${JSON.stringify(enemy.resistance)}`,
+    )
+    .join(',');
 }
 
 function difference(kind: CombatDifference['kind'], path: string, detail: string): CombatDifference {

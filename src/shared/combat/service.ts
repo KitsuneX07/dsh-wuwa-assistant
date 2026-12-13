@@ -1,12 +1,13 @@
 // Contracts for the combat-plan service. The Host implements them; a later panel can call the same
 // operations. Nothing here touches the filesystem or the saved personal roster.
 
-import type { CombatIssue, CombatPlan, CombatRound, EnemyState, TimingSource } from './contracts.ts';
+import type { CombatIssue, CombatPlan, CombatRound, EnemyState, PlanHit, TimingSource } from './contracts.ts';
 
 export const COMBAT_RECORD_SCHEMA = 'dsh-wuwa-combat-record';
 export const COMBAT_RECORD_VERSION = 1;
 
 export interface CompactHit {
+  status?: import('./status.ts').StatusInput;
   id: string;
   ownerId?: number;
   skillType?: string;
@@ -21,7 +22,7 @@ export interface CompactHit {
   element?: number;
   damageType?: number;
   baseStat?: 'atk' | 'hp' | 'def';
-  formula?: 'direct' | 'triggered';
+  formula?: PlanHit['formula'];
 }
 
 export interface RoundPatch {

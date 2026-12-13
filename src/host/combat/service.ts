@@ -25,11 +25,20 @@ import {
   setMechanismParameter,
 } from './mechanisms.ts';
 import type { CandidateInput } from './mechanisms.ts';
-import { assemblePlan, personalFingerprint, rebuildCharacter, refreshPlanSkillLevels } from './assemble.ts';
+import {
+  assemblePlan,
+  availableHits,
+  personalFingerprint,
+  rebuildCharacter,
+  refreshPlanSkillLevels,
+} from './assemble.ts';
+import type { EditorRequest, EditorState } from '../../shared/combat/editor.ts';
+import { inspectCombatPlan } from '../../shared/combat/plan.ts';
 import type { AssembleInput } from './assemble.ts';
 import { compareSettlements } from './compare.ts';
 import { rebuildWithEquipment } from './build.ts';
 import type { EchoBuildInput } from '../../shared/combat/contracts.ts';
+import { effectUnit } from '../../shared/combat/contracts.ts';
 import { replacePlanRound } from '../../shared/combat/plan.ts';
 import { openNanokaLookup } from './nanoka-read.ts';
 import type { NanokaLookup } from './nanoka-read.ts';
@@ -166,16 +175,20 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     note: string,
     baseline: CombatSnapshot,
     fingerprint = record.personalFingerprint,
+    name = record.name,
   ): Result<CombatRecord> {
     if (record.revision !== revision) return stale(revision, record.revision);
     const next: CombatRecord = {
       ...record,
+      name,
+      characterIds: baseline.characters.map(item => item.id),
       revision: record.revision + 1,
       updatedAt: stamp(),
       personalFingerprint: fingerprint,
       baseline,
       undo: {
         revision: record.revision + 1,
+        name: record.name,
         baseline: record.baseline,
         personalFingerprint: record.personalFingerprint,
         note,
@@ -279,7 +292,173 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     };
   }
 
+  function editor(
+    role: CombatRole,
+    request: Extract<EditorRequest, { action: 'open' | 'prepare' | 'download' | 'save' | 'copy' | 'preview' }>,
+  ): Result<EditorState> {
+    const draft = 'draft' in request ? request.draft : undefined;
+    const id = draft ? draft.id : 'id' in request ? request.id : undefined;
+    const loaded = id ? load(role, id) : undefined;
+    if (loaded && !loaded.ok) return loaded;
+    let record = loaded?.value;
+    if (record && draft && record.revision !== draft.revision) return stale(draft.revision ?? 0, record.revision);
+    const team = (draft ? draft.team : 'team' in request ? request.team : undefined) ?? record?.characterIds;
+    if (!team) return fail('invalid', 'missing team', 'team');
+    const changed = !record || team.join() !== record.characterIds.join();
+    let snapshot: CombatSnapshot;
+    if (changed) {
+      const assembled = assemblePlan(
+        {
+          rows: role.rows,
+          characters: team,
+          nanoka,
+          capturedAt: role.rosterAt,
+          enemy: record?.baseline.enemies[0],
+          planId: id,
+        },
+        true,
+      );
+      if (!assembled.result.ok) return fail('missing-input', 'missing team data', 'team', assembled.result.issues);
+      snapshot = assembled.result.snapshot;
+      if (record?.baseline.plan && snapshot.plan) {
+        const prior = record.baseline;
+        const rebuilt = freeze({
+          ...prior,
+          characters: snapshot.characters,
+          plan: { ...record.baseline.plan, team: snapshot.plan.team },
+        });
+        if (!rebuilt.ok)
+          return fail('invalid', 'remove dependent actions before replacing a member', 'team', rebuilt.issues);
+        snapshot = rebuilt.snapshot;
+      }
+    } else if (record) snapshot = record.baseline;
+    else return fail('invalid', 'missing record');
+    const initial = snapshot;
+    let basis = initial;
+    if (draft) {
+      if (!Array.isArray(draft.trials) || !Array.isArray(draft.edits) || typeof draft.name !== 'string')
+        return fail('invalid', 'invalid draft');
+      const issues = inspectCombatPlan(draft.plan);
+      if (issues.length) return fail('invalid', 'invalid plan', 'plan', issues);
+      if (
+        !snapshot.plan ||
+        draft.plan.team.map(slot => slot.characterId).join() !== team.join() ||
+        draft.plan.timing.windowSeconds !== snapshot.plan.timing.windowSeconds
+      )
+        return fail('invalid', 'team or timing mismatch', 'plan');
+      const next = freeze({ ...snapshot, plan: { ...draft.plan, id: snapshot.plan.id, timing: snapshot.plan.timing } });
+      if (!next.ok) return fail('invalid', 'invalid rotation', 'plan', next.issues);
+      snapshot = next.snapshot;
+      for (const spec of draft.trials) {
+        if (!spec || spec.plan || spec.round) return fail('invalid', 'edit rotation through plan', 'trials');
+        if (spec.weapon !== undefined || spec.echoes !== undefined) {
+          const before = asRebuild(basis, spec.character);
+          if (!before.ok) return before;
+          basis = before.snapshot;
+        }
+        const modified = applyTrial(snapshot, spec);
+        if (!modified.ok) return modified;
+        snapshot = modified.snapshot;
+      }
+      for (const [index, raw] of draft.edits.entries()) {
+        const input = asPlain(raw);
+        if (
+          !input ||
+          !['set-parameter', 'select-entries', 'add-mechanism', 'remove-mechanism', 'set-conditions'].includes(
+            String(input.op),
+          )
+        )
+          return fail('invalid', 'invalid rule edit', 'edits');
+        const parsed = parseEdit(input, `edits[${index}]`);
+        if (!parsed.ok) return fail('invalid', 'invalid rule edit', 'edits', parsed.issues);
+        const modified = applyEdit(snapshot, parsed.edit);
+        if (!modified.ok) return fail('invalid', 'invalid change', 'edits', modified.issues);
+        snapshot = modified.snapshot;
+      }
+    }
+    const report = settle(snapshot);
+    const name = draft?.name.trim() ?? record?.name ?? '';
+    const saving = request.action === 'save' || request.action === 'copy';
+    if (saving && draft) {
+      if (!name || report.blocked || team.length !== 3 || new Set(team).size !== 3)
+        return fail('invalid', 'invalid draft', 'plan', report.issues);
+      const fingerprint = changed ? personalFingerprint(role.rows, team) : (record?.personalFingerprint ?? '');
+      if (record && request.action === 'save') {
+        const saved = commit(role, record, record.revision, 'panel', snapshot, fingerprint, name);
+        if (!saved.ok) return saved;
+        record = saved.value;
+      } else {
+        const newId = `plan-${randomUUID()}`;
+        if (snapshot.plan) snapshot.plan.id = newId;
+        if (report.rotation) report.rotation.planId = newId;
+        record = {
+          schema: 'dsh-wuwa-combat-record',
+          version: 1,
+          id: newId,
+          name,
+          roleKey: role.roleKey,
+          roleName: role.roleName,
+          revision: 1,
+          createdAt: stamp(),
+          updatedAt: stamp(),
+          personalFingerprint: fingerprint,
+          characterIds: team,
+          baseline: snapshot,
+          history: [],
+        };
+        writeRecord(directory, record);
+      }
+    }
+    let comparison: CombatComparison | undefined;
+    if (request.action === 'preview' && record) {
+      if (request.compare) {
+        const other = load(role, request.compare);
+        if (!other.ok) return other;
+        comparison = compareSettlements(
+          { snapshot, report },
+          { snapshot: other.value.baseline, report: settle(other.value.baseline) },
+          'saved',
+        );
+      } else
+        comparison = compareSettlements(
+          { snapshot: basis, report: settle(basis) },
+          { snapshot, report },
+          basis === initial ? 'saved' : 'rebuild',
+        );
+    }
+    const extra =
+      request.action === 'preview'
+        ? {}
+        : {
+            options: availableHits(snapshot, role.rows, nanoka),
+            rules: snapshot.characters.flatMap(c =>
+              catalogMechanisms({ character: c.id }, snapshot.mechanisms).map(r => r.definition),
+            ),
+          };
+    return {
+      ok: true,
+      notices: [],
+      value: {
+        ...extra,
+        snapshot,
+        report,
+        comparison,
+        name,
+        id: record?.id,
+        revision: record?.revision,
+        stale: !!record && record.personalFingerprint !== personalFingerprint(role.rows, record.characterIds),
+        canUndo: !!record?.undo,
+        history: record?.history.map(({ revision, at }) => ({ revision, at })) ?? [],
+      },
+    };
+  }
+
   return {
+    editor(role: CombatRole, request: Parameters<typeof editor>[1]) {
+      return request.action === 'save' || request.action === 'copy'
+        ? locked(role, () => editor(role, request))
+        : editor(role, request);
+    },
     list(role: CombatRole): Result<PlanOutline[]> {
       let names: string[] = [];
       try {
@@ -400,6 +579,10 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           skill: entry.skill,
           status: entry.status,
           hits: entry.hits,
+          formula: entry.formula,
+          baseStat: entry.baseStat,
+          baseValue: entry.baseValue,
+          multiplierPercent: entry.multiplierPercent,
           zones: entry.zones ?? null,
           perHit: entry.perHit ?? null,
           total: entry.total ?? null,
@@ -408,6 +591,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           effects: entry.effects.slice(0, 16).map(item => ({
             id: item.effectId,
             kind: item.kind,
+            unit: effectUnit(item.kind),
             value: item.value,
             applied: item.applied,
             reason: item.reason,
@@ -591,6 +775,8 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           updatedAt: stamp(),
           personalFingerprint: undo.personalFingerprint ?? loaded.value.personalFingerprint,
           baseline: undo.baseline,
+          name: undo.name ?? loaded.value.name,
+          characterIds: undo.baseline.characters.map(item => item.id),
           undo: undefined,
           history: [
             ...loaded.value.history,
@@ -674,18 +860,20 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           };
         }
         if (loaded.value.revision !== revision) return stale(revision, loaded.value.revision);
-        const refreshed = assemblePlan({
-          rows: role.rows,
-          characters: loaded.value.characterIds,
-          hits: hitsFromBaseline(loaded.value.baseline),
-          enemy: loaded.value.baseline.enemies[0],
-          version: loaded.value.baseline.provenance.gameData.version,
-          lang: loaded.value.baseline.provenance.gameData.lang,
-          source: loaded.value.baseline.plan?.timing.windowSource,
-          planId: loaded.value.baseline.plan?.id,
-          capturedAt: role.rosterAt,
-          nanoka,
-        });
+        const refreshed = assemblePlan(
+          {
+            rows: role.rows,
+            characters: loaded.value.characterIds,
+            enemy: loaded.value.baseline.enemies[0],
+            version: loaded.value.baseline.provenance.gameData.version,
+            lang: loaded.value.baseline.provenance.gameData.lang,
+            source: loaded.value.baseline.plan?.timing.windowSource,
+            planId: loaded.value.baseline.plan?.id,
+            capturedAt: role.rosterAt,
+            nanoka,
+          },
+          true,
+        );
         if (!refreshed.result.ok)
           return fail(
             'missing-input',
@@ -789,7 +977,10 @@ function applyEdit(
   }
   if (edit.op === 'set-enemy') {
     const plan = snapshot.plan ? structuredClone(snapshot.plan) : undefined;
-    if (plan) plan.enemyIds = [edit.enemy.id];
+    if (plan) {
+      plan.enemyIds = [edit.enemy.id];
+      plan.assumptions = plan.assumptions.filter(item => item.id !== 'default-enemy');
+    }
     return freeze({ ...snapshot, enemies: [edit.enemy], ...(plan === undefined ? {} : { plan }) });
   }
   return { ok: false, issues: [issue('invalid-value', 'op', 'unknown edit')] };
@@ -934,36 +1125,6 @@ function asRebuild(
 function resolveCharacter(snapshot: CombatSnapshot, query: number | string) {
   const key = String(query).trim();
   return snapshot.characters.find(item => String(item.id) === key || item.name === key);
-}
-
-function hitsFromBaseline(snapshot: CombatSnapshot): AssembleInput['hits'] {
-  const round = snapshot.plan?.rounds.find(item => item.steps && item.steps.length > 0) ?? snapshot.plan?.rounds[0];
-  const template = snapshot.plan?.templates.find(item => item.id === round?.templateId);
-  const steps = round?.steps ?? template?.steps ?? [];
-  return steps.flatMap(step =>
-    step.hits.map(hit => ({
-      id: hit.id.replace(/^(open|cycle|end)-/, ''),
-      ownerId: hit.ownerId,
-      skillType: hit.skill.type,
-      ...(hit.skill.name === undefined ? {} : { skillName: hit.skill.name }),
-      ...(hit.skill.id === undefined ? {} : { skillId: hit.skill.id }),
-      ...(hit.multiplier.kind === 'manual' ? { multiplierPercent: hit.multiplier.percent } : {}),
-      ...(hit.multiplier.kind === 'rate_lv'
-        ? {
-            ...(hit.multiplier.damageId === undefined ? {} : { damageId: hit.multiplier.damageId }),
-            ...(Number.isFinite(hit.multiplier.values[hit.multiplier.index])
-              ? { multiplierPercent: (hit.multiplier.values[hit.multiplier.index] ?? 0) / 100 }
-              : {}),
-          }
-        : {}),
-      hits: hit.hits,
-      canCrit: hit.canCrit,
-      element: hit.element,
-      damageType: hit.damageType,
-      baseStat: hit.baseStat,
-      formula: hit.formula,
-    })),
-  );
 }
 
 function issue(code: CombatIssue['code'], path: string, detail: string): CombatIssue {

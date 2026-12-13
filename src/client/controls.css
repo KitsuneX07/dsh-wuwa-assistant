@@ -1,4 +1,4 @@
-:where(.wuwa-characters, .wuwa-settings, .wuwa-daily) button,
+:where(.wuwa-characters, .wuwa-settings, .wuwa-daily, .wuwa-combat) button,
 .wuwa-settings .wuwa-file-button {
   font: inherit;
   min-width: 0;
@@ -11,10 +11,10 @@
   box-sizing: border-box;
   cursor: pointer;
 }
-:where(.wuwa-characters, .wuwa-settings, .wuwa-daily) button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
-:where(.wuwa-characters, .wuwa-settings, .wuwa-daily) button:disabled,
+:where(.wuwa-characters, .wuwa-settings, .wuwa-daily, .wuwa-combat) button:enabled:hover { background: var(--dsw-alias-interactive-bg-hover); }
+:where(.wuwa-characters, .wuwa-settings, .wuwa-daily, .wuwa-combat) button:disabled,
 .wuwa-picker:disabled { cursor: default; opacity: .6; }
-:where(.wuwa-characters, .wuwa-settings, .wuwa-daily) button:focus-visible,
+:where(.wuwa-characters, .wuwa-settings, .wuwa-daily, .wuwa-combat) button:focus-visible,
 .wuwa-picker:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: 2px;

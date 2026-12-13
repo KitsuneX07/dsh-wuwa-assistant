@@ -36,7 +36,7 @@ import type {
   PercentContributionStat,
   SupportedEffectKind,
 } from '../../shared/combat/contracts.ts';
-import { SUPPORTED_EFFECT_KINDS } from '../../shared/combat/contracts.ts';
+import { effectUnit, isCoefficientFormula, SUPPORTED_EFFECT_KINDS } from '../../shared/combat/contracts.ts';
 import {
   evaluateMechanismAmount,
   mechanismDefinitionKey,
@@ -46,7 +46,7 @@ import {
   resolveParameterName,
   supportedOperation,
 } from '../../shared/combat/mechanics.ts';
-import { DAMAGE_TYPE_BY_ID, DAMAGE_TYPE_STAT, ELEMENTS, ELEMENT_BY_ID } from '../../shared/combat/units.ts';
+import { damageTypeOf, DAMAGE_TYPE_STAT, ELEMENTS, ELEMENT_BY_ID } from '../../shared/combat/units.ts';
 import { MECHANISM_CATALOG } from './mechanism-catalog.ts';
 
 const PARAMETER_PATH = (index: number, id: string): string => `mechanisms.instances[${index}].parameters.${id}`;
@@ -546,13 +546,14 @@ function applyStatModifier(
 }
 
 function statAffectsEntry(stat: string, entry: DamageEntry): boolean {
+  if (isCoefficientFormula(entry.formula)) return false;
   if (stat === 'atkPct') return entry.baseStat === 'atk';
   if (stat === 'hpPct') return entry.baseStat === 'hp';
   if (stat === 'defPct') return entry.baseStat === 'def';
   if (stat === 'critRate' || stat === 'critDmg') return entry.canCrit;
   if (stat === 'allDmg') return true;
   if (stat.startsWith('elementDmg:')) return stat === `elementDmg:${ELEMENT_BY_ID[entry.element] ?? ''}`;
-  const type = DAMAGE_TYPE_BY_ID[entry.damageType];
+  const type = damageTypeOf(entry);
   return type !== undefined && DAMAGE_TYPE_STAT[type] === stat;
 }
 
@@ -596,7 +597,7 @@ function synthesizeEffects(prepared: PreparedInstance, issues: CombatIssue[]): C
         label: `${prepared.definition.name} · ${operation.id}`,
         kind: operation.effectKind,
         value: amount.value,
-        unit: 'percent',
+        unit: effectUnit(operation.effectKind),
         scope,
         source: prepared.instance.source,
         rule: mechanismRef(prepared.instance),
@@ -1231,7 +1232,7 @@ export function inspectDamageParameters(
       entryId: entry.id,
       ownerId: entry.ownerId,
       skill: entry.skill,
-      damageType: DAMAGE_TYPE_BY_ID[entry.damageType] ?? null,
+      damageType: damageTypeOf(entry) ?? null,
       element: ELEMENT_BY_ID[entry.element] ?? null,
       mechanisms,
     },

@@ -1,8 +1,10 @@
+import { channel } from 'node:diagnostics_channel';
 import type { Credentials } from '../grant.ts';
 import { createGrantStore } from '../grant.ts';
 import { localSnapshot, readState } from '../development/store.ts';
 import { readSnapshot } from '../snapshot.ts';
 import { asRecord } from '../../shared/protocol.ts';
+import { SUPPORTED_EFFECT_KINDS } from '../../shared/combat/contracts.ts';
 import type { CombatRole } from '../combat/service.ts';
 import { createCombatService, roleKeyFor } from '../combat/service.ts';
 import type { NanokaLookup } from '../combat/nanoka-read.ts';
@@ -45,11 +47,17 @@ export function combatTool(credentials: Credentials, text: Text, options: Combat
     characters: {
       type: 'array',
       items: { oneOf: [{ type: 'string' }, { type: 'integer' }] },
-      minItems: 1,
+      minItems: 3,
       maxItems: 3,
+      uniqueItems: true,
       description: text.combatCharacters,
     },
     hits: { type: 'array', items: { type: 'object' }, maxItems: 12, description: text.combatHits },
+    effects: {
+      type: 'array',
+      items: { type: 'object', properties: { kind: { type: 'string', enum: [...SUPPORTED_EFFECT_KINDS] } } },
+      description: text.combatEffects,
+    },
     round: { type: 'object', description: text.combatRound },
     edits: { type: 'array', items: { type: 'object' }, minItems: 1, maxItems: 16, description: text.combatEdits },
     entryId: { type: 'string', description: text.combatEntry },
@@ -98,7 +106,7 @@ export function combatTool(credentials: Credentials, text: Text, options: Combat
   };
 }
 
-async function loadRole(
+export async function loadRole(
   access: ReturnType<typeof createGrantStore>,
   signal: AbortSignal,
   text: Text,
@@ -149,6 +157,7 @@ function run(
     return plans.create(role, {
       characters,
       ...(Array.isArray(args.hits) ? { hits: args.hits as never } : {}),
+      ...(Array.isArray(args.effects) ? { effects: args.effects as never } : {}),
       ...(typeof args.name === 'string' ? { name: args.name } : {}),
       ...(planId === undefined ? {} : { id: planId }),
       ...(typeof args.version === 'string' ? { version: args.version } : {}),
@@ -167,7 +176,16 @@ function run(
     if (typeof args.compare !== 'string') throw new Error(text.invalid);
     return plans.compare(role, planId, args.compare);
   }
-  if (action === 'trial') return plans.trial(role, planId, trialOf(args.trial, text));
+  if (action === 'trial') {
+    const spec = trialOf(args.trial, text);
+    const result = plans.trial(role, planId, spec);
+    if (result.ok)
+      channel('dsh-wuwa-assistant.combat.trial').publish({
+        roleKey: role.roleKey,
+        trial: { id: planId, revision: result.value.summary.revision, spec },
+      });
+    return result;
+  }
   if (action === 'save-as') {
     if (typeof args.saveAs !== 'string') throw new Error(text.invalid);
     return plans.saveAs(role, planId, args.saveAs, typeof args.name === 'string' ? args.name : undefined);
@@ -215,8 +233,7 @@ function optionalRevision(value: unknown, text: Text): number | undefined {
 }
 
 function targets(value: unknown, text: Text): (string | number)[] | undefined {
-  if (!Array.isArray(value) || value.length < 1 || value.length > 3 || !value.every(isTarget))
-    throw new Error(text.invalid);
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(isTarget)) throw new Error(text.invalid);
   return value;
 }
 

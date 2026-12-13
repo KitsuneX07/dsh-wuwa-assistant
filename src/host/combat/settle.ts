@@ -5,10 +5,15 @@
 // damage), so every modifier is matched against the entry's own element and type.
 //
 // Unsupported input is never read as zero: an unknown damage type, a missing enemy resistance, an
-// unsupported effect kind or an out-of-range effective resistance skips the entry and records the
+// unsupported effect kind or a missing coefficient skips the entry and records the
 // reason. Only entries that settle are summed into the report.
 
-import { SUPPORTED_EFFECT_KINDS } from '../../shared/combat/contracts.ts';
+import {
+  effectUnit,
+  isCoefficientFormula,
+  isDamageFormula,
+  SUPPORTED_EFFECT_KINDS,
+} from '../../shared/combat/contracts.ts';
 import type {
   CombatCharacter,
   CombatEffect,
@@ -22,12 +27,25 @@ import type {
   SupportedEffectKind,
   TraceStep,
 } from '../../shared/combat/contracts.ts';
-import { DAMAGE_TYPE_BY_ID, DAMAGE_TYPE_STAT, ELEMENT_BY_ID } from '../../shared/combat/units.ts';
+import { damageTypeOf, DAMAGE_TYPE_STAT, ELEMENT_BY_ID } from '../../shared/combat/units.ts';
 import type { DamageType, Element } from '../../shared/combat/units.ts';
 import { mechanismDecisionsForEntry, resolveMechanismPlan } from './mechanisms.ts';
 import type { MechanismSettlementContext } from './mechanisms.ts';
 
 const SUPPORTED = new Set<string>(SUPPORTED_EFFECT_KINDS);
+const LEGACY_EFFECTS = new Set([
+  'damageBonus',
+  'damageAmplify',
+  'vulnerability',
+  'resistanceReduction',
+  'defenseReduction',
+  'multiplierAdd',
+  'multiplierBoost',
+  'critDamageBonus',
+]);
+function legacy(snapshot: CombatSnapshot): boolean {
+  return /^0\.[0-3]\./.test(snapshot.kernel.version);
+}
 const SOURCE_KINDS = new Set(['nanoka', 'kurobbs', 'manual', 'rule']);
 
 /** Stable skill reference used by grouping and merging; name keeps id-less entries apart. */
@@ -134,7 +152,7 @@ function matchingType(effect: CombatEffect, type: DamageType | null): boolean {
 function resolveEffects(context: EntryContext): ResolvedEffect[] {
   const { snapshot, entry, issues } = context;
   const element = ELEMENT_BY_ID[entry.element] ?? null;
-  const type = DAMAGE_TYPE_BY_ID[entry.damageType] ?? null;
+  const type = damageTypeOf(entry) ?? null;
   const decisions: ResolvedEffect[] = [];
   const active = new Set(snapshot.conditions);
 
@@ -151,7 +169,7 @@ function resolveEffects(context: EntryContext): ResolvedEffect[] {
       if (missing.length > 0) reason = `condition not declared: ${missing.join(', ')}`;
     }
     const kind = String(effect.kind);
-    if (reason === undefined && !SUPPORTED.has(kind)) {
+    if (reason === undefined && !(legacy(snapshot) ? LEGACY_EFFECTS : SUPPORTED).has(kind)) {
       reason = `unsupported effect kind "${kind}"`;
       issues.push(
         issue(
@@ -167,13 +185,25 @@ function resolveEffects(context: EntryContext): ResolvedEffect[] {
       reason = `non-finite value ${effect.value}`;
       issues.push(issue('invalid-value', 'error', `effects.${effect.id}.value`, reason, entry.id));
     }
-    if (reason === undefined && effect.unit !== 'percent') {
-      reason = `effect unit is ${String(effect.unit)}, expected percent`;
+    const unit = effectUnit(kind);
+    if (reason === undefined && unit === 'layers' && !Number.isInteger(effect.value)) {
+      reason = `invalid ${unit} value`;
+      issues.push(issue('invalid-value', 'error', `effects.${effect.id}.value`, reason, entry.id));
+    }
+    if (reason === undefined && effect.unit !== unit) {
+      reason = `effect unit is ${String(effect.unit)}, expected ${unit}`;
       issues.push(issue('unit-anomaly', 'error', `effects.${effect.id}.unit`, reason, entry.id));
     }
     if (reason === undefined && !SOURCE_KINDS.has(String(effect.source?.kind))) {
       reason = `effect source kind "${String(effect.source?.kind)}" is not a declared basis`;
       issues.push(issue('invalid-source', 'error', `effects.${effect.id}.source.kind`, reason, entry.id));
+    }
+    if (reason === undefined) {
+      if (kind === 'damageBonus' && isCoefficientFormula(entry.formula))
+        reason = 'coefficient formula excludes damage bonus';
+      if (kind === 'effectCoeff' && entry.formula !== 'effect') reason = 'requires effect damage';
+      if (kind === 'tuneCoeff' && entry.formula !== 'tune') reason = 'requires tune damage';
+      if (!entry.canCrit && (kind === 'critRateBonus' || kind === 'critDamageBonus')) reason = 'hit cannot crit';
     }
     decisions.push({
       effect,
@@ -278,69 +308,43 @@ function multiplierOf(entry: DamageEntry, issues: CombatIssue[]): number | undef
   return raw / 100;
 }
 
-function zoneForResistance(effectivePercent: number): number | undefined {
-  // The measured public/Nanoka samples cover 0%..80%; negative resistance and >80% are reference
-  // implementation branches without a verified sample and are reported as unsupported.
-  if (effectivePercent < 0 || effectivePercent > 80) return undefined;
-  return 1 - effectivePercent / 100;
+function zoneForResistance(percent: number): number {
+  if (percent < 0) return 1 - percent / 200;
+  if (percent < 80) return 1 - percent / 100;
+  return 20 / (percent + 20);
 }
 
-interface AppliedMods {
-  multiplierAdd: number;
-  multiplierBoost: number;
-  damageBonus: number;
-  damageAmplify: number;
-  vulnerability: number;
-  resistanceReduction: number;
-  defenseReduction: number | undefined;
-  defenseEffectIds: string[];
-  critDamageBonus: number;
-}
+const neutralMods: Record<SupportedEffectKind, number> = {
+  multiplierAdd: 0,
+  multiplierBoost: 0,
+  damageBonus: 0,
+  damageAmplify: 0,
+  vulnerability: 0,
+  resistanceReduction: 0,
+  defenseReduction: 0,
+  critDamageBonus: 0,
+  resistancePenetration: 0,
+  ignoreDefense: 0,
+  enemyDamageReduction: 0,
+  damageReductionPenetration: 0,
+  finalMultiplier: 0,
+  specialBonus: 0,
+  specialMultiplier: 1,
+  tuneBreakBoost: 0,
+  tuneStrainLayer: 0,
+  unisonBoonLayer: 0,
+  effectCoeff: 0,
+  tuneCoeff: 0,
+  critRateBonus: 0,
+};
 
-function sumApplied(decisions: ResolvedEffect[]): AppliedMods {
-  const mods: AppliedMods = {
-    multiplierAdd: 0,
-    multiplierBoost: 0,
-    damageBonus: 0,
-    damageAmplify: 0,
-    vulnerability: 0,
-    resistanceReduction: 0,
-    defenseReduction: undefined,
-    defenseEffectIds: [],
-    critDamageBonus: 0,
-  };
-  for (const { effect, decision } of decisions) {
+function sumApplied(decisions: ResolvedEffect[]) {
+  const mods = { ...neutralMods };
+  for (const { decision } of decisions) {
     if (!decision.applied) continue;
     const kind = decision.kind as SupportedEffectKind;
-    switch (kind) {
-      case 'multiplierAdd':
-        mods.multiplierAdd += effect.value;
-        break;
-      case 'multiplierBoost':
-        mods.multiplierBoost += effect.value;
-        break;
-      case 'damageBonus':
-        mods.damageBonus += effect.value;
-        break;
-      case 'damageAmplify':
-        mods.damageAmplify += effect.value;
-        break;
-      case 'vulnerability':
-        mods.vulnerability += effect.value;
-        break;
-      case 'resistanceReduction':
-        mods.resistanceReduction += effect.value;
-        break;
-      case 'defenseReduction':
-        mods.defenseReduction = effect.value;
-        mods.defenseEffectIds.push(effect.id);
-        break;
-      case 'critDamageBonus':
-        mods.critDamageBonus += effect.value;
-        break;
-      default:
-        break;
-    }
+    if (kind === 'specialMultiplier') mods.specialMultiplier *= 1 + decision.value / 100;
+    else mods[kind] += decision.value;
   }
   return mods;
 }
@@ -348,7 +352,7 @@ function sumApplied(decisions: ResolvedEffect[]): AppliedMods {
 function skipped(
   entry: Partial<DamageEntry>,
   type: DamageType | null,
-  element: Element | null,
+  element: DamageResult['element'],
   issues: CombatIssue[],
 ): DamageResult {
   const skill: DamageResult['skill'] = { type: typeof entry.skill?.type === 'string' ? entry.skill.type : 'unknown' };
@@ -361,7 +365,7 @@ function skipped(
     skill,
     element,
     damageType: type,
-    formula: entry.formula === 'direct' || entry.formula === 'triggered' ? entry.formula : 'invalid',
+    formula: isDamageFormula(entry.formula) ? entry.formula : 'invalid',
     status: 'skipped',
     hits: typeof entry.hits === 'number' ? entry.hits : 0,
     baseStat: entry.baseStat === 'hp' || entry.baseStat === 'def' ? entry.baseStat : 'atk',
@@ -408,18 +412,18 @@ export function settleEntry(
   const context = mechanismContext ?? resolveMechanismPlan(snapshot);
   const issues: CombatIssue[] = [];
   const character = snapshot.characters.find(item => item.id === entry.ownerId);
-  const element = ELEMENT_BY_ID[entry.element] ?? null;
-  const type = DAMAGE_TYPE_BY_ID[entry.damageType] ?? null;
+  const element = entry.formula === 'tune' && entry.element === 0 ? 'physical' : (ELEMENT_BY_ID[entry.element] ?? null);
+  const type = damageTypeOf(entry) ?? null;
   const entryPath = `entries.${typeof entry.id === 'string' ? entry.id : '<unknown>'}`;
 
   const formula = (entry as { formula?: unknown }).formula;
-  if (formula !== 'direct' && formula !== 'triggered') {
+  if (!isDamageFormula(formula) || (legacy(snapshot) && isCoefficientFormula(formula))) {
     issues.push(
       issue(
         'unknown-formula',
         'error',
         `${entryPath}.formula`,
-        `formula "${String(formula)}" is not direct or triggered`,
+        `unknown formula "${String(formula)}"`,
         typeof entry.id === 'string' ? entry.id : undefined,
       ),
     );
@@ -489,7 +493,7 @@ export function settleEntry(
     );
     return skipped(entry, type, element, issues);
   }
-  if (entry.element === 0) {
+  if (entry.element === 0 && formula !== 'tune') {
     issues.push(
       issue(
         'unknown-element',
@@ -595,15 +599,27 @@ export function settleEntry(
 
   // A build gap on the base stat is a missing key input; a gap on any other stat is an assumption
   // that propagates to the result's completeness but does not stop an otherwise computable hit.
-  const baseValue = effectiveStats[entry.baseStat];
-  const baseGaps = character.build.gaps.filter(gap => gap.stat === entry.baseStat && gap.certainty === 'unknown');
+  const mods = sumApplied(decisions);
+  const coefficient = isCoefficientFormula(formula);
+  const baseStat = formula === 'effect' ? 'effectCoeff' : formula === 'tune' ? 'tuneCoeff' : entry.baseStat;
+  const baseValue =
+    formula === 'effect'
+      ? 3674 + mods.effectCoeff
+      : formula === 'tune'
+        ? enemy.tuneCoefficient === undefined
+          ? undefined
+          : enemy.tuneCoefficient + mods.tuneCoeff
+        : effectiveStats[entry.baseStat];
+  const baseGaps = character.build.gaps.filter(gap => gap.stat === baseStat && gap.certainty === 'unknown');
   if (baseValue === undefined || !Number.isFinite(baseValue)) {
     issues.push(
       issue(
         'missing-input',
         'error',
-        `characters.${character.id}.build.stats.${entry.baseStat}`,
-        `base stat ${entry.baseStat} is not available`,
+        formula === 'tune'
+          ? `enemies.${enemy.id}.tuneCoefficient`
+          : `characters.${character.id}.build.stats.${baseStat}`,
+        `base stat ${baseStat} is not available`,
         entry.id,
       ),
     );
@@ -614,8 +630,10 @@ export function settleEntry(
       issues.push(issue('build-gap', 'error', `characters.${character.id}.build`, gap.reason, entry.id));
     return skipped(entry, type, element, issues);
   }
-  const usedStats = new Set<string>([entry.baseStat, `elementDmg:${element}`, DAMAGE_TYPE_STAT[type]]);
-  if (entry.canCrit) {
+  const usedStats = new Set<string>(
+    coefficient ? [] : [entry.baseStat, `elementDmg:${element}`, DAMAGE_TYPE_STAT[type]],
+  );
+  if (entry.canCrit && !coefficient) {
     usedStats.add('critRate');
     usedStats.add('critDmg');
   }
@@ -626,7 +644,7 @@ export function settleEntry(
       issue('build-gap', 'assumption', `characters.${character.id}.build`, `${gap.origin}: ${gap.reason}`, entry.id),
     );
   }
-  if (character.build.limits.precision === 'display') {
+  if (!coefficient && character.build.limits.precision === 'display') {
     issues.push(
       issue(
         'unit-anomaly',
@@ -655,47 +673,35 @@ export function settleEntry(
     return skipped(entry, type, element, issues);
   }
 
-  const mods = sumApplied(decisions);
-  if (mods.defenseEffectIds.length > 1) {
-    issues.push(
-      issue(
-        'duplicate-defense-reduction',
-        'error',
-        `entries.${entry.id}`,
-        `more than one defense reduction reaches this entry (${mods.defenseEffectIds.join(', ')}); the stacking rule is not verified`,
-        entry.id,
-      ),
-    );
-    return skipped(entry, type, element, issues);
+  const effectiveResistance = baseResistance - mods.resistanceReduction - mods.resistancePenetration;
+  if (legacy(snapshot)) {
+    if (mods.defenseReduction < 0 || mods.defenseReduction > 100)
+      issues.push(
+        issue('invalid-value', 'error', entryPath, 'legacy defense reduction must be within 0..100%', entry.id),
+      );
+    if (effectiveResistance < 0 || effectiveResistance > 80)
+      issues.push(
+        issue(
+          'resistance-out-of-range',
+          'error',
+          `enemies.${enemy.id}.resistance`,
+          'legacy kernel requires 0..80% resistance',
+          entry.id,
+        ),
+      );
+    if (decisions.filter(x => x.decision.applied && x.effect.kind === 'defenseReduction').length > 1)
+      issues.push(
+        issue(
+          'duplicate-defense-reduction',
+          'error',
+          entryPath,
+          'legacy kernel does not stack defense reduction',
+          entry.id,
+        ),
+      );
+    if (issues.some(item => item.severity === 'error')) return skipped(entry, type, element, issues);
   }
-  if (mods.defenseReduction !== undefined && (mods.defenseReduction < 0 || mods.defenseReduction > 100)) {
-    issues.push(
-      issue(
-        'invalid-value',
-        'error',
-        `entries.${entry.id}.defenseReduction`,
-        `defense reduction ${mods.defenseReduction} is outside 0..100`,
-        entry.id,
-      ),
-    );
-    return skipped(entry, type, element, issues);
-  }
-
-  const effectiveResistance = baseResistance - mods.resistanceReduction;
   const resistanceZone = zoneForResistance(effectiveResistance);
-  if (resistanceZone === undefined) {
-    issues.push(
-      issue(
-        'resistance-out-of-range',
-        'error',
-        `enemies.${enemy.id}.resistance.${element}`,
-        `effective resistance ${effectiveResistance.toFixed(4)}% is outside the supported 0..80% band`,
-        entry.id,
-      ),
-    );
-    return skipped(entry, type, element, issues);
-  }
-
   const multiplier = (multiplierPercent + mods.multiplierAdd) * (1 + mods.multiplierBoost / 100);
   if (!Number.isFinite(multiplier) || multiplier < 0) {
     issues.push(
@@ -710,14 +716,43 @@ export function settleEntry(
     return skipped(entry, type, element, issues);
   }
 
-  const panelBonus = resolveCharacterStatsBonus(effectiveStats, element, type);
+  const panelBonus =
+    coefficient || element === 'physical' ? 0 : resolveCharacterStatsBonus(effectiveStats, element, type);
   const damageBonus = 1 + (panelBonus + mods.damageBonus) / 100;
   const amplify = 1 + mods.damageAmplify / 100;
-  const vulnerability = Math.max(0, 1 + mods.vulnerability / 100);
+  // AFYG stores penetration as a signed adjustment to enemy damage reduction.
+  const reduction = (enemy.dmgReduction ?? 0) + mods.enemyDamageReduction + mods.damageReductionPenetration;
+  const vulnerability = Math.max(0, 1 + (mods.vulnerability - reduction) / 100);
   const characterTerm = 800 + 8 * character.level;
   const enemyDefense = 800 + 8 * (enemy.level - 1);
-  const effectiveDefense = enemyDefense * (1 - (mods.defenseReduction ?? 0) / 100);
-  const defense = characterTerm / (characterTerm + effectiveDefense);
+  const effectiveDefense = Math.max(
+    0,
+    enemyDefense * (1 - mods.defenseReduction / 100) * (1 - mods.ignoreDefense / 100),
+  );
+  const defense = Math.max(0.01, characterTerm / (characterTerm + effectiveDefense));
+  const boost = (formula === 'effect' ? 0 : (effectiveStats.breakBonus ?? 0)) + mods.tuneBreakBoost;
+  if (
+    (formula === 'tune' || (formula !== 'effect' && mods.tuneStrainLayer !== 0)) &&
+    effectiveStats.breakBonus === undefined &&
+    !decisions.some(d => d.decision.applied && d.effect.kind === 'tuneBreakBoost')
+  ) {
+    issues.push(
+      issue(
+        'missing-input',
+        'assumption',
+        `characters.${character.id}.build.stats.breakBonus`,
+        'Tune Break Boost missing, assuming 0',
+        entry.id,
+      ),
+    );
+  }
+  const tuneStrain = 1 + 0.0012 * boost * mods.tuneStrainLayer;
+  const tuneBreak = coefficient ? 1 + boost / 100 : 1;
+  const unison = 1 + 0.03 * mods.unisonBoonLayer;
+  const finalMultiplier = 1 + mods.finalMultiplier / 100;
+  const specialMultiplier = (1 + mods.specialBonus / 100) * mods.specialMultiplier;
+  const scaled = (baseValue * multiplier) / 100;
+  const damageBase = formula === 'effect' ? Math.round(scaled) : scaled;
 
   const trace: TraceStep[] = [
     {
@@ -726,7 +761,7 @@ export function settleEntry(
       unit: 'percent',
       detail: 'resolved from the frozen rate table or a manual value',
     },
-    { step: 'base', value: (baseValue * multiplier) / 100, unit: 'points', detail: `${entry.baseStat} x multiplier` },
+    { step: 'base', value: damageBase, unit: 'points', detail: `${baseStat} ${baseValue} x ${multiplier}%` },
     {
       step: 'damage-bonus',
       value: damageBonus,
@@ -749,14 +784,52 @@ export function settleEntry(
     },
   ];
 
-  const raw = ((baseValue * multiplier) / 100) * damageBonus * amplify * vulnerability * resistanceZone * defense;
+  const zones: DamageZones = {
+    damageBonus,
+    amplify,
+    vulnerability,
+    resistance: resistanceZone,
+    defense,
+    tuneStrain,
+    tuneBreak,
+    unison,
+    finalMultiplier,
+    specialMultiplier,
+  };
+  for (const step of ['tuneStrain', 'tuneBreak', 'unison', 'finalMultiplier', 'specialMultiplier'] as const) {
+    trace.push({ step, value: zones[step], unit: 'coefficient' });
+  }
+  const raw =
+    damageBase *
+    damageBonus *
+    amplify *
+    vulnerability *
+    resistanceZone *
+    defense *
+    tuneStrain *
+    tuneBreak *
+    unison *
+    finalMultiplier *
+    specialMultiplier;
+  if (
+    !Number.isFinite(raw) ||
+    damageBase < 0 ||
+    mods.tuneStrainLayer < 0 ||
+    mods.unisonBoonLayer < 0 ||
+    Object.values(zones).some(v => v < 0)
+  ) {
+    issues.push(
+      issue('invalid-value', 'error', entryPath, 'invalid damage coefficient, layer count or multiplier', entry.id),
+    );
+    return skipped(entry, type, element, issues);
+  }
   trace.push({ step: 'raw-per-hit', value: raw, unit: 'points' });
 
   let critRate: number | undefined;
   let critDmg: number | undefined;
   if (entry.canCrit) {
-    critRate = effectiveStats.critRate;
-    critDmg = effectiveStats.critDmg;
+    critRate = coefficient ? 0 : effectiveStats.critRate;
+    critDmg = coefficient ? 100 : effectiveStats.critDmg;
     if (critRate === undefined || !Number.isFinite(critRate)) {
       issues.push(
         issue(
@@ -781,7 +854,7 @@ export function settleEntry(
       );
       return skipped(entry, type, element, issues);
     }
-    critRate = Math.min(100, Math.max(0, critRate));
+    critRate = Math.min(100, Math.max(0, critRate + mods.critRateBonus));
     critDmg += mods.critDamageBonus;
     trace.push({ step: 'crit-rate', value: critRate, unit: 'percent', detail: 'clamped to 0..100' });
     trace.push({
@@ -807,7 +880,6 @@ export function settleEntry(
     detail: 'weighted from rounded endpoints, not rounded',
   });
 
-  const zones: DamageZones = { damageBonus, amplify, vulnerability, resistance: resistanceZone, defense };
   const skill: DamageResult['skill'] = { type: entry.skill.type };
   if (entry.skill.name !== undefined) skill.name = entry.skill.name;
   if (entry.skill.id !== undefined) skill.id = entry.skill.id;
@@ -821,7 +893,7 @@ export function settleEntry(
     formula: entry.formula,
     status: 'computed',
     hits: entry.hits,
-    baseStat: entry.baseStat,
+    baseStat,
     baseValue,
     multiplierPercent,
     zones,
