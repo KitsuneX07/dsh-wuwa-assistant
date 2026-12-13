@@ -343,11 +343,21 @@ function character(response: CharactersResponse, id: number): Character {
 await test('reads every owned character with attributes, weapon, skills, chains, and echoes', async t => {
   let roleListCalls = 0;
   let detailCalls = 0;
+  const cultivation: URLSearchParams[] = [];
   t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
     assert.ok(url instanceof URL);
     if (url.origin === 'https://event.kurobbs.com') return new Response('203.0.113.7');
     assert.equal(url.origin, 'https://api.kurobbs.com');
     assert.equal(options?.method, 'POST');
+    if (url.pathname === '/aki/calculator/roleCultivateStatus') {
+      const headers = new Headers(options.headers);
+      if (headers.get('token') !== 'account-secret' || headers.get('b-at') !== 'data-access') return reply([]);
+      cultivation.push(new URLSearchParams(String(options.body)));
+      return reply([
+        { roleId: 1102, skillBreakList: [] },
+        { roleId: 1210, skillBreakList: ['2-1', '3-3'] },
+      ]);
+    }
     assert.equal(options?.body, undefined);
     const headers = new Headers(options?.headers);
     assert.equal(headers.get('token'), null);
@@ -397,6 +407,7 @@ await test('reads every owned character with attributes, weapon, skills, chains,
     assert.deepEqual(plugin.records, records);
     assert.equal(roleListCalls, 1);
     assert.equal(detailCalls, 0);
+    assert.equal(cultivation.length, 0);
     assert.deepEqual(
       listing.order,
       roster.map(entry => entry.roleId),
@@ -413,6 +424,14 @@ await test('reads every owned character with attributes, weapon, skills, chains,
     const response = await plugin.call({ action: 'update' });
     assert.equal(detailCalls, 2);
     const view = connected(response);
+    assert.deepEqual(
+      cultivation.map(form => Object.fromEntries(form)),
+      [{ serverId: role.serverId, roleId: role.roleId, ids: '1210,1102' }],
+    );
+    assert.deepEqual(
+      view.characters.map(item => item.skillBreakList),
+      [['2-1', '3-3'], []],
+    );
     assert.equal(view.roles.length, 1);
     assert.equal(view.selected, selected);
     assert.equal(view.characters.length, 2);
@@ -420,6 +439,10 @@ await test('reads every owned character with attributes, weapon, skills, chains,
     assert.ok(view.fetchedAt);
     const exec = { signal: new AbortController().signal };
     const saved = await plugin.query({ operation: 'detail', characters: ['爱弥斯', 1102] }, exec);
+    const skillsOnly = await plugin.query({ operation: 'detail', characters: [1210], include: ['skills'] }, exec);
+    const skillRow = skillsOnly.characters[0];
+    assert.ok('skillBreakList' in skillRow);
+    assert.deepEqual(skillRow.skillBreakList, ['2-1', '3-3']);
     assert.equal(saved.characters[0].updatedAt, new Date(view.fetchedAt).toISOString());
     assert.deepEqual(
       saved.characters.map(row => row.name),
@@ -726,8 +749,13 @@ await test('drops the grant when KuroBBS rejects the account token', async t => 
 
 await test('fetches details only for the row the user updates', async t => {
   const requested: number[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0]) => {
+  const batches: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: Parameters<typeof fetch>[0], options?: RequestInit) => {
     assert.ok(url instanceof URL);
+    if (url.pathname === '/aki/calculator/roleCultivateStatus') {
+      batches.push(new URLSearchParams(String(options?.body)).get('ids') ?? '');
+      return new Response(null, { status: 503 });
+    }
     if (url.pathname === '/aki/roleBox/akiBox/roleData') return reply({ roleList: roster, showToGuest: true });
     assert.equal(url.pathname, '/aki/roleBox/akiBox/getRoleDetail');
     const id = Number(url.searchParams.get('id'));
@@ -760,6 +788,8 @@ await test('fetches details only for the row the user updates', async t => {
 
     const updated = connected(await plugin.call({ action: 'update', ids: [1102] }));
     assert.deepEqual(requested, [1102]);
+    assert.deepEqual(batches, ['1102']);
+    assert.equal(updated.characters[0].skillBreakList, undefined);
     assert.deepEqual(
       updated.characters.map(item => item.id),
       [1102],

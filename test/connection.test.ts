@@ -116,6 +116,7 @@ test('development files isolate the real grant, survive remounts and reject inco
     weaponType: { id: 1, name: '迅刀' },
     chainUnlocked: 1,
     skills: [],
+    skillBreakList: ['2-1', '3-3'],
     chains: [],
     attributes: [],
     echoes: { cost: 0, items: [] },
@@ -141,6 +142,7 @@ test('development files isolate the real grant, survive remounts and reject inco
   assert.doesNotMatch(JSON.stringify(file), /secret|private-key|123456789|漂泊者/);
   const first = file.data.roles[0];
   assert.equal(first.roster.characters[0].iconUrl, row.iconUrl);
+  assert.deepEqual(first.roster.characters[0].skillBreakList, row.skillBreakList);
   first.roster.characters[0].level = 55;
   first.roster.characters[0].futureOptional = true;
   file.data.roles.push({ id: 'other', name: 'other', roster: { order: [], characters: [], failures: [] } });
@@ -152,6 +154,10 @@ test('development files isolate the real grant, survive remounts and reject inco
   });
   const stale = plugin.roster();
   await started.promise;
+  const previous = structuredClone(file);
+  delete previous.data.roles[0].roster.characters[0].skillBreakList;
+  assert.equal((await dev('import', { file: previous })).local, true);
+  assert.equal((await (await plugin.roster()).json()).characters[0].skillBreakList, undefined);
   assert.equal((await dev('import', { file })).local, true);
   assert.equal((await (await plugin.roster()).json()).characters[0].level, 55);
   finish.resolve(reply({ accessToken: 'stale-token' }));
@@ -165,6 +171,7 @@ test('development files isolate the real grant, survive remounts and reject inco
   const listing = await (await plugin.roster()).json();
   assert.deepEqual(listing.order, [1205, 1102]);
   assert.equal(listing.characters[0].level, 55);
+  assert.deepEqual(listing.characters[0].skillBreakList, row.skillBreakList);
   assert.equal(listing.characters[0].futureOptional, undefined);
   const localRow = (await plugin.query({ operation: 'list' }, exec)).characters[0];
   assert.ok('level' in localRow && localRow.level === 55);

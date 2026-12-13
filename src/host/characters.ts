@@ -11,7 +11,7 @@ import type {
   CharacterWeapon,
   Role,
 } from '../shared/protocol.ts';
-import { fetchCharacterDetail, fetchCharacterList, httpsUrl, KuroError } from './kuro.ts';
+import { fetchCharacterDetail, fetchCharacterList, fetchSkillBreaks, httpsUrl, KuroError } from './kuro.ts';
 import type { KuroSession } from './kuro.ts';
 
 const DETAIL_CONCURRENCY = 4;
@@ -380,14 +380,32 @@ export async function readDetails(
   const settled = await Promise.allSettled(workers);
   const rejected = settled.find(result => result.status === 'rejected');
   if (rejected?.status === 'rejected') throw rejected.reason;
+  const loaded = characters.filter((character): character is Character => Boolean(character));
   if (verification) {
     for (; next < wanted.length; next++) failures[next] = characterFailure(wanted[next], verification);
+  } else if (loaded.length) {
+    try {
+      const nodes = await fetchSkillBreaks(
+        session,
+        role,
+        loaded.map(item => item.id),
+        signal,
+      );
+      for (const character of loaded) {
+        const list = nodes.get(character.id);
+        if (list) character.skillBreakList = list;
+      }
+    } catch (error) {
+      // Optional cultivation data must not discard successfully refreshed role-box details.
+      signal.throwIfAborted();
+      if (!(error instanceof KuroError)) throw error;
+    }
   }
 
   return {
     order,
     roster: refs.map(placeholder),
-    characters: characters.filter((character): character is Character => Boolean(character)),
+    characters: loaded,
     failures: failures.filter((failure): failure is CharacterFailure => Boolean(failure)),
   };
 }

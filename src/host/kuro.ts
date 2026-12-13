@@ -336,6 +336,30 @@ export async function fetchCharacterDetail(
   return data;
 }
 
+export async function fetchSkillBreaks(
+  { token, deviceId, dataToken }: KuroSession,
+  { roleId, serverId }: Role,
+  ids: number[],
+  signal: AbortSignal,
+): Promise<Map<number, string[]>> {
+  const data = await post(
+    '/aki/calculator/roleCultivateStatus',
+    { serverId, roleId, ids: ids.join(',') },
+    { ...appHeaders(deviceId), token, did: deviceId, 'b-at': dataToken ?? '' },
+    signal,
+  );
+  const nodes = new Map<number, string[]>();
+  if (!Array.isArray(data)) return nodes;
+  for (const item of data) {
+    const row = asRecord(item);
+    const list = row?.skillBreakList;
+    if (Array.isArray(list) && list.every(value => typeof value === 'string' && /^\d+-\d+$/.test(value))) {
+      nodes.set(Number(row?.roleId), list);
+    }
+  }
+  return nodes;
+}
+
 export async function checkInGame(
   { token, deviceId, dataToken }: KuroSession,
   { roleId, serverId }: Role,

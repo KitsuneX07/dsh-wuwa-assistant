@@ -71,6 +71,7 @@ function project(row: SavedRow, include: string[] | undefined, text: Text) {
     ...(include.includes('attributes') && { attributes: c.attributes }),
     ...(include.includes('weapon') && { weapon: weapon ?? null }),
     ...(include.includes('skills') && { skills: c.skills }),
+    ...(include.includes('skills') && c.skillBreakList && { skillBreakList: c.skillBreakList }),
     ...(include.includes('chains') && { chains: { unlocked: chainUnlocked, items: c.chains } }),
     ...(include.includes('echoes') && {
       echoes: {

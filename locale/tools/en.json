@@ -2,7 +2,7 @@
   "characters": "Read saved resonators, raw stats and Echo scores for the selected KuroBBS game role. No online updates. If needed, tell the user to update in the plugin and warn that frequent updates can trigger KuroBBS risk controls.",
   "operation": "list returns roster summaries. detail returns selected builds. Times use ISO 8601 and slots start at 1.",
   "targets": "Required for detail. Up to 8 full Chinese names or numeric resonator IDs.",
-  "include": "For detail only. Omit for all groups.",
+  "include": "For detail only. Omit for all groups. In the skills group, skillBreakList lists unlocked skill tree positions. An empty array means none are unlocked. A missing field means unknown.",
   "login": "Sign in to KuroBBS in the WuWa assistant first.",
   "role": "Select a bound game role in the WuWa assistant first.",
   "update": "Manually update the required data on the assistant's Resonators page. Frequent updates may trigger KuroBBS risk controls. Avoid repeated updates in a short period.",

@@ -140,6 +140,8 @@ export interface Character {
   attributes: CharacterAttribute[];
   weapon?: CharacterWeapon;
   skills: CharacterSkill[];
+  /** Unlocked skill-tree positions from KuroBBS. Absent means unknown, [] means none. */
+  skillBreakList?: string[];
   chains: CharacterChain[];
   echoes: CharacterEchoes;
 }

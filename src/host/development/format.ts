@@ -47,6 +47,7 @@ const character = named.extend({
     })
     .optional(),
   skills: z.array(z.object({ id: number.optional(), type: name, name, level: number, iconUrl })),
+  skillBreakList: z.array(z.string().regex(/^\d+-\d+$/)).optional(),
   chains: z.array(
     z.object({ order: number, name, description: z.string().optional(), iconUrl, unlocked: z.boolean() }),
   ),
