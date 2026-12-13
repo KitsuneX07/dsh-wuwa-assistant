@@ -18,17 +18,21 @@ DSH model access and KuroBBS authorization are separate. Configure the model or 
 
 Use npm for this repository's build. Use pnpm outside the checkout to avoid an implicit install in an npm project. From the repository root in a dedicated Bash shell, run each step only after the preceding one succeeds. In PowerShell use equivalent absolute paths and process-scoped `$env:DSH_HOME`.
 
+Resolve the npm `latest` tag once per preview. For compatibility checks, set `DSH_PREVIEW_VERSION` in the dedicated shell to `next` or an exact version before launch. Reuse the resolved `cli` for setup, startup and restarts in that preview. If resolution fails, report the requested version or tag and the registry error.
+
 ```bash
 npm run build
 repo="$PWD"
 work=$(mktemp -d)
 cd "$work" || exit 1
 export DSH_HOME="$work/home"
-cli='@deepseek-ai/dsh@0.2.2-rc.5'
+version=$(npm view "@deepseek-ai/dsh@${DSH_PREVIEW_VERSION:-latest}" version --prefer-online) || exit 1
+cli="@deepseek-ai/dsh@$version"
+printf 'Preview CLI %s\n' "$cli"
 bundle="$repo"
 ```
 
-For another DSH release, [identify the target version](../dsh-doc/references/locate-docs.md), adjust the tested CLI pin and check `--help` and `web --help`.
+When the resolved release changes, check `pnpm dlx "$cli" --help` and `pnpm dlx "$cli" web --help` before using the commands below. To reproduce an installed release, [identify its exact version](../dsh-doc/references/locate-docs.md) first.
 
 ```bash
 pnpm dlx "$cli" plugin --profile web add "link:$bundle"
