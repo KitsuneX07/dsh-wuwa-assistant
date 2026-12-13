@@ -1,0 +1,373 @@
+{
+  "label": "sample-b",
+  "note": "阶段一样本 B（dev-docs/combat/combat-data-and-formulas.md 1.3.3）：5★、长刃、五件熔山裂谷",
+  "character": {
+    "id": 1205,
+    "level": 90,
+    "breach": 6,
+    "element": "热熔"
+  },
+  "nanoka": {
+    "base": {
+      "hp": 10387.5,
+      "atk": 462.5,
+      "def": 1099.998
+    },
+    "attributeNodes": [
+      {
+        "id": "9",
+        "unlock": "500006",
+        "name": "暴击提升",
+        "param": "1.20%"
+      },
+      {
+        "id": "10",
+        "unlock": "500005",
+        "name": "攻击提升",
+        "param": "1.80%"
+      },
+      {
+        "id": "11",
+        "unlock": "500005",
+        "name": "攻击提升",
+        "param": "1.80%"
+      },
+      {
+        "id": "12",
+        "unlock": "500006",
+        "name": "暴击提升",
+        "param": "1.20%"
+      },
+      {
+        "id": "13",
+        "unlock": "500008",
+        "name": "暴击提升",
+        "param": "2.80%"
+      },
+      {
+        "id": "14",
+        "unlock": "500007",
+        "name": "攻击提升",
+        "param": "4.20%"
+      },
+      {
+        "id": "15",
+        "unlock": "500007",
+        "name": "攻击提升",
+        "param": "4.20%"
+      },
+      {
+        "id": "16",
+        "unlock": "500008",
+        "name": "暴击提升",
+        "param": "2.80%"
+      }
+    ],
+    "weakness": {
+      "breakRatio": 10000,
+      "mastery": 0
+    }
+  },
+  "weapon": {
+    "id": 21020016,
+    "level": 90,
+    "breach": 6,
+    "resonanceLevel": 1,
+    "mainStats": [
+      {
+        "name": "攻击",
+        "value": "587"
+      },
+      {
+        "name": "暴击伤害",
+        "value": "48.6%"
+      }
+    ],
+    "effectDescription": "攻击提升12%。造成伤害时获得1层【灼羽】，每0.5秒可获得1层。施放共鸣技能时额外获得5层。每层【灼羽】使共鸣技能伤害加成提升4%，可叠加14层。【灼羽】达到14层的10秒后，清空全部层数。"
+  },
+  "echoes": [
+    {
+      "slot": 0,
+      "sonata": {
+        "id": 2,
+        "pieces": 5
+      },
+      "mainStats": [
+        {
+          "name": "暴击",
+          "value": "22.0%"
+        }
+      ],
+      "subStats": [
+        {
+          "name": "攻击",
+          "value": "150",
+          "valid": false
+        },
+        {
+          "name": "暴击",
+          "value": "7.5%",
+          "valid": true
+        },
+        {
+          "name": "共鸣效率",
+          "value": "9.2%",
+          "valid": true
+        },
+        {
+          "name": "攻击",
+          "value": "7.9%",
+          "valid": true
+        },
+        {
+          "name": "暴击伤害",
+          "value": "18.6%",
+          "valid": true
+        },
+        {
+          "name": "共鸣技能伤害加成",
+          "value": "9.4%",
+          "valid": true
+        }
+      ]
+    },
+    {
+      "slot": 1,
+      "sonata": {
+        "id": 2,
+        "pieces": 5
+      },
+      "mainStats": [
+        {
+          "name": "热熔伤害加成",
+          "value": "30.0%"
+        }
+      ],
+      "subStats": [
+        {
+          "name": "攻击",
+          "value": "100",
+          "valid": false
+        },
+        {
+          "name": "攻击",
+          "value": "7.9%",
+          "valid": true
+        },
+        {
+          "name": "共鸣效率",
+          "value": "10.0%",
+          "valid": true
+        },
+        {
+          "name": "攻击",
+          "value": "40",
+          "valid": false
+        },
+        {
+          "name": "暴击伤害",
+          "value": "13.8%",
+          "valid": true
+        },
+        {
+          "name": "暴击",
+          "value": "6.3%",
+          "valid": true
+        }
+      ]
+    },
+    {
+      "slot": 2,
+      "sonata": {
+        "id": 2,
+        "pieces": 5
+      },
+      "mainStats": [
+        {
+          "name": "攻击",
+          "value": "30.0%"
+        }
+      ],
+      "subStats": [
+        {
+          "name": "攻击",
+          "value": "100",
+          "valid": false
+        },
+        {
+          "name": "共鸣解放伤害加成",
+          "value": "9.4%",
+          "valid": true
+        },
+        {
+          "name": "暴击",
+          "value": "6.9%",
+          "valid": true
+        },
+        {
+          "name": "共鸣效率",
+          "value": "8.4%",
+          "valid": true
+        },
+        {
+          "name": "暴击伤害",
+          "value": "17.4%",
+          "valid": true
+        },
+        {
+          "name": "攻击",
+          "value": "9.4%",
+          "valid": true
+        }
+      ]
+    },
+    {
+      "slot": 3,
+      "sonata": {
+        "id": 2,
+        "pieces": 5
+      },
+      "mainStats": [
+        {
+          "name": "攻击",
+          "value": "18.0%"
+        }
+      ],
+      "subStats": [
+        {
+          "name": "生命",
+          "value": "2280",
+          "valid": false
+        },
+        {
+          "name": "共鸣解放伤害加成",
+          "value": "10.9%",
+          "valid": true
+        },
+        {
+          "name": "攻击",
+          "value": "50",
+          "valid": false
+        },
+        {
+          "name": "暴击伤害",
+          "value": "17.4%",
+          "valid": true
+        },
+        {
+          "name": "防御",
+          "value": "12.8%",
+          "valid": false
+        },
+        {
+          "name": "暴击",
+          "value": "8.7%",
+          "valid": true
+        }
+      ]
+    },
+    {
+      "slot": 4,
+      "sonata": {
+        "id": 2,
+        "pieces": 5
+      },
+      "mainStats": [
+        {
+          "name": "攻击",
+          "value": "18.0%"
+        }
+      ],
+      "subStats": [
+        {
+          "name": "生命",
+          "value": "2280",
+          "valid": false
+        },
+        {
+          "name": "暴击",
+          "value": "6.3%",
+          "valid": true
+        },
+        {
+          "name": "暴击伤害",
+          "value": "12.6%",
+          "valid": true
+        },
+        {
+          "name": "共鸣解放伤害加成",
+          "value": "7.1%",
+          "valid": true
+        },
+        {
+          "name": "生命",
+          "value": "470",
+          "valid": false
+        },
+        {
+          "name": "攻击",
+          "value": "7.9%",
+          "valid": true
+        }
+      ]
+    }
+  ],
+  "sonataTiers": {
+    "2": {
+      "2": {
+        "desc": "热熔伤害提升10%",
+        "param": [
+          "10%"
+        ]
+      },
+      "5": {
+        "desc": "使用共鸣技能时，热熔伤害提升30%，持续15秒",
+        "param": [
+          "30%"
+        ]
+      }
+    }
+  },
+  "panel": [
+    {
+      "name": "生命",
+      "value": "15417"
+    },
+    {
+      "name": "攻击",
+      "value": "2779"
+    },
+    {
+      "name": "防御",
+      "value": "1239"
+    },
+    {
+      "name": "暴击",
+      "value": "70.7%"
+    },
+    {
+      "name": "暴击伤害",
+      "value": "278.4%"
+    },
+    {
+      "name": "共鸣效率",
+      "value": "127.6%"
+    },
+    {
+      "name": "偏谐值累积效率",
+      "value": "100.0%"
+    },
+    {
+      "name": "共鸣技能伤害加成",
+      "value": "9.4%"
+    },
+    {
+      "name": "共鸣解放伤害加成",
+      "value": "27.4%"
+    },
+    {
+      "name": "热熔伤害加成",
+      "value": "40.0%"
+    }
+  ]
+}

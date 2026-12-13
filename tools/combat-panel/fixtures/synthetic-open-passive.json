@@ -1,0 +1,30 @@
+{
+  "label": "synthetic-open-passive",
+  "note": "合成夹具：武器被动只有触发型分句，常驻部分未知；面板比可解释值高 20 点，验证“缺失按未知而非零”会留下未解残差而不是静默通过",
+  "character": {
+    "id": 990003,
+    "level": 90,
+    "breach": 0,
+    "element": "冷凝"
+  },
+  "nanoka": {
+    "base": { "hp": 1000, "atk": 100, "def": 500 },
+    "attributeNodes": [],
+    "weakness": { "breakRatio": 10000, "mastery": 0 }
+  },
+  "weapon": {
+    "id": 990004,
+    "level": 90,
+    "breach": 6,
+    "resonanceLevel": 1,
+    "mainStats": [{ "name": "攻击", "value": "200" }],
+    "effectDescription": "施放共鸣技能时，攻击提升20%，持续10秒。"
+  },
+  "echoes": [],
+  "sonataTiers": {},
+  "panel": [
+    { "name": "生命", "value": "1000" },
+    { "name": "攻击", "value": "320" },
+    { "name": "防御", "value": "500" }
+  ]
+}
