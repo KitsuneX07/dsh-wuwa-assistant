@@ -1,6 +1,7 @@
 // Public entry point for the combat kernel.
 
 import type { CombatReport, CombatSnapshot, CombatIssue } from '../../shared/combat/contracts.ts';
+import { settleCombatPlan } from './plan.ts';
 import { buildReport, blockedReport } from './report.ts';
 import { checkCompatibility, createSnapshot, inspectSnapshotStructure, validateSnapshot } from './snapshot.ts';
 import type { SnapshotDraft } from './snapshot.ts';
@@ -15,6 +16,8 @@ export * from './settle.ts';
 export * from './snapshot.ts';
 export * from './mechanism-catalog.ts';
 export * from './mechanisms.ts';
+export * from '../../shared/combat/plan.ts';
+export * from './plan.ts';
 
 /** Validate and settle a snapshot. Blocking structure/version issues never produce damage. */
 export function settle(snapshot: CombatSnapshot): CombatReport {
@@ -23,6 +26,7 @@ export function settle(snapshot: CombatSnapshot): CombatReport {
     if (structural.length > 0) return blockedReport(snapshot, structural);
     const compatibility = checkCompatibility(snapshot);
     if (compatibility.some(item => item.severity === 'error')) return blockedReport(snapshot, compatibility);
+    if (snapshot.plan !== undefined) return settleCombatPlan(snapshot, compatibility);
     return buildReport(snapshot, [...compatibility, ...validateSnapshot(snapshot)]);
   } catch (error) {
     return blockedReport(snapshot, [

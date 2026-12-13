@@ -123,10 +123,19 @@ export function mergeResults(results: DamageResult[]): MergeGroup[] {
 export function buildReport(snapshot: CombatSnapshot, compileIssues: CombatIssue[] = []): CombatReport {
   const mechanismContext = resolveMechanismPlan(snapshot);
   const results = settleSnapshot(snapshot, mechanismContext);
+  return reportFromResults(snapshot, results, [...compileIssues, ...mechanismContext.issues]);
+}
+
+/** Assemble a report from results already settled, including per-round plan slices. */
+export function reportFromResults(
+  snapshot: CombatSnapshot,
+  results: DamageResult[],
+  compileIssues: CombatIssue[] = [],
+): CombatReport {
   const totals = emptySummary();
   for (const result of results) addResult(totals, result);
 
-  const issues: CombatIssue[] = [...compileIssues, ...mechanismContext.issues, ...buildGapIssues(snapshot)];
+  const issues: CombatIssue[] = [...compileIssues, ...buildGapIssues(snapshot)];
   for (const result of results) issues.push(...result.issues);
 
   const turns = group(

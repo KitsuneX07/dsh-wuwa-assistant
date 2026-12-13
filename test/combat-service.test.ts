@@ -1,0 +1,655 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { Worker } from 'node:worker_threads';
+import type { Grant } from '../src/host/grant.ts';
+import { saveSnapshot } from '../src/host/snapshot.ts';
+import type { NanokaLookup } from '../src/host/combat/nanoka-read.ts';
+import { personalFingerprint } from '../src/host/combat/assemble.ts';
+import { combatDirectory, parseRecord, withRoleLock } from '../src/host/combat/record-store.ts';
+import { createCombatService, roleKeyFor } from '../src/host/combat/service.ts';
+import type { CombatRole } from '../src/host/combat/service.ts';
+import { combatTool } from '../src/host/tools/combat.ts';
+import { toolText } from '../src/host/tools/common.ts';
+import type { Character } from '../src/shared/protocol.ts';
+import type { PlanHit } from '../src/shared/combat/contracts.ts';
+
+const text = toolText('zh');
+
+function character(attack = '2000'): Character {
+  return {
+    id: 1205,
+    name: '长离',
+    level: 90,
+    breach: 0,
+    starLevel: 5,
+    element: { id: 2, name: '热熔' },
+    weaponType: { id: 1, name: '迅刀' },
+    chainUnlocked: 0,
+    skillBreakList: [],
+    skills: [{ type: '共鸣技能', name: '斩', level: 1 }],
+    chains: [],
+    attributes: [
+      { name: '攻击', value: attack },
+      { name: '暴击', value: '50%' },
+      { name: '暴击伤害', value: '200%' },
+      { name: '防御', value: '1000' },
+      { name: '生命', value: '10000' },
+    ],
+    echoes: { cost: 0, items: [] },
+    weapon: {
+      id: 21000001,
+      name: '测试刃',
+      typeId: 1,
+      starLevel: 5,
+      level: 90,
+      breach: 0,
+      resonanceLevel: 1,
+      mainStats: [{ name: '攻击', value: '400' }],
+    },
+  };
+}
+
+const nanoka: NanokaLookup = {
+  character(id) {
+    if (id !== 1205) return undefined;
+    return {
+      version: '3.8',
+      lang: 'zh',
+      fetchedAt: '2026-01-01T00:00:00.000Z',
+      data: {
+        id: 1205,
+        stats: { '0': { '90': { life: 10000, atk: 300, def: 400 } } },
+        skill: { damage: [{ id: '9001', element: 2, type: 4, related_property: '攻击', rate_lv: [10000] }] },
+      },
+    };
+  },
+  weapon(id) {
+    if (id !== 21000001) return undefined;
+    return {
+      version: '3.8',
+      lang: 'zh',
+      data: {
+        id: 21000001,
+        stats: { '0': { '90': [{ name: '攻击', value: 400 }] } },
+        effect: '',
+      },
+    };
+  },
+  sonata() {
+    return undefined;
+  },
+};
+
+function hit(percent: number): PlanHit {
+  return {
+    id: 'cycle-skill',
+    ownerId: 1205,
+    skill: { type: '共鸣技能', name: '斩' },
+    formula: 'direct',
+    element: 2,
+    damageType: 4,
+    baseStat: 'atk',
+    multiplier: { kind: 'manual', percent },
+    hits: 1,
+    canCrit: true,
+    source: { kind: 'manual', note: 'test' },
+  };
+}
+
+test('agent flow creates, edits one round, trials, undoes and rereads without touching the roster', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-combat-'));
+  const original = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (original === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = original;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const role = { id: 'a/1', serverId: 'a', roleId: '1', roleName: '玩家' };
+  const grant: Grant = { token: 'secret', deviceId: 'device', roles: [role], selected: role.id, account: { id: 'me' } };
+  saveSnapshot(grant, role, { roster: [], order: [1205], characters: [character()], failures: [] }, 1_000);
+  const cacheBefore = readdirSync(join(home, 'cache', 'wuwa-characters')).map(name =>
+    readFileSync(join(home, 'cache', 'wuwa-characters', name), 'utf8'),
+  );
+  const combatRole: CombatRole = {
+    roleKey: roleKeyFor(['me', 'a', '1']),
+    roleName: '玩家',
+    rows: [{ id: 1205, name: '长离', character: character(), updatedAt: 1_000 }],
+    rosterAt: new Date(1_000).toISOString(),
+  };
+  const service = createCombatService({ home, nanoka, now: () => new Date('2026-06-01T00:00:00.000Z') });
+  const created = service.create(combatRole, {
+    id: 'rotation',
+    name: '四轮',
+    characters: ['长离'],
+    hits: [
+      {
+        id: 'skill',
+        skillType: '共鸣技能',
+        skillName: '斩',
+        multiplierPercent: 100,
+        element: 2,
+        damageType: 4,
+        hits: 1,
+        canCrit: true,
+      },
+    ],
+  });
+  assert.equal(created.ok, true, created.ok ? '' : created.issues.map(item => item.detail).join('; '));
+  if (!created.ok) return;
+  assert.equal(created.value.revision, 1);
+  assert.equal(created.value.rounds.length, 4);
+  assert.equal(created.value.windowSeconds, 120);
+
+  const first = service.calculate(combatRole, 'rotation');
+  assert.equal(first.ok, true);
+  if (!first.ok) return;
+  assert.equal(first.value.rounds.length, 4);
+  assert.ok(first.value.expected > 0);
+  assert.equal(first.value.dps, first.value.expected / 120);
+  const roundDamage = first.value.rounds[0]?.expected ?? 0;
+  assert.ok(first.value.rounds.every(item => item.expected === roundDamage));
+
+  const edited = service.round(combatRole, 'rotation', 1, 'round-3', {
+    steps: [{ id: 'cast', kind: 'combo', hits: [hit(400)] }],
+  });
+  assert.equal(edited.ok, true, edited.ok ? '' : edited.issues.map(item => item.detail).join('; '));
+  if (!edited.ok) return;
+  assert.equal(edited.value.revision, 2);
+  assert.ok((edited.value.rounds[2]?.expected ?? 0) > roundDamage);
+  assert.equal(edited.value.rounds[0]?.expected, roundDamage);
+  assert.equal(edited.value.rounds[1]?.expected, roundDamage);
+  assert.equal(edited.value.rounds[3]?.expected, roundDamage);
+
+  const stale = service.round(combatRole, 'rotation', 1, 'round-3', {
+    steps: [{ id: 'cast', kind: 'combo', hits: [hit(100)] }],
+  });
+  assert.equal(stale.ok, false);
+  if (!stale.ok) assert.equal(stale.code, 'stale-revision');
+
+  const trial = service.trial(combatRole, 'rotation', {
+    character: '长离',
+    weapon: { id: 21000002, attack: 800, passive: { status: 'no-effect' } },
+  });
+  assert.equal(trial.ok, true, trial.ok ? '' : trial.issues.map(item => item.detail).join('; '));
+  if (!trial.ok) return;
+  assert.equal(trial.value.comparison.conclusion, 'not-comparable');
+  assert.equal(trial.value.comparison.reason, 'incomplete-settlement');
+  assert.equal(trial.value.comparison.gain, null);
+  const afterTrial = service.calculate(combatRole, 'rotation');
+  assert.equal(afterTrial.ok && afterTrial.value.revision, 2);
+  assert.equal(afterTrial.ok && afterTrial.value.expected, edited.value.expected);
+  assert.deepEqual(
+    readdirSync(join(home, 'cache', 'wuwa-characters')).map(name =>
+      readFileSync(join(home, 'cache', 'wuwa-characters', name), 'utf8'),
+    ),
+    cacheBefore,
+  );
+
+  const undone = service.undo(combatRole, 'rotation', 2);
+  assert.equal(undone.ok, true);
+  if (!undone.ok) return;
+  assert.equal(undone.value.expected, first.value.expected);
+  const secondUndo = service.undo(combatRole, 'rotation', undone.value.revision);
+  assert.equal(secondUndo.ok, false);
+  if (!secondUndo.ok) assert.equal(secondUndo.code, 'no-undo');
+
+  const reopened = createCombatService({ home, nanoka }).calculate(combatRole, 'rotation');
+  assert.equal(reopened.ok && reopened.value.expected, first.value.expected);
+  assert.equal(reopened.ok && reopened.value.revision, undone.value.revision);
+
+  const detail = service.detail(combatRole, 'rotation', 'round-2::cycle-skill');
+  assert.equal(detail.ok, true);
+  if (detail.ok) {
+    const zones = detail.value.zones as { damageBonus?: number } | null;
+    assert.ok(zones && typeof zones.damageBonus === 'number');
+  }
+
+  const rejected = service.batch(combatRole, 'rotation', undone.value.revision, [
+    { op: 'set-parameter', mechanism: '不存在', parameter: '层数', value: 1 },
+    { op: 'set-timing', windowSeconds: 10, windowSource: 'stated' },
+  ]);
+  assert.equal(rejected.ok, false);
+  const unchanged = service.calculate(combatRole, 'rotation');
+  assert.equal(unchanged.ok && unchanged.value.revision, undone.value.revision);
+  assert.equal(unchanged.ok && unchanged.value.windowSeconds, 120);
+
+  const batched = service.batch(combatRole, 'rotation', undone.value.revision, [
+    { op: 'set-timing', windowSeconds: 90, windowSource: 'stated' },
+    { op: 'round', roundId: 'round-4', durationSeconds: 15, durationSource: 'measured' },
+  ]);
+  assert.equal(batched.ok, true);
+  if (!batched.ok) return;
+  assert.equal(batched.value.windowSeconds, 90);
+  const batchUndo = service.undo(combatRole, 'rotation', batched.value.revision);
+  assert.equal(batchUndo.ok && batchUndo.value.windowSeconds, 120);
+  assert.equal(batchUndo.ok && batchUndo.value.rounds[3]?.dps, roundDamage / 30);
+
+  combatRole.rows = [{ id: 1205, name: '长离', character: character('3000'), updatedAt: 2_000 }];
+  const staleData = service.refresh(combatRole, 'rotation', 1, false);
+  assert.equal(staleData.ok, true);
+  if (staleData.ok) assert.match(staleData.notices.join(' '), /changed|过期|confirm|updated/i);
+  const still = service.calculate(combatRole, 'rotation');
+  assert.equal(still.ok && still.value.expected, first.value.expected);
+  assert.equal(still.ok && still.value.personalStale, true);
+  const current = still.ok ? still.value.revision : 0;
+  const confirmed = service.refresh(combatRole, 'rotation', current, true);
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  const refreshed = service.calculate(combatRole, 'rotation');
+  assert.equal(refreshed.ok && refreshed.value.personalStale, false);
+  assert.ok(refreshed.ok && refreshed.value.expected > first.value.expected);
+
+  const copy = service.saveAs(combatRole, 'rotation', 'rotation-copy');
+  assert.equal(copy.ok && copy.value.revision, 1);
+  const other = service.create(combatRole, {
+    id: 'other',
+    characters: [1205],
+    hits: [
+      { id: 'skill', skillType: '共鸣技能', multiplierPercent: 100, element: 2, damageType: 4, hits: 3, canCrit: true },
+    ],
+  });
+  assert.equal(other.ok, true);
+  const compared = service.compare(combatRole, 'rotation', 'other');
+  assert.equal(compared.ok, true);
+  if (compared.ok) {
+    assert.equal(compared.value.conclusion, 'same-window-gain');
+    assert.equal(compared.value.comparable, true);
+    assert.ok(compared.value.gain);
+    assert.ok(compared.value.differences.some(item => item.kind === 'hit'));
+  }
+
+  const rules = service.rules(combatRole, { character: '散华' });
+  assert.equal(rules.ok, true);
+  if (rules.ok) assert.ok(Array.isArray(rules.value.rules as unknown[]));
+
+  const candidate = service.candidate(
+    combatRole,
+    'rotation',
+    refreshed.ok ? refreshed.value.revision : 0,
+    {
+      declaration: {
+        id: 'test.bonus',
+        version: '1.0.0',
+        name: '测试加伤',
+        kind: 'inherent-skill',
+        characterIds: [1205],
+        scope: { characterIds: [1205], skillTypes: ['共鸣技能'] },
+        operations: [
+          { id: 'bonus', kind: 'damageEffect', effectKind: 'damageBonus', amount: { formula: 'constant', value: 10 } },
+        ],
+        family: 'test-bonus',
+      },
+      nanoka: { version: '3.8', lang: 'zh', ref: 'inherent.1', quote: '共鸣技能伤害加成10%', damageIds: ['9001'] },
+    },
+    1205,
+  );
+  assert.equal(candidate.ok, true, candidate.ok ? '' : candidate.issues.map(item => item.detail).join('; '));
+  if (!candidate.ok || !refreshed.ok) return;
+  assert.equal(candidate.value.expected, refreshed.value.expected);
+  const reviewed = service.review(combatRole, 'rotation', candidate.value.revision, 'test.bonus:1205', {
+    reviewer: 'tester',
+    accept: true,
+  });
+  assert.equal(reviewed.ok, true, reviewed.ok ? '' : reviewed.issues.map(item => item.detail).join('; '));
+  if (!reviewed.ok) return;
+  assert.ok(reviewed.value.expected > candidate.value.expected);
+
+  const credentials = {
+    async readRecord() {
+      return { kind: 'grant' as const, payload: grant };
+    },
+    async modifyRecord() {
+      throw new Error('unexpected write');
+    },
+    async deleteRecord() {
+      throw new Error('unexpected delete');
+    },
+  };
+  const tool = combatTool(credentials, text, { home, nanoka });
+  const signal = { signal: new AbortController().signal };
+  await assert.rejects(tool.execute({ action: 'list', extra: true }, signal), /参数/);
+  const listed = await tool.execute({ action: 'list' }, signal);
+  assert.equal(listed.ok, true);
+  const plans = listed.plans as { id: string }[];
+  assert.ok(plans.some(item => item.id === 'rotation'));
+  const calculated = await tool.execute({ action: 'calculate', planId: 'rotation-copy' }, signal);
+  assert.equal(calculated.ok, true);
+  assert.equal((calculated.summary as { revision: number }).revision, 1);
+  assert.deepEqual(
+    readdirSync(join(home, 'cache', 'wuwa-characters')).map(name =>
+      readFileSync(join(home, 'cache', 'wuwa-characters', name), 'utf8'),
+    ),
+    cacheBefore,
+  );
+});
+
+function harness(options?: { rate?: number[] }) {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-combat-'));
+  const lookup: NanokaLookup = {
+    character(id) {
+      if (id !== 1205) return undefined;
+      return {
+        version: '3.8',
+        lang: 'zh',
+        data: {
+          id: 1205,
+          stats: { '0': { '90': { life: 10000, atk: 300, def: 400 } } },
+          skill: {
+            damage: [
+              { id: '9001', element: 2, type: 4, related_property: '攻击', rate_lv: options?.rate ?? [10000, 20000] },
+              { id: '9002', element: 2, type: 1, related_property: '攻击', rate_lv: [5000] },
+            ],
+          },
+        },
+      };
+    },
+    weapon(id) {
+      if (id !== 21000001) return undefined;
+      return { version: '3.8', lang: 'zh', data: { id, stats: { '0': { '90': [{ name: '攻击', value: 400 }] } } } };
+    },
+    sonata(id) {
+      if (id !== 19) return undefined;
+      return {
+        version: '3.8',
+        lang: 'zh',
+        data: {
+          id: 19,
+          set: {
+            '2': { desc: '暴击提升10%', param: ['10%'] },
+            '3': { desc: '共鸣能量为0时，暴击提升20%', param: ['20%'] },
+          },
+        },
+      };
+    },
+  };
+  const role: CombatRole = {
+    roleKey: roleKeyFor(['tests', 'a', '1']),
+    roleName: '玩家',
+    rows: [{ id: 1205, name: '长离', character: character(), updatedAt: 1 }],
+    rosterAt: new Date(1).toISOString(),
+  };
+  const service = createCombatService({ home, nanoka: lookup, now: () => new Date('2026-06-01T00:00:00.000Z') });
+  return { home, lookup, role, service };
+}
+
+test('same window with different hit counts reports the window gain and the cast difference', () => {
+  const { home, role, service } = harness();
+  const once = service.create(role, {
+    id: 'once',
+    characters: [1205],
+    hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
+  });
+  const twice = service.create(role, {
+    id: 'twice',
+    characters: [1205],
+    hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 2, canCrit: true }],
+  });
+  assert.equal(once.ok && twice.ok, true);
+  const compared = service.compare(role, 'once', 'twice');
+  assert.equal(compared.ok, true);
+  if (!compared.ok || !once.ok || !twice.ok) return;
+  const left = service.calculate(role, 'once');
+  const right = service.calculate(role, 'twice');
+  assert.equal(left.ok && right.ok, true);
+  if (!left.ok || !right.ok) return;
+  assert.equal(left.value.windowSeconds, 120);
+  assert.equal(right.value.dps, (left.value.dps ?? 0) * 2);
+  assert.equal(compared.value.conclusion, 'same-window-gain');
+  assert.equal(compared.value.reason, 'rotation-differs');
+  assert.equal(compared.value.gain?.dps, (right.value.dps ?? 0) - (left.value.dps ?? 0));
+  assert.ok(compared.value.differences.some(item => item.kind === 'hit' && item.detail.includes('hits=')));
+  assert.ok(compared.value.differences.some(item => item.kind === 'round'));
+  assert.ok(once.value.assumptions.some(item => item.id === 'default-enemy'));
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('a different enemy or a different window does not get a gain', () => {
+  const { home, role, service } = harness();
+  service.create(role, {
+    id: 'base',
+    characters: [1205],
+    hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
+  });
+  service.saveAs(role, 'base', 'enemy');
+  service.saveAs(role, 'base', 'shorter');
+  const enemy = service.batch(role, 'enemy', 1, [
+    {
+      op: 'set-enemy',
+      enemy: { id: 'boss', level: 100, resistance: { 热熔: 20 } },
+    },
+  ]);
+  assert.equal(enemy.ok, true, enemy.ok ? '' : enemy.issues.map(item => item.detail).join('; '));
+  const byEnemy = service.compare(role, 'base', 'enemy');
+  assert.equal(byEnemy.ok && byEnemy.value.conclusion, 'not-comparable');
+  assert.equal(byEnemy.ok && byEnemy.value.reason, 'enemy-differs');
+  assert.equal(byEnemy.ok && byEnemy.value.gain, null);
+  service.batch(role, 'shorter', 1, [{ op: 'set-timing', windowSeconds: 90, windowSource: 'stated' }]);
+  const byWindow = service.compare(role, 'base', 'shorter');
+  assert.equal(byWindow.ok && byWindow.value.conclusion, 'not-comparable');
+  assert.equal(byWindow.ok && byWindow.value.reason, 'duration-differs');
+  assert.equal(byWindow.ok && byWindow.value.gain, null);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('confirmed refresh keeps the rotation and undo restores the old fingerprint', () => {
+  const { home, lookup, role, service } = harness();
+  const created = service.create(role, {
+    id: 'skill',
+    characters: [1205],
+    hits: [{ id: 'skill', damageId: '9001', skillType: '共鸣技能', skillName: '斩', hits: 1, canCrit: true }],
+  });
+  assert.equal(created.ok, true, created.ok ? '' : created.issues.map(item => item.detail).join('; '));
+  const labeled = service.batch(role, 'skill', 1, [
+    { op: 'round', roundId: 'round-2', label: '自定义' },
+    { op: 'set-conditions', conditions: ['站场'] },
+  ]);
+  assert.equal(labeled.ok, true, labeled.ok ? '' : labeled.issues.map(item => item.detail).join('; '));
+  const before = service.calculate(role, 'skill');
+  assert.equal(before.ok, true);
+  if (!before.ok) return;
+  const next = character();
+  next.skills = [{ type: '共鸣技能', name: '斩', level: 2 }];
+  role.rows = [{ id: 1205, name: '长离', character: next, updatedAt: 2 }];
+  const stale = service.refresh(role, 'skill', before.value.revision, false);
+  assert.equal(stale.ok, true);
+  if (stale.ok) assert.equal(stale.value.personalStale, true);
+  const confirmed = service.refresh(role, 'skill', before.value.revision, true);
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  const refreshed = service.calculate(role, 'skill');
+  assert.equal(refreshed.ok, true);
+  if (!refreshed.ok || !confirmed.ok) return;
+  assert.equal(refreshed.value.personalStale, false);
+  assert.ok(refreshed.value.expected > before.value.expected);
+  const outline = service.read(role, 'skill');
+  assert.equal(outline.ok && outline.value.rounds[1]?.steps.some(step => step.hits.length > 0), true);
+  if (outline.ok) assert.ok(outline.value.rounds[1]?.steps.length);
+  const undone = service.undo(role, 'skill', refreshed.value.revision);
+  assert.equal(undone.ok, true);
+  if (!undone.ok) return;
+  assert.equal(undone.value.expected, before.value.expected);
+  assert.equal(undone.value.personalStale, true);
+  const file = parseRecord(readFileSync(join(combatDirectory(home), role.roleKey, 'skill.json'), 'utf8'));
+  assert.equal(file.personalFingerprint === personalFingerprint(role.rows, [1205]), false);
+  assert.ok(file.history.some(item => item.baseline.plan?.rounds[1]?.label === '自定义'));
+  assert.equal(file.baseline.conditions.includes('站场'), true);
+  const reopened = createCombatService({ home, nanoka: lookup }).calculate(role, 'skill');
+  assert.equal(reopened.ok && reopened.value.personalStale, true);
+  assert.equal(reopened.ok && reopened.value.expected, before.value.expected);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('illegal batch input is rejected with a path and does not change the plan', () => {
+  const { home, role, service } = harness();
+  service.create(role, {
+    id: 'batch',
+    characters: [1205],
+    hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
+  });
+  const bogus = service.batch(role, 'batch', 1, [{ op: 'bogus' }]);
+  assert.equal(bogus.ok, false);
+  if (!bogus.ok) {
+    assert.equal(bogus.code, 'invalid');
+    assert.equal(bogus.issues[0]?.path, 'edits[0].op');
+  }
+  const nested = service.batch(role, 'batch', 1, [{ op: 'round', roundId: 'round-1', steps: 'nope' }]);
+  assert.equal(nested.ok, false);
+  if (!nested.ok) assert.equal(nested.issues[0]?.path, 'edits[0].steps');
+  const half = service.batch(role, 'batch', 1, [
+    { op: 'set-parameter', mechanism: '不存在', parameter: '层数', value: 1 },
+    { op: 'set-timing', windowSeconds: 10, windowSource: 'stated' },
+  ]);
+  assert.equal(half.ok, false);
+  const still = service.calculate(role, 'batch');
+  assert.equal(still.ok && still.value.revision, 1);
+  assert.equal(still.ok && still.value.windowSeconds, 120);
+  const bare = service.trial(role, 'batch', { character: 1205, weapon: { id: 1 } });
+  assert.equal(bare.ok, false);
+  if (!bare.ok)
+    assert.equal(
+      bare.issues.some(item => item.path === 'trial.weapon.attack'),
+      true,
+    );
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('omitted hits stay uncounted and a same-version sonata tier is frozen', () => {
+  const { home, role, service, lookup } = harness();
+  const missing = service.create(role, { id: 'empty', characters: [1205] });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) {
+    assert.match(missing.issues.map(item => item.detail).join(' '), /alternate branches/);
+    assert.match(missing.notices.join(' '), /9001/);
+    assert.match(missing.notices.join(' '), /9002/);
+  }
+  assert.equal(
+    readdirSync(join(combatDirectory(home), role.roleKey), { withFileTypes: true }).some(item =>
+      item.name.endsWith('.json'),
+    ),
+    false,
+  );
+  const equipped = character();
+  equipped.echoes = {
+    cost: 4,
+    items: [1, 2, 3].map(slot => ({
+      id: slot,
+      name: '声骸',
+      cost: 1,
+      quality: 5,
+      level: 25,
+      sonata: { id: 19, name: '无归的谬误', pieces: 3 },
+      mainStats: [{ name: '攻击', value: '100' }],
+      subStats: [],
+    })),
+  };
+  role.rows = [{ id: 1205, name: '长离', character: equipped, updatedAt: 1 }];
+  const created = service.create(role, {
+    id: 'set',
+    characters: [1205],
+    hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
+  });
+  assert.equal(created.ok, true, created.ok ? '' : created.notices.join('; '));
+  const file = parseRecord(readFileSync(join(combatDirectory(home), role.roleKey, 'set.json'), 'utf8'));
+  const tiers = file.baseline.characters[0]?.rebuild?.sonataTiers.map(item => item.pieces) ?? [];
+  assert.deepEqual(tiers, [2, 3]);
+  const mixed = createCombatService({
+    home,
+    nanoka: {
+      ...lookup,
+      weapon() {
+        return {
+          version: '3.9',
+          lang: 'zh',
+          data: { id: 21000001, stats: { '0': { '90': [{ name: '攻击', value: 400 }] } } },
+        };
+      },
+    },
+    now: () => new Date('2026-06-01T00:00:00.000Z'),
+  });
+  const rejected = mixed.create(role, {
+    id: 'mixed',
+    characters: [1205],
+    hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
+  });
+  assert.equal(rejected.ok, true);
+  if (rejected.ok) assert.match(rejected.notices.join(' '), /weapon 21000001/);
+  const mixedFile = parseRecord(readFileSync(join(combatDirectory(home), role.roleKey, 'mixed.json'), 'utf8'));
+  assert.equal(mixedFile.baseline.characters[0]?.rebuild, undefined);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('a parsed weapon passive can report a fixed-rotation gain', () => {
+  const { home, role, lookup } = harness();
+  const plans = createCombatService({
+    home,
+    nanoka: {
+      ...lookup,
+      weapon(id) {
+        if (id !== 21000001) return undefined;
+        return {
+          version: '3.8',
+          lang: 'zh',
+          data: {
+            id,
+            stats: { '0': { '90': [{ name: '攻击', value: 400 }] } },
+            effect: '攻击提升12%',
+          },
+        };
+      },
+    },
+    now: () => new Date('2026-06-01T00:00:00.000Z'),
+  });
+  const created = plans.create(role, {
+    id: 'weapon',
+    characters: [1205],
+    hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
+  });
+  assert.equal(created.ok, true, created.ok ? '' : created.notices.join('; '));
+  const trial = plans.trial(role, 'weapon', {
+    character: 1205,
+    weapon: {
+      id: 21000002,
+      attack: 800,
+      passive: { status: 'applied', contributions: [{ stat: 'atkPct', amount: 12, unit: 'percent' }] },
+    },
+  });
+  assert.equal(trial.ok, true, trial.ok ? '' : trial.issues.map(item => item.detail).join('; '));
+  if (!trial.ok) return;
+  assert.equal(trial.value.comparison.conclusion, 'same-rotation-gain');
+  assert.ok((trial.value.comparison.gain?.expected ?? 0) > 0);
+  assert.deepEqual(trial.value.comparison.differences, []);
+  const saved = plans.calculate(role, 'weapon');
+  assert.equal(saved.ok && saved.value.revision, 1);
+  rmSync(home, { recursive: true, force: true });
+});
+
+test('a role lock keeps two writers from committing the same revision', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'wuwa-lock-'));
+  const key = roleKeyFor(['lock']);
+  const worker = new Worker(
+    `import { withRoleLock } from ${JSON.stringify(new URL('../src/host/combat/record-store.ts', import.meta.url).href)};
+     import { parentPort, workerData } from 'node:worker_threads';
+     withRoleLock(workerData.dir, workerData.key, () => {
+       parentPort.postMessage('held');
+       const start = Date.now();
+       while (Date.now() - start < 250) {}
+     });
+     parentPort.postMessage('done');`,
+    { eval: true, execArgv: ['--experimental-strip-types'], workerData: { dir, key } },
+  );
+  const held = new Promise((resolve, reject) => {
+    worker.once('message', resolve);
+    worker.once('error', reject);
+  });
+  assert.equal(await held, 'held');
+  const started = Date.now();
+  withRoleLock(dir, key, () => undefined);
+  assert.ok(Date.now() - started >= 150);
+  await new Promise((resolve, reject) => {
+    worker.on('exit', resolve);
+    worker.on('error', reject);
+  });
+  rmSync(dir, { recursive: true, force: true });
+});

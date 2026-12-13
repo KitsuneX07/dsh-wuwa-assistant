@@ -130,7 +130,7 @@ test('a serialized snapshot settles offline to exactly the same numbers', () => 
 test('incompatible schema, kernel or ruleset versions are rejected with a location', () => {
   const { snapshot } = created({});
   const cases: { edit: (copy: typeof snapshot) => void; path: string; code: string }[] = [
-    { edit: copy => (copy.schemaVersion = 3), path: 'schemaVersion', code: 'schema' },
+    { edit: copy => (copy.schemaVersion = 4), path: 'schemaVersion', code: 'schema' },
     { edit: copy => (copy.kernel.version = '1.0.0'), path: 'kernel.version', code: 'kernel-version' },
     { edit: copy => (copy.kernel.id = 'other-kernel'), path: 'kernel.id', code: 'kernel-version' },
     { edit: copy => (copy.ruleset.version = '2'), path: 'ruleset.version', code: 'ruleset-version' },

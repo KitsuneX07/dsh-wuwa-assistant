@@ -15,16 +15,16 @@ import type { DamageType, Element, Unit } from './units.ts';
 export const COMBAT_SCHEMA = 'dsh-wuwa-combat-snapshot';
 export const COMBAT_SCHEMA_VERSION = 2;
 export const COMBAT_KERNEL_ID = 'dsh-wuwa-combat-kernel';
-export const COMBAT_KERNEL_VERSION = '0.2.0';
+export const COMBAT_KERNEL_VERSION = '0.3.0';
 export const COMBAT_RULESET_ID = 'dsh-wuwa-combat-rules';
 export const COMBAT_RULESET_VERSION = '1';
 
-/** Snapshot schema versions this build can read: 1 is the stage-2 shape without mechanisms. */
-export const SUPPORTED_SCHEMA_VERSIONS = [1, 2] as const;
+/** Snapshot schema versions this build can read. 1 has no mechanisms; 2 adds them; 3 adds a plan. */
+export const SUPPORTED_SCHEMA_VERSIONS = [1, 2, 3] as const;
 
-/** Minimum kernel version each schema needs. Schema 2 snapshots carry mechanism rules and must not
- * be settled by a kernel that would ignore them. */
-export const SCHEMA_KERNEL_MIN: Record<number, string> = { 1: '0.1.0', 2: '0.2.0' };
+/** Minimum kernel version each schema needs. A snapshot must not be settled by a kernel that would
+ * ignore fields it carries. */
+export const SCHEMA_KERNEL_MIN: Record<number, string> = { 1: '0.1.0', 2: '0.2.0', 3: '0.3.0' };
 
 export const MECHANISM_SCHEMA = 'dsh-wuwa-combat-mechanisms';
 export const MECHANISM_SCHEMA_VERSION = 1;
@@ -249,7 +249,8 @@ export type EffectScope =
       skillName?: string;
       skillNames?: string[];
     }
-  | { kind: 'entry'; entryId: string };
+  | { kind: 'entry'; entryId: string }
+  | { kind: 'entries'; entryIds: string[] };
 
 /** One declared modifier. `value` is always percentage points of the named kind. */
 export interface CombatEffect {
@@ -267,6 +268,8 @@ export interface CombatEffect {
   source: DataSourceRef;
   /** Set when the effect was materialized from a character-mechanism rule. */
   rule?: MechanismRef;
+  /** Plan expansion marks the effects it generated so a later edit can drop them. */
+  origin?: 'plan' | 'declared';
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -533,6 +536,8 @@ export interface DamageEntry {
   formula: 'direct' | 'triggered';
   /** For triggered damage: the entry/event that caused this independent settlement. */
   triggeredBy?: { entryId?: string; event?: string };
+  /** Set when a combat plan expanded this entry. Settlement still uses `turnId` as the round. */
+  attribution?: EntryAttribution;
   /** Nanoka element id 1..6. `0` is non-damage for character skills and must be rejected. */
   element: number;
   /** Nanoka `skill.damage[].type` number; mapped through DAMAGE_TYPE_BY_ID. */
@@ -558,6 +563,235 @@ export interface CombatTurn {
   label?: string;
 }
 
+/** Where an expanded plan hit sits in the rotation. Damage is counted on `turnId` only. */
+export interface EntryAttribution {
+  /** Stable id of the hit inside its template or summary line, before round remapping. */
+  localHitId: string;
+  /** Round whose steps authored the hit. Background damage can differ from the settlement round. */
+  authorRoundId: string;
+  stepId?: string;
+  templateId?: string;
+  templateStepId?: string;
+  /** Player-declared window flag. Absent means the kernel must not invent one. */
+  inWindow?: boolean;
+  background?: boolean;
+}
+
+export const COMBAT_PLAN_SCHEMA = 'dsh-wuwa-combat-plan';
+export const COMBAT_PLAN_VERSION = 1;
+
+export type PlanMode = 'summary' | 'steps';
+export type TimingSource = 'stated' | 'measured';
+export type RoundRole = 'opener' | 'cycle' | 'finisher' | 'custom';
+export type PlanStepKind = 'combo' | 'event' | 'note';
+
+export interface TeamSlot {
+  id: string;
+  characterId: number;
+  label?: string;
+}
+
+export interface PlanAssumption {
+  id: string;
+  text: string;
+}
+
+export interface StageCondition {
+  id: string;
+  text: string;
+}
+
+/** Duration is only present when the player stated it or measured it. Nothing is inferred. */
+export interface CombatTiming {
+  windowSeconds?: number;
+  windowSource?: TimingSource;
+}
+
+/** One damage line inside a step or a summary. `settleRoundId` moves settlement without a second copy. */
+export interface PlanHit {
+  id: string;
+  label?: string;
+  ownerId: number;
+  enemyId?: string;
+  skill: DamageEntry['skill'];
+  formula: 'direct' | 'triggered';
+  triggeredBy?: { hitId?: string; event?: string };
+  element: number;
+  damageType: number;
+  baseStat: 'atk' | 'hp' | 'def';
+  multiplier: MultiplierSource;
+  hits: number;
+  canCrit: boolean;
+  requires?: string[];
+  source: DataSourceRef;
+  /** Settlement round. Defaults to the round that authors this hit. */
+  settleRoundId?: string;
+  /** Declared only to split a window boundary. */
+  inWindow?: boolean;
+}
+
+export interface PlanStep {
+  id: string;
+  kind: PlanStepKind;
+  label?: string;
+  note?: string;
+  hits: PlanHit[];
+  inWindow?: boolean;
+}
+
+export type PlanEffectScope =
+  | { kind: 'global' }
+  | { kind: 'round-interval'; fromRoundId: string; toRoundId: string }
+  | { kind: 'step-interval'; fromStepId: string; toStepId: string; templateId?: string }
+  | { kind: 'step'; stepId: string; templateId?: string }
+  | { kind: 'hits'; hitIds: string[]; templateId?: string };
+
+/** A modifier authored on a plan, template, or round. Filters apply before entry scopes are frozen. */
+export interface PlanEffect {
+  id: string;
+  label?: string;
+  kind: EffectKind | string;
+  value: number;
+  unit: 'percent';
+  scope: PlanEffectScope;
+  characterIds?: number[];
+  damageTypes?: DamageType[];
+  elements?: Element[];
+  requires?: string[];
+  condition?: string;
+  source: DataSourceRef;
+}
+
+export interface RotationTemplate {
+  id: string;
+  label?: string;
+  steps: PlanStep[];
+  effects?: PlanEffect[];
+}
+
+export interface RoundOverride {
+  stepId: string;
+  hits?: PlanHit[];
+  omit?: boolean;
+  label?: string;
+  note?: string;
+  inWindow?: boolean;
+}
+
+export interface MechanismRoundOverride {
+  instanceId: string;
+  parameters?: Record<string, number>;
+  /** Template-local or expanded hit ids. Replaces the instance selection for this round only. */
+  hitIds?: string[];
+}
+
+export interface CombatRound {
+  id: string;
+  label?: string;
+  role: RoundRole;
+  templateId?: string;
+  /** Independent steps. Do not set this together with `templateId`. */
+  steps?: PlanStep[];
+  /** Appended after the template or independent steps. Not part of the template. */
+  extraSteps?: PlanStep[];
+  overrides?: RoundOverride[];
+  effects?: PlanEffect[];
+  durationSeconds?: number;
+  durationSource?: TimingSource;
+  /** Declares the whole round inside or outside the window when placement is otherwise unclear. */
+  inWindow?: boolean;
+  mechanismOverrides?: MechanismRoundOverride[];
+}
+
+export interface SummaryLine {
+  roundId: string;
+  hit: PlanHit;
+}
+
+export interface CombatPlan {
+  id: string;
+  schema: typeof COMBAT_PLAN_SCHEMA;
+  version: number;
+  mode: PlanMode;
+  team: TeamSlot[];
+  /** Enemy ids this plan may hit. Omit to allow every enemy on the snapshot. */
+  enemyIds?: string[];
+  stageConditions: StageCondition[];
+  assumptions: PlanAssumption[];
+  timing: CombatTiming;
+  templates: RotationTemplate[];
+  rounds: CombatRound[];
+  effects: PlanEffect[];
+  /** Used only when `mode` is `summary`. Ignored in steps mode so the two cannot double count. */
+  summary?: SummaryLine[];
+}
+
+export type WindowPlacement = 'inside' | 'outside' | 'unresolved' | 'unwindowed';
+
+export interface RotationHitView {
+  entryId: string;
+  settlementRoundId: string;
+  authorRoundId: string;
+  stepId?: string;
+  background: boolean;
+  placement: WindowPlacement;
+  expected?: number;
+}
+
+export interface RotationStepView {
+  id: string;
+  roundId: string;
+  templateId?: string;
+  templateStepId?: string;
+  kind: PlanStepKind;
+  label?: string;
+  note?: string;
+  /** Hits authored on this step, including background damage displayed here. */
+  entryIds: string[];
+  /** Authored here and settled on this same round. */
+  settledEntryIds: string[];
+  /** Authored here but settled on another round. Their damage is not added again. */
+  backgroundEntryIds: string[];
+  /** Hits whose trigger reference points at a hit authored on this step. */
+  triggeredEntryIds: string[];
+  /** Damage of `triggeredEntryIds`. A view only; round and global totals do not add it again. */
+  triggered: CombatSummary;
+}
+
+export interface RotationRoundView {
+  id: string;
+  label?: string;
+  role: RoundRole;
+  templateId?: string;
+  durationSeconds?: number;
+  durationSource?: TimingSource;
+  /** Full damage settled in this round divided by its declared duration. Null when that duration is missing. The combat window does not change it. */
+  dps: number | null;
+  steps: RotationStepView[];
+}
+
+export interface RotationReport {
+  planId: string;
+  mode: PlanMode;
+  windowSeconds?: number;
+  windowSource?: TimingSource;
+  assumptions: PlanAssumption[];
+  team: TeamSlot[];
+  stageConditions: StageCondition[];
+  /** Full declared rotation, including damage outside the window. */
+  damage: CombatSummary;
+  /** Null when no usable window was declared. */
+  included: CombatSummary | null;
+  excluded: CombatSummary;
+  unresolved: CombatSummary;
+  /** Null when the window is missing or any damage sits on an unclear boundary. */
+  dps: number | null;
+  dpsReason?: 'duration-unknown' | 'window-boundary' | 'window-invalid';
+  rounds: RotationRoundView[];
+  steps: RotationStepView[];
+  hits: RotationHitView[];
+}
+
 export interface CombatSnapshot {
   schema: typeof COMBAT_SCHEMA;
   schemaVersion: number;
@@ -575,8 +809,10 @@ export interface CombatSnapshot {
   turns: CombatTurn[];
   /** Player-declared states that effects and entries can require. */
   conditions: string[];
-  /** Character-mechanism rules. Present on schema 2; schema 1 snapshots omit it. */
+  /** Character-mechanism rules. Present on schema 2 and 3; schema 1 snapshots omit it. */
   mechanisms?: MechanismPlan;
+  /** Rotation source of truth on schema 3. Settlement re-expands it and does not trust stale entries. */
+  plan?: CombatPlan;
 }
 
 export type IssueSeverity = 'error' | 'assumption' | 'info';
@@ -616,7 +852,9 @@ export type CombatIssueCode =
   | 'mechanism-evidence'
   | 'mechanism-overwrite'
   | 'mechanism-derived'
-  | 'mechanism-entry-selection';
+  | 'mechanism-entry-selection'
+  | 'plan-duration'
+  | 'plan-window';
 
 export interface CombatIssue {
   code: CombatIssueCode;
@@ -748,4 +986,6 @@ export interface CombatReport {
     matches: boolean;
     skippedEntries: string[];
   };
+  /** Present only when the snapshot carries a combat plan. */
+  rotation?: RotationReport;
 }

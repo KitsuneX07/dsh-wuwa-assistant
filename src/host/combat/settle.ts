@@ -113,6 +113,8 @@ function scopeMatches(effect: CombatEffect, entry: DamageEntry): string | undefi
     }
     case 'entry':
       return scope.entryId === entry.id ? undefined : `scope is entry ${scope.entryId}`;
+    case 'entries':
+      return scope.entryIds.includes(entry.id) ? undefined : `scope is entries ${scope.entryIds.join('/')}`;
     default:
       return 'unknown scope';
   }
@@ -398,6 +400,7 @@ export function settleEntry(
   snapshot: CombatSnapshot,
   entry: DamageEntry,
   mechanismContext?: MechanismSettlementContext,
+  knownEntryIds?: ReadonlySet<string>,
 ): DamageResult {
   if (!entry || typeof entry !== 'object') {
     return unreadableEntry(entry, 0, new Error('entry is not an object'));
@@ -459,7 +462,9 @@ export function settleEntry(
     return skipped(entry, type, element, issues);
   }
   const triggeredById = entry.triggeredBy?.entryId;
-  if (triggeredById !== undefined && !snapshot.entries.some(item => item?.id === triggeredById)) {
+  const knownIds =
+    knownEntryIds ?? new Set(snapshot.entries.map(item => item?.id).filter(id => typeof id === 'string'));
+  if (triggeredById !== undefined && !knownIds.has(triggeredById)) {
     issues.push(
       issue(
         'unknown-reference',
@@ -866,13 +871,14 @@ export function settleEntry(
 export function settleSnapshot(
   snapshot: CombatSnapshot,
   mechanismContext?: MechanismSettlementContext,
+  knownEntryIds?: ReadonlySet<string>,
 ): DamageResult[] {
   const context = mechanismContext ?? resolveMechanismPlan(snapshot);
   const entries = Array.isArray(snapshot.entries) ? snapshot.entries : [];
   return entries.map((entry, index) => {
     try {
       if (!entry || typeof entry !== 'object') throw new Error(`entries[${index}] is not an object`);
-      return settleEntry(snapshot, entry, context);
+      return settleEntry(snapshot, entry, context, knownEntryIds);
     } catch (error) {
       return unreadableEntry(entry, index, error);
     }

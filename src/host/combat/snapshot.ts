@@ -19,6 +19,7 @@ import type {
   CombatEffect,
   CombatIssue,
   CombatSnapshot,
+  CombatPlan,
   CombatTurn,
   DamageEntry,
   EnemyState,
@@ -29,6 +30,7 @@ import type {
 } from '../../shared/combat/contracts.ts';
 import { buildFromRebuild, rebuildWithEquipment } from './build.ts';
 import type { WeaponBuildInput } from '../../shared/combat/contracts.ts';
+import { expandCombatPlan, inspectCombatPlan } from '../../shared/combat/plan.ts';
 import { emptyMechanismPlan, inspectMechanismPlan, validateMechanismPlan } from './mechanisms.ts';
 
 export type SnapshotResult =
@@ -48,6 +50,7 @@ export interface SnapshotDraft {
   turns: CombatTurn[];
   conditions?: string[];
   mechanisms?: MechanismPlan;
+  plan?: CombatPlan;
   kernel?: { id: string; version: string };
   ruleset?: { id: string; version: string };
   schemaVersion?: number;
@@ -116,7 +119,15 @@ export function inspectSnapshotStructure(input: unknown): CombatIssue[] {
   if (input.mechanisms !== undefined) {
     issues.push(...inspectMechanismPlan(input.mechanisms, 'mechanisms'));
   } else if (schemaVersion >= 2) {
-    bad('mechanisms', 'schema 2 snapshots must declare a mechanism plan', 'missing-field');
+    bad('mechanisms', 'schema 2 and 3 snapshots must declare a mechanism plan', 'missing-field');
+  }
+  if (input.plan !== undefined) {
+    issues.push(...inspectCombatPlan(input.plan));
+  } else if (schemaVersion === 3) {
+    bad('plan', 'schema 3 snapshots must declare a combat plan', 'missing-field');
+  }
+  if (schemaVersion < 3 && input.plan !== undefined) {
+    bad('plan', 'schema 1 and 2 snapshots cannot carry a combat plan; use schema 3');
   }
   if (schemaVersion <= 1 && input.mechanisms !== undefined) {
     const plan = input.mechanisms as Partial<MechanismPlan>;
@@ -249,12 +260,18 @@ export function inspectSnapshotStructure(input: unknown): CombatIssue[] {
         return;
       }
       const scope = value.scope;
-      if (!['global', 'character', 'skill', 'entry'].includes(String(scope.kind)))
+      if (!['global', 'character', 'skill', 'entry', 'entries'].includes(String(scope.kind)))
         bad(`${path}.scope.kind`, 'unknown effect scope');
       if (scope.kind === 'character' && typeof scope.characterId !== 'number')
         bad(`${path}.scope.characterId`, 'character scope needs a characterId');
       if (scope.kind === 'entry' && typeof scope.entryId !== 'string')
         bad(`${path}.scope.entryId`, 'entry scope needs an entryId');
+      if (
+        scope.kind === 'entries' &&
+        (!Array.isArray(scope.entryIds) || scope.entryIds.some(id => typeof id !== 'string'))
+      ) {
+        bad(`${path}.scope.entryIds`, 'entries scope needs entry ids');
+      }
       if (!isRecord(value.source) || typeof value.source.kind !== 'string') {
         bad(`${path}.source`, 'effect source {kind} is required', 'missing-field');
       }
@@ -500,6 +517,19 @@ function validateEffect(
       issue('unknown-reference', 'error', `${path}.scope.entryId`, `entry ${scope.entryId} is not in the snapshot`),
     );
   }
+  if (scope.kind === 'entries') {
+    if (!Array.isArray(scope.entryIds) || scope.entryIds.length === 0) {
+      issues.push(issue('invalid-value', 'error', `${path}.scope.entryIds`, 'entries scope needs at least one entry'));
+      return;
+    }
+    for (const entryId of scope.entryIds) {
+      if (!entryIds.has(entryId)) {
+        issues.push(
+          issue('unknown-reference', 'error', `${path}.scope.entryIds`, `entry ${entryId} is not in the snapshot`),
+        );
+      }
+    }
+  }
 }
 
 function validateEntry(
@@ -726,7 +756,9 @@ export function validateSnapshot(snapshot: CombatSnapshot): CombatIssue[] {
 function assemble(draft: SnapshotDraft): CombatSnapshot {
   const gameData = { ...draft.provenance.gameData };
   const personal = draft.provenance.personal ? { ...draft.provenance.personal } : null;
-  const schemaVersion = draft.schemaVersion ?? COMBAT_SCHEMA_VERSION;
+  const schemaVersion = draft.plan
+    ? Math.max(draft.schemaVersion ?? 3, 3)
+    : (draft.schemaVersion ?? COMBAT_SCHEMA_VERSION);
   const mechanisms = draft.mechanisms ?? (schemaVersion >= 2 ? emptyMechanismPlan() : undefined);
   const snapshot: CombatSnapshot = {
     schema: COMBAT_SCHEMA,
@@ -746,7 +778,25 @@ function assemble(draft: SnapshotDraft): CombatSnapshot {
     conditions: draft.conditions ?? [],
   };
   if (mechanisms !== undefined) snapshot.mechanisms = mechanisms;
+  if (draft.plan) snapshot.plan = draft.plan;
   return snapshot;
+}
+
+function applyPlan(snapshot: CombatSnapshot): CombatIssue[] {
+  if (!snapshot.plan) return [];
+  const expansion = expandCombatPlan(snapshot.plan, {
+    characterIds: new Set(snapshot.characters.map(character => character.id)),
+    enemyIds: new Set(snapshot.enemies.map(enemy => enemy.id)),
+  });
+  const declared = snapshot.effects.filter(effect => effect.origin !== 'plan');
+  const stageIds = new Set(snapshot.plan.stageConditions.map(condition => condition.id));
+  snapshot.entries = expansion.entries;
+  snapshot.effects = [...declared, ...expansion.effects];
+  snapshot.turns = expansion.turns;
+  snapshot.conditions = [
+    ...new Set([...snapshot.conditions.filter(condition => !stageIds.has(condition)), ...expansion.conditions]),
+  ];
+  return expansion.issues;
 }
 
 /**
@@ -756,11 +806,12 @@ function assemble(draft: SnapshotDraft): CombatSnapshot {
  */
 export function createSnapshot(draft: SnapshotDraft): SnapshotResult {
   const snapshot = assemble(structuredClone(draft));
+  const planIssues = snapshot.plan && inspectCombatPlan(snapshot.plan).length === 0 ? applyPlan(snapshot) : [];
   const structural = inspectSnapshotStructure(snapshot);
   if (structural.length > 0) return { ok: false, issues: structural };
   const compatibility = checkCompatibility(snapshot);
   if (compatibility.some(item => item.severity === 'error')) return { ok: false, issues: compatibility };
-  return { ok: true, snapshot, issues: [...compatibility, ...validateSnapshot(snapshot)] };
+  return { ok: true, snapshot, issues: [...compatibility, ...validateSnapshot(snapshot), ...planIssues] };
 }
 
 export function serializeSnapshot(snapshot: CombatSnapshot): string {

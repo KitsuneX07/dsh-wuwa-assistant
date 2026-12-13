@@ -1,0 +1,654 @@
+// Build a schema-3 snapshot from a saved resonator and optional Nanoka rows.
+// The caller never has to assemble the internal snapshot. Panel stats stay the saved baseline.
+// A rebuild is frozen only when base stats, nodes and equipment can be replayed without guessing.
+
+import { createHash } from 'node:crypto';
+import type { Character, CharacterEcho } from '../../shared/protocol.ts';
+import type {
+  CombatCharacter,
+  CombatIssue,
+  CombatSnapshot,
+  EnemyState,
+  GameDataRef,
+  PlanHit,
+  PlanStep,
+  RebuildInput,
+  WeaponBuildInput,
+} from '../../shared/combat/contracts.ts';
+import { standardFourRoundPlan } from '../../shared/combat/plan.ts';
+import type { CompactHit } from '../../shared/combat/service.ts';
+import { ELEMENT_BY_ID, ELEMENTS } from '../../shared/combat/units.ts';
+import type { Element } from '../../shared/combat/units.ts';
+import {
+  damageEntryFromNanoka,
+  echoInputsFromCharacter,
+  equipmentRebuildInput,
+  nanokaAttributeNodes,
+  nanokaBaseStats,
+  sonataTierInputs,
+  weaponInputFromNanoka,
+} from './adapters.ts';
+import type { SonataTierTable } from './adapters.ts';
+import type { NanokaCharacterDetail, NanokaDamageRecord, NanokaWeaponDetail } from './adapters.ts';
+import { buildFromPanel, buildFromRebuild, characterFromBuild, resolveBreakList } from './build.ts';
+import type { NanokaHit, NanokaLookup } from './nanoka-read.ts';
+import { createSnapshot } from './snapshot.ts';
+import type { SnapshotDraft, SnapshotResult } from './snapshot.ts';
+import type { SavedRow } from '../snapshot.ts';
+
+const HIT_LIMIT = 12;
+
+export interface AssembledPlan {
+  result: SnapshotResult;
+  notices: string[];
+  characterIds: number[];
+  gameData: GameDataRef;
+}
+
+export interface AssembleInput {
+  rows: SavedRow[];
+  characters: (number | string)[];
+  hits?: CompactHit[];
+  enemy?: EnemyState;
+  resistance?: number;
+  enemyLevel?: number;
+  version?: string;
+  lang?: string;
+  source?: 'stated' | 'measured';
+  planId?: string;
+  name?: string;
+  capturedAt?: string;
+  nanoka?: NanokaLookup;
+}
+
+interface Seed {
+  id: string;
+  skillType: string;
+  skillName?: string;
+  record: NanokaDamageRecord;
+}
+
+export function personalFingerprint(rows: SavedRow[], ids: number[]): string {
+  const payload = [...ids]
+    .sort((left, right) => left - right)
+    .map(id => {
+      const row = rows.find(item => item.id === id);
+      const character = row?.character;
+      return {
+        id,
+        updatedAt: row?.updatedAt ?? null,
+        level: character?.level ?? null,
+        chain: character?.chainUnlocked ?? null,
+        attributes: character?.attributes.map(item => [item.name, item.value]) ?? [],
+        weapon: character?.weapon
+          ? {
+              id: character.weapon.id,
+              level: character.weapon.level,
+              breach: character.weapon.breach ?? null,
+              resonance: character.weapon.resonanceLevel ?? null,
+            }
+          : null,
+        echoes:
+          character?.echoes.items.map(item => ({
+            id: item.id,
+            main: item.mainStats.map(stat => [stat.name, stat.value]),
+            sub: item.subStats.map(stat => [stat.name, stat.value]),
+            sonata: item.sonata?.id ?? null,
+            pieces: item.sonata?.pieces ?? null,
+          })) ?? [],
+        breaks: character?.skillBreakList ?? null,
+        skills: character?.skills.map(item => [item.type, item.name, item.level]) ?? [],
+      };
+    });
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+export function assemblePlan(input: AssembleInput): AssembledPlan {
+  const notices: string[] = [];
+  const lang = input.lang ?? 'zh';
+  const selected: Character[] = [];
+  for (const query of input.characters) {
+    const row = findRow(input.rows, query);
+    if (!row?.character) {
+      return {
+        result: {
+          ok: false,
+          issues: [issue('missing-input', `roster.${String(query)}`, 'saved resonator detail is missing')],
+        },
+        notices,
+        characterIds: [],
+        gameData: { kind: 'nanoka', version: input.version ?? 'unversioned', lang },
+      };
+    }
+    selected.push(row.character);
+  }
+  if (selected.length === 0 || selected.length > 3) {
+    return {
+      result: { ok: false, issues: [issue('invalid-value', 'characters', 'choose 1 to 3 saved resonators')] },
+      notices,
+      characterIds: [],
+      gameData: { kind: 'nanoka', version: input.version ?? 'unversioned', lang },
+    };
+  }
+
+  const gameVersion = { value: input.version };
+  let fetchedAt: string | undefined;
+  const characters: CombatCharacter[] = [];
+  const seeds = new Map<number, Seed[]>();
+  for (const character of selected) {
+    const element = elementOf(character);
+    if (!element) {
+      return {
+        result: {
+          ok: false,
+          issues: [issue('unknown-element', `characters.${character.id}.element`, 'element is not modelled')],
+        },
+        notices,
+        characterIds: selected.map(item => item.id),
+        gameData: { kind: 'nanoka', version: gameVersion.value ?? 'unversioned', lang },
+      };
+    }
+    const cached = boundHit(input.nanoka?.character(character.id), 'character', character.id, lang, gameVersion.value);
+    if (cached.mismatch) {
+      return {
+        result: { ok: false, issues: [cached.mismatch] },
+        notices,
+        characterIds: selected.map(item => item.id),
+        gameData: { kind: 'nanoka', version: gameVersion.value ?? 'unversioned', lang },
+      };
+    }
+    if (cached.hit) {
+      gameVersion.value ??= cached.hit.version;
+      fetchedAt ??= cached.hit.fetchedAt;
+      seeds.set(character.id, readSeeds(cached.hit.data));
+    }
+    const panel = buildFromPanel({
+      id: character.id,
+      name: character.name,
+      level: character.level,
+      element,
+      attributes: character.attributes,
+    });
+    const combat = characterFromBuild(
+      { id: character.id, name: character.name, level: character.level, element },
+      panel,
+    );
+    combat.chains = character.chainUnlocked;
+    const rebuild = freezeRebuild(character, element, cached.hit, input.nanoka, gameVersion, lang, notices);
+    if (rebuild) combat.rebuild = rebuild;
+    characters.push(combat);
+  }
+
+  const gameData: GameDataRef = {
+    kind: 'nanoka',
+    version: gameVersion.value ?? 'unversioned',
+    lang,
+    ...(fetchedAt === undefined ? {} : { fetchedAt }),
+  };
+  const levels = new Map(selected.map(character => [character.id, character]));
+  const hits = input.hits?.length
+    ? hitsFromCaller(input.hits, characters, seeds, levels, gameData, notices)
+    : missingHits(characters, seeds, notices);
+  if (!hits.ok) {
+    return {
+      result: { ok: false, issues: hits.issues },
+      notices,
+      characterIds: characters.map(item => item.id),
+      gameData,
+    };
+  }
+  const enemy = input.enemy ?? defaultEnemy(input.enemyLevel ?? 90, input.resistance ?? 10);
+  if (input.enemy === undefined) {
+    notices.push(
+      input.resistance === undefined
+        ? 'enemy level and resistance were not supplied; assumed level 90 and 10% on every element'
+        : 'enemy level was not supplied; assumed level 90',
+    );
+  }
+  const source = input.source ?? 'stated';
+  const plan = standardFourRoundPlan({
+    ...(input.planId === undefined ? {} : { id: input.planId }),
+    team: characters.map((character, index) => ({
+      id: `slot-${index + 1}`,
+      characterId: character.id,
+      ...(character.name === undefined ? {} : { label: character.name }),
+    })),
+    opener: cloneSteps('open', hits.hits),
+    cycle: { id: 'cycle', label: '循环', steps: cloneSteps('cycle', hits.hits) },
+    finisher: cloneSteps('end', hits.hits),
+    source,
+    assumptions: [
+      {
+        id: 'declared-timing',
+        text: '120 秒窗口和每轮 30 秒来自调用方声明，不是按键或动画推算。',
+      },
+      ...(input.enemy === undefined
+        ? [
+            {
+              id: 'default-enemy',
+              text: `敌人未提供，按 ${input.enemyLevel ?? 90} 级、全元素 ${input.resistance ?? 10}% 抗性假设。`,
+            },
+          ]
+        : []),
+    ],
+    enemyIds: [enemy.id],
+  });
+  const draft: SnapshotDraft = {
+    provenance: {
+      gameData,
+      personal: { kind: 'kurobbs', ...(input.capturedAt === undefined ? {} : { fetchedAt: input.capturedAt }) },
+    },
+    characters,
+    enemies: [enemy],
+    turns: [],
+    conditions: [],
+    plan,
+  };
+  return { result: createSnapshot(draft), notices, characterIds: characters.map(item => item.id), gameData };
+}
+
+export function rebuildCharacter(character: CombatCharacter, rebuild: RebuildInput): CombatCharacter {
+  const next = characterFromBuild(
+    { id: character.id, name: character.name, level: character.level, element: character.element },
+    buildFromRebuild(rebuild),
+    rebuild,
+  );
+  if (character.chains !== undefined) next.chains = character.chains;
+  return next;
+}
+
+function freezeRebuild(
+  character: Character,
+  element: Element,
+  cached: NanokaHit | undefined,
+  nanoka: NanokaLookup | undefined,
+  gameVersion: { value?: string },
+  lang: string,
+  notices: string[],
+): RebuildInput | undefined {
+  const detail = cached?.data as NanokaCharacterDetail | undefined;
+  const breach = character.breach ?? 0;
+  const base = nanokaBaseStats(detail, breach, character.level);
+  if (base.atk === undefined || base.hp === undefined || base.def === undefined) {
+    notices.push(`rebuild for ${character.id} was not frozen: Nanoka base stats are missing`);
+    return undefined;
+  }
+  const nodes = resolveBreakList(character.skillBreakList);
+  if (nodes.state !== 'complete' && nodes.state !== 'none') {
+    notices.push(`rebuild for ${character.id} was not frozen: skill nodes are ${nodes.state}`);
+    return undefined;
+  }
+  const pieces = new Map<number, number>();
+  for (const echo of character.echoes.items) {
+    if (echo.sonata && echo.sonata.pieces >= 2) pieces.set(echo.sonata.id, echo.sonata.pieces);
+  }
+  const tiers: SonataTierTable = {};
+  for (const setId of pieces.keys()) {
+    const row = boundHit(nanoka?.sonata(setId), 'sonata', setId, lang, gameVersion.value);
+    if (row.mismatch || !row.hit) {
+      notices.push(
+        `rebuild for ${character.id} was not frozen: sonata ${setId} is not in the ${gameVersion.value ?? 'same'}/${lang} cache`,
+      );
+      return undefined;
+    }
+    gameVersion.value ??= row.hit.version;
+    const table = sonataTable(row.hit.data);
+    if (!table) {
+      notices.push(`rebuild for ${character.id} was not frozen: sonata ${setId} has no tier table`);
+      return undefined;
+    }
+    tiers[String(setId)] = table;
+  }
+  const sonataTiers = sonataTierInputs(tiers, pieces);
+  if (!sonataTiers.value) {
+    notices.push(`rebuild for ${character.id} was not frozen: sonata tiers could not be read`);
+    return undefined;
+  }
+  const echoes = echoInputsFromCharacter(character.echoes.items.map(echoRow));
+  if (echoes.issues.some(item => item.severity === 'error') || !echoes.value) {
+    notices.push(`rebuild for ${character.id} was not frozen: echo stats could not be read`);
+    return undefined;
+  }
+  let weapon: WeaponBuildInput | null = null;
+  if (character.weapon) {
+    const weaponCache = boundHit(
+      nanoka?.weapon(character.weapon.id),
+      'weapon',
+      character.weapon.id,
+      lang,
+      gameVersion.value,
+    );
+    if (weaponCache.mismatch || !weaponCache.hit) {
+      notices.push(
+        `rebuild for ${character.id} was not frozen: weapon ${character.weapon.id} is not in the ${gameVersion.value ?? 'same'}/${lang} cache`,
+      );
+      return undefined;
+    }
+    gameVersion.value ??= weaponCache.hit.version;
+    const resolved = weaponInputFromNanoka(weaponCache.hit.data as NanokaWeaponDetail | undefined, {
+      level: character.weapon.level,
+      breach: character.weapon.breach ?? 0,
+      resonanceLevel: character.weapon.resonanceLevel ?? 1,
+    });
+    if (!resolved.value || resolved.issues.some(item => item.severity === 'error')) {
+      notices.push(
+        `rebuild for ${character.id} was not frozen: weapon ${character.weapon.id} is not in the Nanoka cache`,
+      );
+      return undefined;
+    }
+    weapon = resolved.value;
+  }
+  const attributeNodes = nanokaAttributeNodes(detail);
+  const applied = nodes.state === 'complete' ? (attributeNodes.value ?? []) : [];
+  return equipmentRebuildInput({
+    base,
+    element,
+    nodes: applied,
+    nodeState: nodes.state,
+    weapon,
+    echoes: echoes.value,
+    sonataTiers: sonataTiers.value,
+  });
+}
+
+function echoRow(echo: CharacterEcho) {
+  return { id: echo.id, slot: echo.slot, mainStats: echo.mainStats, subStats: echo.subStats };
+}
+
+function findRow(rows: SavedRow[], query: number | string): SavedRow | undefined {
+  const key = String(query).trim();
+  return rows.find(row => String(row.id) === key || row.name === key);
+}
+
+function elementOf(character: Character): Element | undefined {
+  if (ELEMENTS.includes(character.element.name as Element)) return character.element.name as Element;
+  return ELEMENT_BY_ID[character.element.id];
+}
+
+function readSeeds(data: unknown): Seed[] {
+  const root = asRecord(data);
+  if (!root) return [];
+  const groups: { type: string; name?: string; damage: unknown }[] = [];
+  const skill = asRecord(root.skill);
+  if (skill && Array.isArray(skill.damage)) groups.push({ type: '技能', damage: skill.damage });
+  for (const key of ['skills', 'skill']) {
+    const value = root[key];
+    if (!Array.isArray(value)) continue;
+    for (const group of value) {
+      const record = asRecord(group);
+      if (!record || !Array.isArray(record.damage)) continue;
+      groups.push({
+        type: typeof record.type === 'string' ? record.type : '技能',
+        ...(typeof record.name === 'string' ? { name: record.name } : {}),
+        damage: record.damage,
+      });
+    }
+  }
+  const seeds: Seed[] = [];
+  for (const group of groups) {
+    if (!Array.isArray(group.damage)) continue;
+    for (const item of group.damage) {
+      const record = asRecord(item);
+      if (!record) continue;
+      const id = record.id === undefined ? '' : String(record.id);
+      if (!id) continue;
+      seeds.push({
+        id,
+        skillType: group.type,
+        ...(group.name === undefined ? {} : { skillName: group.name }),
+        record: {
+          id: record.id,
+          element: record.element,
+          type: record.type,
+          related_property: record.related_property,
+          rate_lv: record.rate_lv,
+        },
+      });
+    }
+  }
+  return seeds;
+}
+
+function missingHits(
+  characters: CombatCharacter[],
+  seeds: Map<number, Seed[]>,
+  notices: string[],
+): { ok: false; issues: CombatIssue[] } {
+  const issues: CombatIssue[] = [];
+  for (const character of characters) {
+    const rows = seeds.get(character.id) ?? [];
+    const shown = rows.slice(0, HIT_LIMIT);
+    const names = shown.map(seed => `${seed.id}${seed.skillName ? ` ${seed.skillName}` : ''}`).join(', ');
+    if (rows.length === 0) {
+      issues.push(
+        issue('missing-input', `characters.${character.id}.hits`, 'no Nanoka damage rows and no hits were supplied'),
+      );
+      continue;
+    }
+    notices.push(
+      rows.length > shown.length
+        ? `damage candidates for ${character.id} (first ${HIT_LIMIT} of ${rows.length}): ${names}`
+        : `damage candidates for ${character.id}: ${names}`,
+    );
+    issues.push(
+      issue(
+        'missing-input',
+        'hits',
+        `Nanoka damage rows for ${character.id} are alternate branches. Supply hits with damageId and an explicit hit count; they are not counted once each.`,
+      ),
+    );
+  }
+  return { ok: false, issues };
+}
+
+export function refreshPlanSkillLevels(snapshot: CombatSnapshot, rows: SavedRow[]): void {
+  const levels = new Map(rows.map(row => [row.id, row.character]));
+  const visit = (hit: PlanHit) => {
+    if (hit.multiplier.kind !== 'rate_lv') return;
+    const level = skillLevelOf(levels.get(hit.ownerId), hit.skill.type, hit.skill.name);
+    const max = hit.multiplier.values.length;
+    hit.multiplier.index = Math.min(Math.max(level, 1), max) - 1;
+  };
+  const visitSteps = (steps: PlanStep[] | undefined) => {
+    for (const step of steps ?? []) step.hits.forEach(visit);
+  };
+  for (const template of snapshot.plan?.templates ?? []) visitSteps(template.steps);
+  for (const round of snapshot.plan?.rounds ?? []) {
+    visitSteps(round.steps);
+    visitSteps(round.extraSteps);
+    for (const override of round.overrides ?? []) override.hits?.forEach(visit);
+  }
+}
+
+function boundHit(
+  hit: NanokaHit | undefined,
+  kind: string,
+  id: number,
+  lang: string,
+  version: string | undefined,
+): { hit?: NanokaHit; mismatch?: CombatIssue } {
+  if (!hit) return {};
+  if (hit.lang !== lang || (version !== undefined && hit.version !== version)) {
+    return {
+      mismatch: issue(
+        'invalid-value',
+        `${kind}.${id}.version`,
+        `Nanoka ${hit.version}/${hit.lang} does not match ${version ?? 'unbound'}/${lang}`,
+      ),
+    };
+  }
+  return { hit };
+}
+
+function sonataTable(data: unknown): SonataTierTable[string] | undefined {
+  const root = asRecord(data);
+  const table = asRecord(root?.set) ?? root;
+  if (!table) return undefined;
+  const entries = Object.entries(table).filter(([key, value]) => /^\d+$/.test(key) && asRecord(value));
+  if (entries.length === 0) return undefined;
+  return Object.fromEntries(entries) as SonataTierTable[string];
+}
+
+function hitsFromCaller(
+  compact: CompactHit[],
+  characters: CombatCharacter[],
+  seeds: Map<number, Seed[]>,
+  levels: Map<number, Character>,
+  gameData: GameDataRef,
+  notices: string[],
+): { ok: true; hits: PlanHit[] } | { ok: false; issues: CombatIssue[] } {
+  if (compact.length > HIT_LIMIT) {
+    return { ok: false, issues: [issue('invalid-value', 'hits', `at most ${HIT_LIMIT} hits`)] };
+  }
+  const hits: PlanHit[] = [];
+  const seen = new Set<string>();
+  for (const hit of compact) {
+    if (!hit.id || seen.has(hit.id))
+      return { ok: false, issues: [issue('duplicate-id', 'hits', 'hit ids must be unique')] };
+    seen.add(hit.id);
+    const owner = hit.ownerId ?? characters[0]?.id;
+    const character = characters.find(item => item.id === owner);
+    if (!character || owner === undefined) {
+      return {
+        ok: false,
+        issues: [issue('unknown-reference', `hits.${hit.id}.ownerId`, 'hit owner is not on the team')],
+      };
+    }
+    const seed =
+      hit.damageId === undefined ? undefined : (seeds.get(character.id) ?? []).find(item => item.id === hit.damageId);
+    if (hit.multiplierPercent === undefined && !seed) {
+      return {
+        ok: false,
+        issues: [issue('missing-input', `hits.${hit.id}`, 'supply multiplierPercent or a cached damageId')],
+      };
+    }
+    if (hit.canCrit === undefined) notices.push(`hit ${hit.id} can crit because no flag was supplied`);
+    if (hit.hits === undefined) notices.push(`hit ${hit.id} is counted once because no hit count was supplied`);
+    const skillLevel = skillLevelOf(
+      levels.get(character.id),
+      hit.skillType ?? seed?.skillType,
+      hit.skillName ?? seed?.skillName,
+    );
+    if (seed) {
+      const adapted = damageEntryFromNanoka(seed.record, {
+        id: hit.id,
+        ownerId: character.id,
+        turnId: 'round-1',
+        skill: {
+          type: hit.skillType ?? seed.skillType,
+          ...(hit.skillName || seed.skillName ? { name: hit.skillName ?? seed.skillName } : {}),
+          id: hit.skillId ?? seed.id,
+        },
+        skillLevel,
+        hits: hit.hits ?? 1,
+        canCrit: hit.canCrit ?? true,
+        ...(hit.formula === undefined ? {} : { formula: hit.formula }),
+        ...(hit.baseStat === undefined ? {} : { baseStat: hit.baseStat }),
+        gameData,
+      });
+      if (!adapted.value) return { ok: false, issues: adapted.issues };
+      const planHit = entryToHit(adapted.value);
+      if (hit.element !== undefined) planHit.element = hit.element;
+      if (hit.damageType !== undefined) planHit.damageType = hit.damageType;
+      hits.push(planHit);
+      continue;
+    }
+    if (hit.element === undefined || hit.damageType === undefined || hit.multiplierPercent === undefined) {
+      return {
+        ok: false,
+        issues: [
+          issue('missing-input', `hits.${hit.id}`, 'manual hits need element, damageType and multiplierPercent'),
+        ],
+      };
+    }
+    hits.push({
+      id: hit.id,
+      ownerId: character.id,
+      skill: {
+        type: hit.skillType ?? '技能',
+        ...(hit.skillName === undefined ? {} : { name: hit.skillName }),
+        ...(hit.skillId === undefined ? {} : { id: hit.skillId }),
+      },
+      formula: hit.formula ?? 'direct',
+      element: hit.element,
+      damageType: hit.damageType,
+      baseStat: hit.baseStat ?? 'atk',
+      multiplier: { kind: 'manual', percent: hit.multiplierPercent },
+      hits: hit.hits ?? 1,
+      canCrit: hit.canCrit ?? true,
+      source: { kind: 'manual', note: 'caller-supplied hit', version: gameData.version, lang: gameData.lang },
+    });
+  }
+  return { ok: true, hits };
+}
+
+function skillLevelOf(character: Character | undefined, type?: string, name?: string): number {
+  const skill = character?.skills.find(
+    item => (type !== undefined && item.type === type) || (name !== undefined && item.name === name),
+  );
+  return typeof skill?.level === 'number' && Number.isInteger(skill.level) && skill.level > 0 ? skill.level : 1;
+}
+
+function entryToHit(entry: {
+  id: string;
+  ownerId: number;
+  skill: PlanHit['skill'];
+  formula: PlanHit['formula'];
+  element: number;
+  damageType: number;
+  baseStat: PlanHit['baseStat'];
+  multiplier: PlanHit['multiplier'];
+  hits: number;
+  canCrit: boolean;
+  source: PlanHit['source'];
+}): PlanHit {
+  return {
+    id: entry.id,
+    ownerId: entry.ownerId,
+    skill: entry.skill,
+    formula: entry.formula,
+    element: entry.element,
+    damageType: entry.damageType,
+    baseStat: entry.baseStat,
+    multiplier: entry.multiplier,
+    hits: entry.hits,
+    canCrit: entry.canCrit,
+    source: entry.source,
+  };
+}
+
+function cloneSteps(prefix: string, hits: PlanHit[]): PlanStep[] {
+  return [
+    {
+      id: `${prefix}-cast`,
+      kind: 'combo',
+      hits: hits.map(hit => ({ ...hit, id: `${prefix}-${hit.id}` })),
+    },
+  ];
+}
+
+function defaultEnemy(level: number, resistance: number): EnemyState {
+  return {
+    id: 'enemy',
+    label: `level ${level}`,
+    level,
+    resistance: {
+      冷凝: resistance,
+      热熔: resistance,
+      导电: resistance,
+      气动: resistance,
+      衍射: resistance,
+      湮灭: resistance,
+    },
+  };
+}
+
+function issue(code: CombatIssue['code'], path: string, detail: string): CombatIssue {
+  return { code, severity: 'error', path, detail };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
