@@ -26,16 +26,21 @@ Before designing or changing a plugin component, layout, or theme, read [`DESIGN
 
 Keep all translations and translatable plugin text in [`locale/`](locale/). Reference that text by locale key from source.
 
+## Documentation
+
+Reserve `docs/` for user guides. Keep development plans, research, and architecture decisions in `dev-docs/`.
+Start with the [combat calculator TODO](dev-docs/combat/combat-calculator-todo.md) for combat calculation work.
+
 ## Agent skills
 
 ### Issue tracker
 
-Use GitHub Issues for this repository. See [issue tracker](docs/agents/issue-tracker.md).
+Use GitHub Issues for this repository. See [issue tracker](dev-docs/agents/issue-tracker.md).
 
 ### Triage labels
 
-Use the default triage labels. See [triage labels](docs/agents/triage-labels.md).
+Use the default triage labels. See [triage labels](dev-docs/agents/triage-labels.md).
 
 ### Domain docs
 
-Use the single-context layout. See [domain docs](docs/agents/domain.md).
+Use the single-context layout. See [domain docs](dev-docs/agents/domain.md).
