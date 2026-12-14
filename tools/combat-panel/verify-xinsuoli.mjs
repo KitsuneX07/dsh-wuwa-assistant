@@ -123,6 +123,22 @@ if (existsSync(planPath)) {
     Math.round(planReport.totals.expected / 120),
   );
 }
+
+// The frozen plan must carry its own buff coverage: no AFYG call, no injected effects.
+const coveredPath = new URL('./fixtures/xinsuoli-covered.json', import.meta.url);
+if (existsSync(coveredPath)) {
+  const covered = deserializeSnapshot(readFileSync(coveredPath, 'utf8'));
+  assert.ok(covered.ok, JSON.stringify(covered.issues));
+  const report = settle(covered.snapshot);
+  assert.ok(!report.blocked && report.reconciliation.matches, JSON.stringify(report.issues));
+  assert.deepEqual(report.reconciliation.skippedEntries, []);
+  assert.equal(report.entries.length, 359);
+  assert.equal(report.turns.length, 5);
+  assert.equal(covered.snapshot.plan.timing.windowSeconds, 120);
+  assert.ok(covered.snapshot.plan.rounds.every(round => (round.effects ?? []).length > 0));
+  assert.ok(Math.abs(report.totals.expected - 13234279) <= 1, String(report.totals.expected));
+  console.log('covered', Math.round(report.totals.expected), Math.round(report.totals.expected / 120));
+}
 const current = prepare();
 const text = values.freeze ? serializeSnapshot(current) : readFileSync(fixture, 'utf8');
 const frozen = replay(text, 'template');

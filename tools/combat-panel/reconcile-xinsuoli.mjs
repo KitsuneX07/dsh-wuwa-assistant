@@ -25,7 +25,11 @@
 //   coverage         per primitive: entries, delta range, its share of the total damage and the
 //                    worst single entry (leave-one-out from the full transfer);
 //   residual         what the transfer did not remove, by cause.
+//
+//   node tools/combat-panel/reconcile-xinsuoli.mjs --write
+//                    also freeze the settled transfer as fixtures/xinsuoli-covered.json
 import assert from 'node:assert/strict';
+import { writeFileSync } from 'node:fs';
 import {
   afygDamages,
   deltaEffects,
@@ -34,8 +38,10 @@ import {
   loadAfyg,
   restorePlan,
   roundsByHit,
+  planSnapshot,
   settlePlan,
 } from './recon-core.mjs';
+import { serializeSnapshot } from '../../src/host/combat/snapshot.ts';
 
 const NEAR = 1e-6;
 const ZONE_PAIRS = [
@@ -288,6 +294,20 @@ function printReference(title, subtitle, result) {
 
 // ── run both references ──────────────────────────────────────────────────────────────────────────
 const corrected = await analyseReference({ keyByEntry: true });
+
+if (process.argv.includes('--write')) {
+  const covered = planSnapshot(
+    restored,
+    restored.plan.rounds.map(round => ({
+      ...round,
+      effects: [...(round.effects ?? []), ...(deltaEffects(corrected.deltas, idToRound, roundIds).get(round.id) ?? [])],
+    })),
+  );
+  writeFileSync(
+    new URL('./fixtures/xinsuoli-covered.json', import.meta.url),
+    `${serializeSnapshot(covered)}\n`,
+  );
+}
 const legacy = await analyseReference({ keyByEntry: false });
 
 const out = [];

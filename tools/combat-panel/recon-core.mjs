@@ -155,11 +155,16 @@ export function restorePlan() {
   return equip(JSON.parse(readFileSync(new URL('./fixtures/xinsuoli-plan.json', import.meta.url), 'utf8')), project);
 }
 
-/** Settle the plan with the given rounds (the plan-level effect list stays empty). */
-export function settlePlan(restored, rounds) {
+/** Build the snapshot for the given rounds (the plan-level effect list stays empty). */
+export function planSnapshot(restored, rounds) {
   const built = createSnapshot({ ...restored, plan: { ...restored.plan, effects: [], rounds } });
   assert.ok(built.ok, JSON.stringify(built.issues));
-  const report = settle(built.snapshot);
+  return built.snapshot;
+}
+
+/** Settle the plan with the given rounds. */
+export function settlePlan(restored, rounds) {
+  const report = settle(planSnapshot(restored, rounds));
   assert.ok(!report.blocked, JSON.stringify(report.issues));
   assert.deepEqual(report.reconciliation.skippedEntries, []);
   return report;
@@ -220,7 +225,7 @@ const STAT_KINDS = [
   ['def', 'defPercent', 'defFlat', 'defPct'],
 ];
 
-const multiplierOf = (damage, id) => damage.multipliers.find(zone => zone.id === id)?.value;
+const multiplierOf = (damage, id) => damage.multipliers?.find(zone => zone.id === id)?.value;
 
 /**
  * Kernel effect values that make the kernel read AFYG's per-entry primitives.
@@ -239,7 +244,7 @@ export function deltasOf(kernel, damage) {
   const entry = kernel.entry;
   const stats = kernel.stats;
   const mods = kernel.mods;
-  const zones = kernel.zones;
+  const zones = kernel.zones ?? {};
   const theirs = damage.panel.zones;
   const formula = entry.formula;
 
