@@ -4,7 +4,8 @@ export const COMBAT_PATH = '/api/dsh-wuwa-assistant/combat';
 export const COMBAT_TAB = 'wuthering-waves-combat';
 export interface Library {
   roleKey: string;
-  roster: { id: number; name: string; level?: number; ready: boolean }[];
+  roster: { id: number; name: string; level?: number; ready: boolean; template: boolean }[];
+  guest: boolean;
   plans: { id: string; name: string; revision: number; personalStale: boolean }[];
   trial?: { id: string; revision: number; spec: TrialSpec };
 }
@@ -13,6 +14,7 @@ export interface CombatDraft {
   revision?: number;
   name: string;
   team: number[];
+  personalIds?: number[];
   plan: CombatPlan;
   edits: PlanEdit[];
   trials: TrialSpec[];
@@ -32,6 +34,6 @@ export interface EditorState {
 }
 export type EditorRequest =
   | { action: 'library' }
-  | { action: 'open' | 'prepare' | 'download'; id?: string; team?: number[] }
+  | { action: 'open' | 'prepare' | 'download'; id?: string; team?: number[]; personalIds?: number[] }
   | { action: 'preview' | 'save' | 'copy'; draft: CombatDraft; compare?: string }
   | { action: 'undo' | 'refresh'; id: string; revision: number };

@@ -1,5 +1,4 @@
-// Build a schema-3 snapshot from a saved resonator and optional Nanoka rows.
-// The caller never has to assemble the internal snapshot. Panel stats stay the saved baseline.
+// Freeze template and personal builds together. A personal panel stays the saved baseline.
 // A rebuild is frozen only when base stats, nodes and equipment can be replayed without guessing.
 
 import { createHash } from 'node:crypto';
@@ -37,6 +36,7 @@ import type { NanokaHit, NanokaLookup } from './nanoka-read.ts';
 import { createSnapshot } from './snapshot.ts';
 import type { SnapshotDraft, SnapshotResult } from './snapshot.ts';
 import type { SavedRow } from '../snapshot.ts';
+import { templateCharacter, templates, templateVersion } from './templates.ts';
 
 const HIT_LIMIT = 12;
 
@@ -50,6 +50,8 @@ export interface AssembledPlan {
 export interface AssembleInput {
   rows: SavedRow[];
   characters: (number | string)[];
+  personalIds?: number[];
+  retained?: CombatCharacter[];
   hits?: CompactHit[];
   effects?: import('../../shared/combat/contracts.ts').PlanEffect[];
   enemy?: EnemyState;
@@ -109,36 +111,47 @@ export function personalFingerprint(rows: SavedRow[], ids: number[]): string {
 export function assemblePlan(input: AssembleInput, allowDraft = false): AssembledPlan {
   const notices: string[] = [];
   const lang = input.lang ?? 'zh';
-  const selected: Character[] = [];
-  for (const query of input.characters) {
-    const row = findRow(input.rows, query);
-    if (!row?.character) {
-      return {
-        result: {
-          ok: false,
-          issues: [issue('missing-input', `roster.${String(query)}`, 'saved resonator detail is missing')],
-        },
-        notices,
-        characterIds: [],
-        gameData: { kind: 'nanoka', version: input.version ?? 'unversioned', lang },
-      };
-    }
-    selected.push(row.character);
-  }
-  if (selected.length !== 3 || new Set(selected.map(item => item.id)).size !== 3) {
-    return {
-      result: { ok: false, issues: [issue('invalid-value', 'characters', 'choose three distinct saved resonators')] },
-      notices,
-      characterIds: [],
-      gameData: { kind: 'nanoka', version: input.version ?? 'unversioned', lang },
-    };
-  }
-
-  const gameVersion = { value: input.version };
+  const personal = input.personalIds ?? [];
+  const ids = input.characters.map(query => {
+    const key = String(query).trim();
+    if (/^\d+$/.test(key)) return Number(key);
+    const matching = [...templates.values()].filter(c => c.name === key);
+    if (matching.length > 1) return NaN;
+    return matching[0]?.id ?? findRow(input.rows, query)?.id ?? NaN;
+  });
+  const invalid = (path: string, detail: string): AssembledPlan => ({
+    result: { ok: false, issues: [issue('missing-input', path, detail)] },
+    notices,
+    characterIds: [],
+    gameData: { kind: 'nanoka', version: input.version ?? 'unversioned', lang },
+  });
+  if (ids.length !== 3 || !ids.every(Number.isSafeInteger) || new Set(ids).size !== 3)
+    return invalid('characters', 'choose three distinct resonators; use numeric IDs for ambiguous names');
+  if (!Array.isArray(personal) || new Set(personal).size !== personal.length || personal.some(id => !ids.includes(id)))
+    return invalid('personalIds', 'select personal builds by team member ID');
+  const usesTemplates = personal.length < 3;
+  const gameVersion = { value: input.version ?? (usesTemplates ? templateVersion : undefined) };
+  const levels = new Map<number, Character>();
   let fetchedAt: string | undefined;
   const characters: CombatCharacter[] = [];
   const seeds = new Map<number, Seed[]>();
-  for (const character of selected) {
+  for (const id of ids) {
+    const retained = input.retained?.find(c => c.id === id && !!c.template === !personal.includes(id));
+    if (retained) {
+      characters.push(retained);
+      continue;
+    }
+    if (!personal.includes(id)) {
+      const recipe = templates.get(id);
+      if (!recipe || gameVersion.value !== templateVersion || lang !== 'zh')
+        return invalid(`templates.${id}`, `template unavailable for ${gameVersion.value}/${lang}`);
+      characters.push(templateCharacter(recipe));
+      seeds.set(id, readSeeds(recipe));
+      continue;
+    }
+    const character = findRow(input.rows, id)?.character;
+    if (!character) return invalid(`roster.${id}`, 'saved resonator detail is missing');
+    levels.set(id, character);
     const element = elementOf(character);
     if (!element) {
       return {
@@ -147,7 +160,7 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
           issues: [issue('unknown-element', `characters.${character.id}.element`, 'element is not modelled')],
         },
         notices,
-        characterIds: selected.map(item => item.id),
+        characterIds: ids,
         gameData: { kind: 'nanoka', version: gameVersion.value ?? 'unversioned', lang },
       };
     }
@@ -156,7 +169,7 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
       return {
         result: { ok: false, issues: [cached.mismatch] },
         notices,
-        characterIds: selected.map(item => item.id),
+        characterIds: ids,
         gameData: { kind: 'nanoka', version: gameVersion.value ?? 'unversioned', lang },
       };
     }
@@ -164,6 +177,9 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
       gameVersion.value ??= cached.hit.version;
       fetchedAt ??= cached.hit.fetchedAt;
       seeds.set(character.id, readSeeds(cached.hit.data));
+    } else if (lang === 'zh' && (!gameVersion.value || gameVersion.value === templateVersion) && templates.has(id)) {
+      gameVersion.value = templateVersion;
+      seeds.set(id, readSeeds(templates.get(id)));
     }
     const panel = buildFromPanel({
       id: character.id,
@@ -177,6 +193,10 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
       panel,
     );
     combat.chains = character.chainUnlocked;
+    combat.personalBuild = {
+      fingerprint: personalFingerprint(input.rows, [id]),
+      skills: character.skills.map(({ type, name, level }) => ({ type, name, level })),
+    };
     const rebuild = freezeRebuild(character, element, cached.hit, input.nanoka, gameVersion, lang, notices);
     if (rebuild) combat.rebuild = rebuild;
     characters.push(combat);
@@ -188,7 +208,6 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     lang,
     ...(fetchedAt === undefined ? {} : { fetchedAt }),
   };
-  const levels = new Map(selected.map(character => [character.id, character]));
   const hits = input.hits?.length
     ? hitsFromCaller(input.hits, characters, seeds, levels, gameData, notices)
     : allowDraft
@@ -239,7 +258,9 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
   const draft: SnapshotDraft = {
     provenance: {
       gameData,
-      personal: { kind: 'kurobbs', ...(input.capturedAt === undefined ? {} : { fetchedAt: input.capturedAt }) },
+      personal: personal.length
+        ? { kind: 'kurobbs', ...(input.capturedAt === undefined ? {} : { fetchedAt: input.capturedAt }) }
+        : null,
     },
     characters,
     enemies: [enemy],
@@ -257,6 +278,8 @@ export function rebuildCharacter(character: CombatCharacter, rebuild: RebuildInp
     rebuild,
   );
   if (character.chains !== undefined) next.chains = character.chains;
+  if (character.template) next.template = character.template;
+  if (character.personalBuild) next.personalBuild = character.personalBuild;
   return next;
 }
 
@@ -428,13 +451,19 @@ export function availableHits(snapshot: CombatSnapshot, rows: SavedRow[], lookup
   const levels = new Map<number, Character>();
   for (const row of rows) if (row.character) levels.set(row.id, row.character);
   for (const member of snapshot.characters) {
-    const cache = boundHit(lookup.character(member.id), 'character', member.id, data.lang, data.version).hit;
-    if (!cache) continue;
-    for (const seed of readSeeds(cache.data)) {
+    const bundled = data.lang === 'zh' && data.version === templateVersion ? templates.get(member.id) : undefined;
+    const detail = member.template
+      ? bundled
+      : (boundHit(lookup.character(member.id), 'character', member.id, data.lang, data.version).hit?.data ?? bundled);
+    if (!detail) continue;
+    const seeds = readSeeds(detail);
+    const byMember = new Map<number, Seed[]>();
+    for (const seed of seeds) {
+      byMember.set(member.id, [seed]);
       const option = hitsFromCaller(
         [{ id: seed.id, ownerId: member.id, damageId: seed.id, hits: 1, canCrit: true }],
         snapshot.characters,
-        new Map([[member.id, [seed]]]),
+        byMember,
         levels,
         data,
         [],
@@ -477,17 +506,20 @@ function missingHits(
   return { ok: false, issues };
 }
 
-export function refreshPlanSkillLevels(snapshot: CombatSnapshot, rows: SavedRow[]): void {
+export function refreshPlanSkillLevels(snapshot: CombatSnapshot, rows: SavedRow[], ids: number[]): void {
   const levels = new Map(rows.map(row => [row.id, row.character]));
   const visit = (hit: PlanHit) => {
-    if (hit.multiplier.kind !== 'rate_lv') return;
-    const level = skillLevelOf(levels.get(hit.ownerId), hit.skill.type, hit.skill.name);
+    if (hit.multiplier.kind !== 'rate_lv' || !ids.includes(hit.ownerId)) return;
+    const level =
+      snapshot.characters.find(c => c.id === hit.ownerId)?.template?.skillLevel ??
+      skillLevelOf(levels.get(hit.ownerId), hit.skill.type, hit.skill.name);
     const max = hit.multiplier.values.length;
     hit.multiplier.index = Math.min(Math.max(level, 1), max) - 1;
   };
   const visitSteps = (steps: PlanStep[] | undefined) => {
     for (const step of steps ?? []) step.hits.forEach(visit);
   };
+  for (const line of snapshot.plan?.summary ?? []) visit(line.hit);
   for (const template of snapshot.plan?.templates ?? []) visitSteps(template.steps);
   for (const round of snapshot.plan?.rounds ?? []) {
     visitSteps(round.steps);
@@ -589,11 +621,13 @@ function hitsFromCaller(
     const canCrit = hit.canCrit ?? !isCoefficientFormula(hit.formula);
     if (hit.canCrit === undefined) notices.push(`hit ${hit.id} defaults to canCrit=${canCrit}`);
     if (hit.hits === undefined) notices.push(`hit ${hit.id} is counted once because no hit count was supplied`);
-    const skillLevel = skillLevelOf(
-      levels.get(character.id),
-      hit.skillType ?? seed?.skillType,
-      hit.skillName ?? seed?.skillName,
-    );
+    const skillLevel =
+      character.template?.skillLevel ??
+      skillLevelOf(
+        character.personalBuild ?? levels.get(character.id),
+        hit.skillType ?? seed?.skillType,
+        hit.skillName ?? seed?.skillName,
+      );
     if (seed) {
       const adapted = damageEntryFromNanoka(seed.record, {
         id: hit.id,
@@ -604,7 +638,7 @@ function hitsFromCaller(
           ...(hit.skillName || seed.skillName ? { name: hit.skillName ?? seed.skillName } : {}),
           id: hit.skillId ?? seed.id,
         },
-        skillLevel,
+        skillLevel: Array.isArray(seed.record.rate_lv) ? Math.min(skillLevel, seed.record.rate_lv.length) : skillLevel,
         hits: hit.hits ?? 1,
         canCrit,
         ...(hit.formula === undefined ? {} : { formula: hit.formula }),
@@ -656,7 +690,7 @@ function hitsFromCaller(
   return { ok: true, hits };
 }
 
-function skillLevelOf(character: Character | undefined, type?: string, name?: string): number {
+function skillLevelOf(character: Pick<Character, 'skills'> | undefined, type?: string, name?: string): number {
   const skill = character?.skills.find(
     item => (type !== undefined && item.type === type) || (name !== undefined && item.name === name),
   );

@@ -73,7 +73,12 @@ export interface PlanOutline {
   updatedAt: string;
   personalStale: boolean;
   undoRevision?: number;
-  team: { id: number; name?: string }[];
+  team: {
+    id: number;
+    name?: string;
+    source: 'template' | 'personal';
+    template?: import('../../shared/combat/contracts.ts').TemplateBuild;
+  }[];
   windowSeconds?: number;
   rounds: {
     id: string;
@@ -121,6 +126,20 @@ export interface CombatSummary {
 
 type Ok<T> = { ok: true; value: T; notices: string[] };
 type Result<T> = Ok<T> | ServiceFailure;
+
+function personalMembers(snapshot: CombatSnapshot) {
+  return snapshot.characters.filter(c => !c.template).map(c => c.id);
+}
+
+function fingerprintFor(role: CombatRole, snapshot: CombatSnapshot, frozen = false) {
+  const ids = personalMembers(snapshot);
+  if (!ids.length || snapshot.characters.some(c => !c.template && !c.personalBuild))
+    return personalFingerprint(role.rows, ids);
+  const hashes = snapshot.characters.flatMap(c =>
+    c.personalBuild ? [frozen ? c.personalBuild.fingerprint : personalFingerprint(role.rows, [c.id])] : [],
+  );
+  return roleKeyFor(hashes);
+}
 
 export function createCombatService(options: CombatServiceOptions = {}) {
   const directory = options.directory ?? combatDirectory(options.home);
@@ -215,9 +234,11 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       name: record.name,
       revision: record.revision,
       updatedAt: record.updatedAt,
-      personalStale: personalFingerprint(role.rows, record.characterIds) !== record.personalFingerprint,
+      personalStale: fingerprintFor(role, record.baseline) !== record.personalFingerprint,
       ...(record.undo?.revision === record.revision ? { undoRevision: record.revision } : {}),
       team: record.baseline.characters.map(character => ({
+        source: character.template ? 'template' : 'personal',
+        template: character.template,
         id: character.id,
         ...(character.name === undefined ? {} : { name: character.name }),
       })),
@@ -257,7 +278,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       planId: record.id,
       revision: record.revision,
       name: record.name,
-      personalStale: personalFingerprint(role.rows, record.characterIds) !== record.personalFingerprint,
+      personalStale: fingerprintFor(role, record.baseline) !== record.personalFingerprint,
       blocked: report.blocked,
       completeness: report.completeness,
       expected: report.totals.expected,
@@ -304,13 +325,32 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     if (record && draft && record.revision !== draft.revision) return stale(draft.revision ?? 0, record.revision);
     const team = (draft ? draft.team : 'team' in request ? request.team : undefined) ?? record?.characterIds;
     if (!team) return fail('invalid', 'missing team', 'team');
-    const changed = !record || team.join() !== record.characterIds.join();
+    const priorPersonal = record ? personalMembers(record.baseline) : [];
+    const personalIds =
+      draft?.personalIds ??
+      ('personalIds' in request ? request.personalIds : undefined) ??
+      priorPersonal.filter(id => team.includes(id));
+    if (
+      !Array.isArray(personalIds) ||
+      new Set(personalIds).size !== personalIds.length ||
+      personalIds.some(id => !team.includes(id))
+    )
+      return fail('invalid', 'invalid personal selection', 'personalIds');
+    const switched = team.filter(id => personalIds.includes(id) !== priorPersonal.includes(id));
+    const changed = !record || team.join() !== record.characterIds.join() || switched.length > 0;
     let snapshot: CombatSnapshot;
     if (changed) {
       const assembled = assemblePlan(
         {
           rows: role.rows,
           characters: team,
+          personalIds,
+          retained: record?.baseline.characters,
+          version:
+            record?.baseline.provenance.gameData.version === 'unversioned'
+              ? undefined
+              : record?.baseline.provenance.gameData.version,
+          lang: record?.baseline.provenance.gameData.lang,
           nanoka,
           capturedAt: role.rosterAt,
           enemy: record?.baseline.enemies[0],
@@ -322,11 +362,14 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       snapshot = assembled.result.snapshot;
       if (record?.baseline.plan && snapshot.plan) {
         const prior = record.baseline;
-        const rebuilt = freeze({
+        const next = {
           ...prior,
+          provenance: snapshot.provenance,
           characters: snapshot.characters,
-          plan: { ...record.baseline.plan, team: snapshot.plan.team },
-        });
+          plan: { ...structuredClone(record.baseline.plan), team: snapshot.plan.team },
+        };
+        refreshPlanSkillLevels(next, role.rows, switched);
+        const rebuilt = freeze(next);
         if (!rebuilt.ok)
           return fail('invalid', 'remove dependent actions before replacing a member', 'team', rebuilt.issues);
         snapshot = rebuilt.snapshot;
@@ -346,7 +389,12 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         draft.plan.timing.windowSeconds !== snapshot.plan.timing.windowSeconds
       )
         return fail('invalid', 'team or timing mismatch', 'plan');
-      const next = freeze({ ...snapshot, plan: { ...draft.plan, id: snapshot.plan.id, timing: snapshot.plan.timing } });
+      const updated = {
+        ...snapshot,
+        plan: { ...structuredClone(draft.plan), id: snapshot.plan.id, timing: snapshot.plan.timing },
+      };
+      if (!record || switched.length) refreshPlanSkillLevels(updated, role.rows, record ? switched : team);
+      const next = freeze(updated);
       if (!next.ok) return fail('invalid', 'invalid rotation', 'plan', next.issues);
       snapshot = next.snapshot;
       for (const spec of draft.trials) {
@@ -382,7 +430,12 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     if (saving && draft) {
       if (!name || report.blocked || team.length !== 3 || new Set(team).size !== 3)
         return fail('invalid', 'invalid draft', 'plan', report.issues);
-      const fingerprint = changed ? personalFingerprint(role.rows, team) : (record?.personalFingerprint ?? '');
+      const legacyStale =
+        record &&
+        snapshot.characters.some(c => !c.template && !c.personalBuild) &&
+        fingerprintFor(role, record.baseline) !== record.personalFingerprint;
+      const fingerprint =
+        changed && !legacyStale ? fingerprintFor(role, snapshot, true) : (record?.personalFingerprint ?? '');
       if (record && request.action === 'save') {
         const saved = commit(role, record, record.revision, 'panel', snapshot, fingerprint, name);
         if (!saved.ok) return saved;
@@ -446,7 +499,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         name,
         id: record?.id,
         revision: record?.revision,
-        stale: !!record && record.personalFingerprint !== personalFingerprint(role.rows, record.characterIds),
+        stale: !!record && record.personalFingerprint !== fingerprintFor(role, record.baseline),
         canUndo: !!record?.undo,
         history: record?.history.map(({ revision, at }) => ({ revision, at })) ?? [],
       },
@@ -485,7 +538,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
 
     create(
       role: CombatRole,
-      input: Omit<AssembleInput, 'rows' | 'nanoka' | 'capturedAt'> & { id?: string; name?: string },
+      input: Omit<AssembleInput, 'rows' | 'nanoka' | 'capturedAt' | 'retained'> & { id?: string; name?: string },
     ): Result<PlanOutline> {
       return locked(role, () => {
         const id = input.id ?? `plan-${randomUUID().slice(0, 8)}`;
@@ -518,7 +571,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           revision: 1,
           createdAt: stamp(),
           updatedAt: stamp(),
-          personalFingerprint: personalFingerprint(role.rows, assembled.characterIds),
+          personalFingerprint: fingerprintFor(role, assembled.result.snapshot, true),
           characterIds: assembled.characterIds,
           baseline: assembled.result.snapshot,
           history: [],
@@ -842,11 +895,36 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       };
     },
 
+    sources(role: CombatRole, planId: string, revision: number, personalIds: number[]): Result<PlanOutline> {
+      return locked(role, () => {
+        const loaded = load(role, planId);
+        if (!loaded.ok) return loaded;
+        const { baseline, characterIds, name } = loaded.value;
+        if (!baseline.plan) return fail('invalid', 'missing plan');
+        const saved = editor(role, {
+          action: 'save',
+          draft: {
+            id: planId,
+            name,
+            team: characterIds,
+            personalIds,
+            revision,
+            plan: baseline.plan,
+            edits: [],
+            trials: [],
+          },
+        });
+        if (!saved.ok) return saved;
+        const updated = load(role, planId);
+        return updated.ok ? { ok: true, value: outline(role, updated.value), notices: [] } : updated;
+      });
+    },
     refresh(role: CombatRole, planId: string, revision: number, confirm: boolean): Result<PlanOutline> {
       return locked(role, () => {
         const loaded = load(role, planId);
         if (!loaded.ok) return loaded;
-        const fingerprint = personalFingerprint(role.rows, loaded.value.characterIds);
+        const personalIds = personalMembers(loaded.value.baseline);
+        const fingerprint = fingerprintFor(role, loaded.value.baseline);
         if (fingerprint === loaded.value.personalFingerprint) {
           return { ok: true, value: outline(role, loaded.value), notices: ['saved resonator data matches this plan'] };
         }
@@ -864,6 +942,8 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           {
             rows: role.rows,
             characters: loaded.value.characterIds,
+            personalIds,
+            retained: loaded.value.baseline.characters.filter(c => c.template),
             enemy: loaded.value.baseline.enemies[0],
             version: loaded.value.baseline.provenance.gameData.version,
             lang: loaded.value.baseline.provenance.gameData.lang,
@@ -885,10 +965,17 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         snapshot.conditions = structuredClone(loaded.value.baseline.conditions);
         if (loaded.value.baseline.plan) snapshot.plan = structuredClone(loaded.value.baseline.plan);
         if (loaded.value.baseline.mechanisms) snapshot.mechanisms = structuredClone(loaded.value.baseline.mechanisms);
-        refreshPlanSkillLevels(snapshot, role.rows);
+        refreshPlanSkillLevels(snapshot, role.rows, personalIds);
         const frozen = freeze(snapshot);
         if (!frozen.ok) return fail('invalid', 'the refreshed snapshot was rejected', 'snapshot', frozen.issues);
-        const saved = commit(role, loaded.value, revision, 'refresh-personal', frozen.snapshot, fingerprint);
+        const saved = commit(
+          role,
+          loaded.value,
+          revision,
+          'refresh-personal',
+          frozen.snapshot,
+          fingerprintFor(role, frozen.snapshot, true),
+        );
         if (!saved.ok) return saved;
         return {
           ok: true,

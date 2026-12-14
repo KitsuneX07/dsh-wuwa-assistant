@@ -43,6 +43,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
     const [state, setState] = useState<EditorState>();
     const [draft, setDraft] = useState<CombatDraft>();
     const [team, setTeam] = useState<number[]>([0, 0, 0]);
+    const [personalIds, setPersonalIds] = useState<number[]>([]);
     const [editingTeam, setEditingTeam] = useState(false);
     const [busy, setBusy] = useState(false),
       [dirty, setDirty] = useState(false),
@@ -66,6 +67,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
           setDraft(undefined);
           setState(undefined);
           setTeam([0, 0, 0]);
+          setPersonalIds([]);
           setTrial(undefined);
           setDirty(false);
           setEditingTeam(false);
@@ -82,6 +84,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
         setTrial(undefined);
         setDirty(false);
         setTeam([0, 0, 0]);
+        setPersonalIds([]);
       }
     }, [roleKey, t]);
     useEffect(() => {
@@ -108,10 +111,25 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
         const result = await request<EditorState>(input, roleKey);
         if (token !== current.current) return;
         const next = startDraft(result, t);
+        if (
+          (input.action === 'prepare' || input.action === 'download') &&
+          draft &&
+          !draft.id &&
+          draft.team.join() === next.team.join()
+        ) {
+          next.name = draft.name;
+          next.plan = draft.plan;
+          next.edits = draft.edits;
+          next.trials = draft.trials.filter(trial => {
+            const target = state?.snapshot.characters.find(c => c.id === trial.character || c.name === trial.character);
+            return target && !!target.template === !next.personalIds?.includes(target.id);
+          });
+        }
         previous.current = undefined;
         setState(result);
         setDraft(next);
         setTeam(next.team);
+        setPersonalIds(next.personalIds ?? []);
         setCompare('');
         setTrial(undefined);
         setEditingTeam(false);
@@ -229,6 +247,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                 setTrial(undefined);
                 setCompare('');
                 setTeam([0, 0, 0]);
+                setPersonalIds([]);
                 setDirty(false);
                 setError('');
               }
@@ -271,26 +290,59 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
           <fieldset disabled={busy}>
             <h3>{t('cbTeam')}</h3>
             <p>{t('cbThree')}</p>
-            {team.map((id, i) => (
-              <label className="wc-row" key={`slot-${i + 1}`}>
-                <b>{i + 1}</b>
-                <select
-                  className="wuwa-picker"
-                  value={id}
-                  onChange={e => setTeam(team.map((n, j) => (i === j ? Number(e.target.value) : n)))}
-                >
-                  <option value={0}>{t('cbChoose')}</option>
-                  {library.roster.map(r => (
-                    <option value={r.id} key={r.id} disabled={!r.ready || (r.id !== id && team.includes(r.id))}>
-                      {r.name} · {r.ready ? `Lv.${r.level}` : t('cbMissing')}
+            {library.guest && <small>{t('cbGuest')}</small>}
+            {team.map((id, i) => {
+              const row = library.roster.find(r => r.id === id);
+              const personal = personalIds.includes(id);
+              const others = personalIds.filter(n => n !== id);
+              return (
+                <div className="wc-row" key={`slot-${i + 1}`}>
+                  <b>{i + 1}</b>
+                  <select
+                    className="wuwa-picker"
+                    aria-label={`${t('cbChoose')} ${i + 1}`}
+                    value={id}
+                    onChange={e => {
+                      const chosen = Number(e.target.value);
+                      setTeam(team.map((n, j) => (i === j ? chosen : n)));
+                      setPersonalIds(
+                        library.roster.find(r => r.id === chosen)?.template === false ? [...others, chosen] : others,
+                      );
+                    }}
+                  >
+                    <option value={0}>{t('cbChoose')}</option>
+                    {library.roster.map(r => (
+                      <option
+                        value={r.id}
+                        key={r.id}
+                        disabled={(!r.template && !r.ready) || (r.id !== id && team.includes(r.id))}
+                      >
+                        {r.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    className="wuwa-picker"
+                    aria-label={`${t('cbBuildSource')} ${i + 1}`}
+                    disabled={!id || library.guest}
+                    value={personal ? 'personal' : 'template'}
+                    onChange={e => setPersonalIds(e.target.value === 'personal' ? [...others, id] : others)}
+                  >
+                    <option value="template" disabled={row?.template === false}>
+                      {t('cbTemplateBuild')}
                     </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            <button type="button" onClick={() => tab.actions.openTab(CHARACTERS_TAB_KIND)}>
-              {t('viewResonators')}
-            </button>
+                    <option value="personal" disabled={!row?.ready}>
+                      {t('cbPersonal')} · {row?.ready ? `Lv.${row.level}` : t('cbMissing')}
+                    </option>
+                  </select>
+                </div>
+              );
+            })}
+            {!library.guest && (
+              <button type="button" onClick={() => tab.actions.openTab(CHARACTERS_TAB_KIND)}>
+                {t('viewResonators')}
+              </button>
+            )}
             <p>{t('cbDefault')}</p>
             <div className="wc-row">
               {draft && (
@@ -298,6 +350,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                   type="button"
                   onClick={() => {
                     setTeam(draft.team);
+                    setPersonalIds(draft.personalIds ?? []);
                     setEditingTeam(false);
                     setError('');
                   }}
@@ -309,13 +362,13 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                 type="button"
                 disabled={!full}
                 className="wc-primary"
-                onClick={() => void load({ action: 'prepare', team, id: draft?.id })}
+                onClick={() => void load({ action: 'prepare', team, personalIds, id: draft?.id })}
               >
                 {t('cbStart')}
               </button>
             </div>
-            {full && (
-              <button type="button" onClick={() => void load({ action: 'download', team, id: draft?.id })}>
+            {full && personalIds.length > 0 && (
+              <button type="button" onClick={() => void load({ action: 'download', team, personalIds, id: draft?.id })}>
                 {t('cbFetch')}
               </button>
             )}
@@ -336,6 +389,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                 >
                   <Portrait id={c.id} name={c.name ?? String(c.id)} />
                   <b>{c.name}</b>
+                  <small>{t(c.template ? 'cbTemplateBuild' : 'cbPersonal')}</small>
                   <small>
                     Lv.{c.level} · {c.chains ?? 0} {t('cbChain')}
                   </small>
@@ -406,6 +460,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                   disabled={dirty && !!draft.id}
                   onClick={() => {
                     setTeam([...draft.team, 0, 0].slice(0, 3));
+                    setPersonalIds(draft.personalIds ?? []);
                     setEditingTeam(true);
                   }}
                 >

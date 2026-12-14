@@ -11,7 +11,8 @@ import { personalFingerprint } from '../src/host/combat/assemble.ts';
 import { combatDirectory, parseRecord, withRoleLock } from '../src/host/combat/record-store.ts';
 import { createCombatService, roleKeyFor } from '../src/host/combat/service.ts';
 import type { CombatRole } from '../src/host/combat/service.ts';
-import { combatTool } from '../src/host/tools/combat.ts';
+import { combatTool, guestKey } from '../src/host/tools/combat.ts';
+import { templates } from '../src/host/combat/templates.ts';
 import { createEditor } from '../src/host/combat/editor.ts';
 import type { CombatDraft, EditorState, Library } from '../src/shared/combat/editor.ts';
 import { toolText } from '../src/host/tools/common.ts';
@@ -135,6 +136,7 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
     id: 'rotation',
     name: '四轮',
     characters: ['长离', 1102, 1301],
+    personalIds: team,
     hits: [
       {
         id: 'skill',
@@ -257,6 +259,7 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
   const other = service.create(combatRole, {
     id: 'other',
     characters: team,
+    personalIds: team,
     hits: [
       { id: 'skill', skillType: '共鸣技能', multiplierPercent: 100, element: 2, damageType: 4, hits: 3, canCrit: true },
     ],
@@ -396,11 +399,13 @@ test('same window with different hit counts reports the window gain and the cast
   const once = service.create(role, {
     id: 'once',
     characters: team,
+    personalIds: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   const twice = service.create(role, {
     id: 'twice',
     characters: team,
+    personalIds: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 2, canCrit: true }],
   });
   assert.equal(once.ok && twice.ok, true);
@@ -427,6 +432,7 @@ test('a different enemy or a different window does not get a gain', () => {
   service.create(role, {
     id: 'base',
     characters: team,
+    personalIds: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   service.saveAs(role, 'base', 'enemy');
@@ -457,6 +463,7 @@ test('confirmed refresh keeps the rotation and undo restores the old fingerprint
   const created = service.create(role, {
     id: 'skill',
     characters: team,
+    personalIds: team,
     enemy: { id: 'enemy', level: 90, resistance: { 热熔: 10 } },
     hits: [{ id: 'skill', damageId: '9001', skillType: '共鸣技能', skillName: '斩', hits: 1, canCrit: true }],
   });
@@ -508,6 +515,7 @@ test('illegal batch input is rejected with a path and does not change the plan',
   service.create(role, {
     id: 'batch',
     characters: team,
+    personalIds: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   const bogus = service.batch(role, 'batch', 1, [{ op: 'bogus' }]);
@@ -539,7 +547,7 @@ test('illegal batch input is rejected with a path and does not change the plan',
 
 test('omitted hits stay uncounted and a same-version sonata tier is frozen', () => {
   const { home, role, service, lookup } = harness();
-  const missing = service.create(role, { id: 'empty', characters: team });
+  const missing = service.create(role, { id: 'empty', characters: team, personalIds: team });
   assert.equal(missing.ok, false);
   if (!missing.ok) {
     assert.match(missing.issues.map(item => item.detail).join(' '), /alternate branches/);
@@ -570,6 +578,7 @@ test('omitted hits stay uncounted and a same-version sonata tier is frozen', () 
   const created = service.create(role, {
     id: 'set',
     characters: team,
+    personalIds: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   assert.equal(created.ok, true, created.ok ? '' : created.notices.join('; '));
@@ -593,6 +602,7 @@ test('omitted hits stay uncounted and a same-version sonata tier is frozen', () 
   const rejected = mixed.create(role, {
     id: 'mixed',
     characters: team,
+    personalIds: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   assert.equal(rejected.ok, true);
@@ -626,6 +636,7 @@ test('a parsed weapon passive can report a fixed-rotation gain', () => {
   const created = plans.create(role, {
     id: 'weapon',
     characters: team,
+    personalIds: team,
     hits: [{ id: 'skill', multiplierPercent: 100, element: 2, damageType: 4, hits: 1, canCrit: true }],
   });
   assert.equal(created.ok, true, created.ok ? '' : created.notices.join('; '));
@@ -645,6 +656,125 @@ test('a parsed weapon passive can report a fixed-rotation gain', () => {
   const saved = plans.calculate(role, 'weapon');
   assert.equal(saved.ok && saved.value.revision, 1);
   rmSync(home, { recursive: true, force: true });
+});
+
+test('offline templates cover every catalog member with legal slots and matching max skill levels', () => {
+  const service = createCombatService();
+  const role = { roleKey: guestKey, roleName: '', rows: [] };
+  const ids = [...templates.keys()];
+  for (let i = 0; i < ids.length; i += 3) {
+    const group = [ids[i], ids[(i + 1) % ids.length], ids[(i + 2) % ids.length]];
+    const prepared = service.editor(role, { action: 'prepare', team: group });
+    assert.ok(prepared.ok, JSON.stringify(prepared.ok ? null : prepared.issues));
+    assert.equal(prepared.value.snapshot.provenance.personal, null);
+    for (const c of prepared.value.snapshot.characters) {
+      assert.equal(c.level, 90);
+      assert.equal(c.chains, 0);
+      assert.equal(c.rebuild?.nodes.length, 8);
+      assert.ok(c.template && c.rebuild?.weapon?.attack, c.name);
+      assert.equal(
+        c.template.slots.reduce((sum, s) => sum + s.cost, 0),
+        12,
+      );
+      assert.equal(c.rebuild.echoes[0].id, c.template.slots[0].id);
+      for (const tier of c.rebuild.sonataTiers) {
+        assert.ok(c.template.slots.filter(s => s.setId === tier.setId).length >= tier.pieces);
+        for (const part of tier.contributions)
+          if (part.stat.startsWith('elementDmg:')) assert.equal(part.stat, `elementDmg:${c.element}`);
+      }
+      if (c.id === 1507) assert.ok(c.rebuild.echoes[0].contributions.some(s => s.stat === 'heavyDmg' && s.amount > 0));
+      assert.equal(new Set(c.rebuild.echoes.map(e => e.id)).size, 5);
+      const rolls = c.rebuild.echoes.flatMap(e => e.contributions.filter(p => p.origin.endsWith(':sub')));
+      assert.equal(rolls.length, 14);
+      for (const sub of c.template.substats)
+        assert.equal(rolls.filter(r => r.stat === sub.stat && r.amount === sub.value).length, sub.count);
+      assert.ok(
+        prepared.value.options?.some(
+          h => h.ownerId === c.id && h.multiplier.kind === 'rate_lv' && h.multiplier.index === 9,
+        ),
+        c.name,
+      );
+      assert.ok(c.build.stats.atk > 0 && Number.isFinite(c.build.stats.hp));
+      if (c.id === 1512)
+        assert.ok(c.rebuild.weapon.passive.contributions.some(p => p.stat === 'hpPct' && p.amount === 12));
+      if (c.id === 1409)
+        assert.equal(
+          c.rebuild.echoes[0].contributions.filter(p => p.stat === 'elementDmg:气动').reduce((n, p) => n + p.amount, 0),
+          20,
+        );
+    }
+  }
+});
+
+test('guest and underlevelled accounts default to identical builds; switch, refresh and undo affect only selected members', async t => {
+  const { home, role } = harness();
+  const priorHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = home;
+  t.after(() => {
+    if (priorHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = priorHome;
+    rmSync(home, { recursive: true, force: true });
+  });
+  const guest = { roleKey: guestKey, roleName: '', rows: [] };
+  const service = createCombatService({ home });
+  role.rows = teamRows({ ...character(), level: 30 }, 1).slice(0, 1);
+  const input = {
+    id: 'mix',
+    characters: team,
+    hits: [{ id: 'skill', ownerId: 1205, damageId: '1205005001', hits: 1 }],
+  };
+  const signedOut = combatTool(
+    {
+      async readRecord() {
+        return undefined;
+      },
+      async modifyRecord() {
+        throw Error('write');
+      },
+      async deleteRecord() {
+        throw Error('delete');
+      },
+    },
+    text,
+    { home },
+  );
+  const exec = { signal: new AbortController().signal };
+  const { id, ...args } = input;
+  assert.ok((await signedOut.execute({ action: 'create', ...args, planId: id }, exec)).ok);
+  assert.equal(service.read(role, 'mix').ok, false);
+  assert.ok(service.create(role, input).ok);
+  const open = (r: CombatRole) => {
+    const v = createCombatService({ home }).editor(r, { action: 'open', id: 'mix' });
+    assert.ok(v.ok);
+    return v.value;
+  };
+  const initial = open(guest);
+  assert.ok(initial.report.totals.expected > 0);
+  assert.deepEqual(open(role).snapshot.characters, initial.snapshot.characters);
+  assert.equal(open(role).report.totals.expected, initial.report.totals.expected);
+  assert.equal(service.sources(role, 'mix', 1, [1102]).ok, false);
+  assert.ok(service.sources(role, 'mix', 1, [1205]).ok);
+  const mixed = open(role);
+  assert.equal(mixed.snapshot.characters[0].level, 30);
+  assert.ok(mixed.report.totals.expected < initial.report.totals.expected);
+  assert.deepEqual(mixed.snapshot.characters.slice(1), initial.snapshot.characters.slice(1));
+  role.rows = teamRows(character('3500'), 2);
+  assert.ok(service.refresh(role, 'mix', 2, true).ok);
+  assert.equal(open(role).snapshot.characters[0].build.stats.atk, 3500);
+  assert.deepEqual(open(role).snapshot.characters.slice(1), initial.snapshot.characters.slice(1));
+  assert.ok(service.undo(role, 'mix', 3).ok);
+  assert.equal(open(role).report.totals.expected, mixed.report.totals.expected);
+  assert.ok(service.sources(role, 'mix', 4, []).ok);
+  assert.equal(open(role).report.totals.expected, initial.report.totals.expected);
+  assert.ok(service.undo(role, 'mix', 5).ok);
+  assert.equal(open(role).snapshot.characters[0].level, 30);
+  assert.ok(service.sources(role, 'mix', 6, [1205, 1102]).ok);
+  const kept = open(role);
+  assert.equal(kept.snapshot.characters[0].level, 30);
+  assert.equal(kept.stale, true);
+  assert.ok(service.refresh(role, 'mix', 7, true).ok);
+  assert.equal(open(role).stale, false);
+  assert.equal(open(guest).revision, 1);
 });
 
 test('Web and Agent share three-member plans, trial offers and revision protection', async t => {
@@ -705,6 +835,7 @@ test('Web and Agent share three-member plans, trial offers and revision protecti
       action: 'create',
       planId: 'coefficients',
       characters: team,
+      personalIds: team,
       hits: [
         { id: 'break', formula: 'tune' },
         { id: 'status', status: { name: 'electro', layers: 2, burstLayers: 1 } },
@@ -739,6 +870,7 @@ test('Web and Agent share three-member plans, trial offers and revision protecti
       action: 'create',
       planId: 'out-of-range',
       characters: team,
+      personalIds: team,
       hits: [{ id: 'status', status: { name: 'aero', layers: 13 } }],
     },
     { signal },

@@ -199,6 +199,28 @@ export function createSetup(React: Runtime) {
         <h3>
           {c.name} · {t('cbSetup')}
         </h3>
+        {c.template && (
+          <details>
+            <summary>
+              {t('cbTemplateBuild')} · {c.template.weaponName} · {c.template.sets.join(' + ')}
+            </summary>
+            <small>
+              Nanoka {c.template.gameVersion} · v{c.template.version} · {t('cbMaxSkills')} · {c.template.weaponName} Lv.
+              {c.template.weaponLevel} R{c.template.resonanceLevel}
+            </small>
+            {c.template.slots.map((slot, i) => (
+              <p key={slot.id}>
+                {i === 0 ? t('cbLeadEcho') : i + 1} · {slot.name} · C{slot.cost}
+              </p>
+            ))}
+            <b>{t('cbTemplateSubs')}</b>
+            {c.template.substats.map(s => (
+              <p key={s.stat}>
+                {term(t, s.stat)} · {s.count} × {format(s.value)} = {format(s.count * s.value)}
+              </p>
+            ))}
+          </details>
+        )}
         <div className="wc-stats">
           {['atk', 'hp', 'def', 'critRate', 'critDmg'].map(k => (
             <span key={k}>

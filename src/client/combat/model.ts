@@ -100,6 +100,7 @@ export function startDraft(data: EditorState, t: Translate): CombatDraft {
     revision: data.revision,
     name: data.name || data.snapshot.characters.map(c => c.name).join(' · ') || t('cbNew'),
     team: plan.team.map(s => s.characterId),
+    personalIds: data.snapshot.characters.filter(c => !c.template).map(c => c.id),
     plan,
     edits: [],
     trials: [],

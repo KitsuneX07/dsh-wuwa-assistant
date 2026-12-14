@@ -15,6 +15,7 @@ import type { Text } from './common.ts';
 
 const ACTIONS = [
   'list',
+  'sources',
   'read',
   'create',
   'save-as',
@@ -51,6 +52,13 @@ export function combatTool(credentials: Credentials, text: Text, options: Combat
       maxItems: 3,
       uniqueItems: true,
       description: text.combatCharacters,
+    },
+    personalIds: {
+      type: 'array',
+      items: { type: 'integer' },
+      uniqueItems: true,
+      maxItems: 3,
+      description: text.combatPersonal,
     },
     hits: { type: 'array', items: { type: 'object' }, maxItems: 12, description: text.combatHits },
     effects: {
@@ -106,14 +114,16 @@ export function combatTool(credentials: Credentials, text: Text, options: Combat
   };
 }
 
+export const guestKey = roleKeyFor(['combat', 'guest']);
 export async function loadRole(
   access: ReturnType<typeof createGrantStore>,
   signal: AbortSignal,
   text: Text,
 ): Promise<CombatRole> {
   const state = readState();
+  const guest: CombatRole = { roleKey: guestKey, roleName: '', rows: [] };
   if (state.local) {
-    if (!state.imported || state.imported.disconnected) throw new Error(text.login);
+    if (!state.imported || state.imported.disconnected) return guest;
     const { role, snapshot } = localSnapshot(state.imported);
     return {
       roleKey: roleKeyFor(['local', state.imported.key, role.serverId, role.roleId]),
@@ -123,9 +133,9 @@ export async function loadRole(
     };
   }
   const grant = await access(signal).read();
-  if (!grant || readState().local) throw new Error(text.login);
+  if (!grant || readState().local) return guest;
   const role = grant.roles?.find(item => item.id === grant.selected);
-  if (!role) throw new Error(text.role);
+  if (!role) return guest;
   let snapshot: ReturnType<typeof readSnapshot>;
   try {
     snapshot = readSnapshot(grant, role);
@@ -149,6 +159,9 @@ function run(
   revision: number | undefined,
   text: Text,
 ) {
+  const personalIds = args.personalIds;
+  if (personalIds !== undefined && (!Array.isArray(personalIds) || !personalIds.every(Number.isSafeInteger)))
+    throw new Error(text.invalid);
   if (action === 'list') return plans.list(role);
   if (action === 'rules') return plans.rules(role, { planId, ...queryOf(args.query) });
   if (action === 'create') {
@@ -156,6 +169,7 @@ function run(
     if (!characters) throw new Error(text.invalid);
     return plans.create(role, {
       characters,
+      personalIds,
       ...(Array.isArray(args.hits) ? { hits: args.hits as never } : {}),
       ...(Array.isArray(args.effects) ? { effects: args.effects as never } : {}),
       ...(typeof args.name === 'string' ? { name: args.name } : {}),
@@ -191,6 +205,10 @@ function run(
     return plans.saveAs(role, planId, args.saveAs, typeof args.name === 'string' ? args.name : undefined);
   }
   if (revision === undefined) throw new Error(text.invalid);
+  if (action === 'sources') {
+    if (!personalIds) throw new Error(text.invalid);
+    return plans.sources(role, planId, revision, personalIds);
+  }
   if (action === 'undo') return plans.undo(role, planId, revision);
   if (action === 'refresh') return plans.refresh(role, planId, revision, args.confirm === true);
   if (action === 'round') return plans.round(role, planId, revision, roundIdOf(args.round, text), patchOf(args.round));

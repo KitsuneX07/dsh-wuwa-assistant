@@ -1,7 +1,8 @@
 import { channel } from 'node:diagnostics_channel';
 import type { EditorRequest, Library } from '../../shared/combat/editor.ts';
 import { createGrantStore, type Credentials } from '../grant.ts';
-import { loadRole } from '../tools/combat.ts';
+import { guestKey, loadRole } from '../tools/combat.ts';
+import { templates, templateVersion } from './templates.ts';
 import { toolText } from '../tools/common.ts';
 import { createCombatService } from './service.ts';
 import { createCache } from '../db/loader.ts';
@@ -30,15 +31,28 @@ export function createEditor(credentials: Credentials, signal: AbortSignal) {
     if (req.action === 'library') {
       const plans = service.list(role);
       if (!plans.ok) return plans;
+      const roster = new Map(role.rows.map(r => [r.id, r]));
+      const choices = [...templates.values(), ...role.rows.filter(r => !templates.has(r.id))];
+      const names = new Set<string>();
+      const duplicate = new Set<string>();
+      for (const c of choices) {
+        if (names.has(c.name)) duplicate.add(c.name);
+        names.add(c.name);
+      }
       const value: Library = {
         roleKey: role.roleKey,
         plans: plans.value.map(({ id, name, revision, personalStale }) => ({ id, name, revision, personalStale })),
-        roster: role.rows.map(({ id, name, level, character }) => ({
-          id,
-          name,
-          level: character?.level ?? level,
-          ready: !!character,
-        })),
+        guest: role.roleKey === guestKey,
+        roster: choices.map(({ id, name }) => {
+          const personal = roster.get(id)?.character;
+          return {
+            id,
+            name: duplicate.has(name) ? `${name} · ${id}` : name,
+            level: personal?.level,
+            ready: !!personal,
+            template: templates.has(id),
+          };
+        }),
         trial: last?.roleKey === role.roleKey ? last.trial : undefined,
       };
       return { ok: true as const, value };
@@ -59,8 +73,10 @@ export function createEditor(credentials: Credentials, signal: AbortSignal) {
       return changed.ok ? service.editor(role, { action: 'open', id: req.id }) : changed;
     }
     if (req.action === 'download') {
-      const team = role.rows.filter(r => req.team?.includes(r.id) && r.character);
-      if (team.length !== 3) throw new KuroError('invalid-input');
+      if (!Array.isArray(req.personalIds) || !req.personalIds.length || !req.team || req.team.length !== 3)
+        throw new KuroError('invalid-input');
+      const team = role.rows.filter(r => req.personalIds?.includes(r.id) && req.team?.includes(r.id) && r.character);
+      if (team.length !== req.personalIds.length) throw new KuroError('invalid-input');
       const weapons = team.flatMap(r => (r.character?.weapon ? [String(r.character.weapon.id)] : []));
       const cache = createCache({
         file: databaseFile(),
@@ -76,7 +92,7 @@ export function createEditor(credentials: Credentials, signal: AbortSignal) {
             ...weapons.map(id => ({ source: 'nanoka' as const, kind: 'weapon' as const, ids: [id] })),
             { source: 'nanoka', kind: 'sonata' },
           ],
-          'live',
+          team.length === 3 ? 'live' : templateVersion,
           'zh',
           signal,
           [],

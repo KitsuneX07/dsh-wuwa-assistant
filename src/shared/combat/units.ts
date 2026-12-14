@@ -136,6 +136,7 @@ const PERCENT_KEYS: Record<string, string> = {
 
 /** Flat rows that use the display unit of the stat itself (absolute points, not percent). */
 const ABSOLUTE_KEYS: Record<string, string> = {
+  生命值: 'hp',
   生命: 'hp',
   攻击: 'atk',
   防御: 'def',
