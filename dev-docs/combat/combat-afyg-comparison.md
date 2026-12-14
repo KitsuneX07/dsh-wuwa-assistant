@@ -1,5 +1,10 @@
 # AFYG 战斗计算口径核对
 
+> 本文记录的是验证过程。文中提到的脚本与夹具都是一次性验证工具，验证完成后已从仓库删除；插件源码不依赖 AFYG，也不引用其代码。
+>
+> 外部工程里的装备数值不能直接采信：必须按名称、等级、精炼解析本地资料，再与工程声明值比对。未知装备直接失败，偏差超过容差判为输入无效。否则一把被改过白字的武器就能让「比值 1」失去意义。
+
+
 参考本地 `slop/wuwa-afyg-tool` 所在的 [cda06c0](https://github.com/d4rkOfficial/wuwa-afyg-tool/tree/cda06c0b8b0ba3d6718ee61a1dc052c44759b12a)。该版本[选择 v3_7](https://github.com/d4rkOfficial/wuwa-afyg-tool/blob/cda06c0b8b0ba3d6718ee61a1dc052c44759b12a/src/coconut-config/versions.ts#L79-L95)。以下为两套源码的计算口径，游戏内部的叠加和取整仍需实测。
 
 ## 新方案与历史方案
