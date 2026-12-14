@@ -83,9 +83,23 @@ export function evaluateMechanismAmount(
       ? { ok: true, value: amount.value }
       : { ok: false, reason: '常量不是有限数值' };
   }
+  if (amount.formula === 'product') {
+    let value = amount.coefficient;
+    for (const parameter of amount.parameters) {
+      const factor = parameters[parameter];
+      if (factor === undefined || !Number.isFinite(factor)) {
+        return { ok: false, reason: `乘积参数 "${parameter}" 缺失或不是数值` };
+      }
+      value *= factor;
+    }
+    return { ok: true, value };
+  }
   const stack = parameters[amount.parameter];
   if (stack === undefined || !Number.isFinite(stack)) {
     return { ok: false, reason: `层数参数 "${amount.parameter}" 缺失或不是数值` };
+  }
+  if (amount.formula === 'linearCap') {
+    return { ok: true, value: Math.min(amount.cap, Math.max(0, (stack - amount.offset) * amount.perUnit)) };
   }
   const value = amount.formula === 'perStack' ? amount.perStack * stack : amount.base + amount.perStack * stack;
   return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: '计算结果不是有限数值' };

@@ -321,7 +321,14 @@ export interface CombatEffect {
  * into the snapshot so a serialized plan can be re-settled without this code library.
  * ------------------------------------------------------------------------------------------- */
 
-export type MechanismKind = 'resonance-chain' | 'outro-skill' | 'inherent-skill' | 'weapon' | 'sonata';
+export type MechanismKind =
+  | 'resonance-chain'
+  | 'resonance-circuit'
+  | 'outro-skill'
+  | 'inherent-skill'
+  | 'tune-break'
+  | 'weapon'
+  | 'sonata';
 
 export type MechanismVerification = 'verified' | 'candidate' | 'rejected';
 
@@ -377,7 +384,9 @@ export interface MechanismEvidence {
 export type MechanismAmount =
   | { formula: 'constant'; value: number }
   | { formula: 'perStack'; perStack: number; parameter: string }
-  | { formula: 'constantPlusPerStack'; base: number; perStack: number; parameter: string };
+  | { formula: 'constantPlusPerStack'; base: number; perStack: number; parameter: string }
+  | { formula: 'product'; coefficient: number; parameters: string[] }
+  | { formula: 'linearCap'; offset: number; perUnit: number; parameter: string; cap: number };
 
 export type MechanismOperation =
   | {

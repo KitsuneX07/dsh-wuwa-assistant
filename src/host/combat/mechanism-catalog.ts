@@ -370,7 +370,7 @@ const AUGUSTA_CHAIN6_CROWN_CAP: MechanismDefinition = {
   },
 };
 
-export const MECHANISM_CATALOG: MechanismDefinition[] = [
+const BASE_CATALOG: MechanismDefinition[] = [
   SANHUA_CHAIN5_ICE_BURST_CRIT,
   SANHUA_CHAIN4_BURST_MULTIPLIER,
   SANHUA_CHAIN6_TEAM_ATK,
@@ -379,4 +379,363 @@ export const MECHANISM_CATALOG: MechanismDefinition[] = [
   AUGUSTA_CHAIN2_CRIT_CONVERSION,
   AUGUSTA_CHAIN6_CROWN_CAP,
   CALCHARO_CHAIN2_SKILL_BONUS,
+];
+
+/** 清宵：心识锁定按层加深指定技能的伤害；前 7 层每层额外 5%。 */
+const QINGXIAO_HEART_LOCK_DEEPEN: MechanismDefinition = {
+  id: 'qingxiao.heart-lock.deepen',
+  version: '1.0.0',
+  name: '心识锁定伤害加深',
+  aliases: ['心识锁定', '锁定加深', '无相心剑'],
+  kind: 'resonance-circuit',
+  characterIds: [1413],
+  characterNames: ['清宵'],
+  requiresChain: 0,
+  scope: {
+    characterIds: [1413],
+    skillNames: ['重击·弦剑', '普攻·昙体仙身', '闪避反击·昙体仙身', '重击·天钧荡煞·昙体仙身', '共鸣解放'],
+  },
+  parameters: [
+    {
+      id: 'layers',
+      name: '心识锁定层数',
+      unit: 'count',
+      min: 0,
+      max: 15,
+      default: 0,
+      source: 'player',
+      description: '目标当前的心识锁定层数，上限 15。',
+    },
+    {
+      id: 'first-seven',
+      name: '前七层层数',
+      unit: 'count',
+      min: 0,
+      max: 7,
+      default: 0,
+      source: 'player',
+      description: '取 min(心识锁定层数, 7)，由调用方按层数设置。',
+    },
+  ],
+  operations: [
+    {
+      id: 'per-layer',
+      kind: 'damageEffect',
+      effectKind: 'damageAmplify',
+      amount: { formula: 'perStack', perStack: 2, parameter: 'layers' },
+    },
+    {
+      id: 'first-seven',
+      kind: 'damageEffect',
+      effectKind: 'damageAmplify',
+      amount: { formula: 'perStack', perStack: 5, parameter: 'first-seven' },
+    },
+  ],
+  family: 'qingxiao.heart-lock',
+  source: { ...NANOKA, ref: 'character/1413' },
+  evidence: {
+    quote:
+      '目标每拥有1层心识锁定，受到清宵以下技能伤害加深{3}，前{4}层每层额外加深{5}。·重击·弦剑、普攻·昙体仙身、闪避反击·昙体仙身、重击·天钧荡煞·昙体仙身、共鸣解放·天光云影沧澜兴。',
+    refs: ['skill_trees.7', 'skill.damage/1413110001', 'skill.damage/1413050010'],
+    version: '3.8',
+    lang: 'zh',
+    fetchedAt: '2026-12-14',
+  },
+  assumptions: [
+    '只作用于列举的五类技能；普攻·弦剑、空中攻击、浮声一刹不吃该加深。',
+    '参数 first-seven 需由调用方设为 min(层数, 7)；内核不支持 min 运算。',
+  ],
+  verification: 'verified',
+  notes: '{3}=2%，{4}=7，{5}=5%。',
+};
+
+/** 清宵：天钧荡煞解锁前，昙体普攻的伤害倍率提升 100%。 */
+const QINGXIAO_ILLUSION_BASIC_MULTIPLIER: MechanismDefinition = {
+  id: 'qingxiao.illusion-basic.multiplier',
+  version: '1.0.0',
+  name: '昙体普攻倍率提升',
+  aliases: ['昙体仙身', '解锁前倍率'],
+  kind: 'resonance-circuit',
+  characterIds: [1413],
+  characterNames: ['清宵'],
+  requiresChain: 0,
+  scope: {
+    characterIds: [1413],
+    skillNames: ['普攻·昙体仙身'],
+  },
+  parameters: [],
+  operations: [
+    {
+      id: 'multiplier',
+      kind: 'damageEffect',
+      effectKind: 'multiplierBoost',
+      amount: { formula: 'constant', value: 100 },
+    },
+  ],
+  family: 'qingxiao.illusion-basic',
+  source: { ...NANOKA, ref: 'character/1413' },
+  evidence: {
+    quote:
+      '普攻·昙体仙身 连续短按或按住普攻，进行最多4段的连续攻击，造成气动伤害。重击·天钧荡煞·昙体仙身解锁前，该技能伤害倍率提升{0}。',
+    refs: ['skill_trees.7'],
+    version: '3.8',
+    lang: 'zh',
+    fetchedAt: '2026-12-14',
+  },
+  assumptions: ['只在天钧荡煞尚未解锁时成立；本方案的四段普攻都发生在解锁前。'],
+  verification: 'verified',
+  notes: '{0}=100%。',
+};
+
+/** 清宵：重击·弦剑后的下一次天钧荡煞倍率提升 100%。 */
+const QINGXIAO_TIANJUN_EMPOWERED: MechanismDefinition = {
+  id: 'qingxiao.tianjun.empowered',
+  version: '1.0.0',
+  name: '天钧荡煞强化倍率',
+  aliases: ['天钧荡煞强化', '心识锁定强化'],
+  kind: 'resonance-circuit',
+  characterIds: [1413],
+  characterNames: ['清宵'],
+  requiresChain: 0,
+  scope: {
+    characterIds: [1413],
+    skillNames: ['重击·天钧荡煞·昙体仙身'],
+  },
+  parameters: [],
+  operations: [
+    {
+      id: 'multiplier',
+      kind: 'damageEffect',
+      effectKind: 'multiplierBoost',
+      amount: { formula: 'constant', value: 100 },
+    },
+  ],
+  family: 'qingxiao.tianjun',
+  source: { ...NANOKA, ref: 'character/1413' },
+  evidence: {
+    quote:
+      '施放重击·弦剑时，对附近的目标附加{6}层心识锁定，使自身下一次重击·天钧荡煞·昙体仙身获得强化：伤害倍率提升{7}，对目标额外累积偏谐值。切换至其他角色提前结束重击·天钧荡煞·昙体仙身强化效果。',
+    refs: ['skill_trees.7'],
+    version: '3.8',
+    lang: 'zh',
+    fetchedAt: '2026-12-14',
+  },
+  assumptions: ['重击·弦剑与天钧荡煞之间没有切换角色，强化成立。'],
+  verification: 'verified',
+  notes: '{7}=100%。',
+};
+
+/** 达妮娅：延奏让下一个登场角色全伤害加深，附加偏移后提升。 */
+const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
+  id: 'daniya.outro.all-damage',
+  version: '1.0.0',
+  name: '未竟的谎言全伤害加深',
+  aliases: ['延奏加深', '未竟的谎言', '谨此致访'],
+  kind: 'outro-skill',
+  characterIds: [1211],
+  characterNames: ['达妮娅'],
+  requiresChain: 0,
+  scope: { team: true },
+  parameters: [
+    {
+      id: 'enhanced',
+      name: '附加偏移后',
+      unit: 'count',
+      min: 0,
+      max: 1,
+      default: 1,
+      source: 'player',
+      description: '1 表示受益角色在持续时间内附加了集谐·偏移，加深提升至 40%。',
+    },
+  ],
+  operations: [
+    {
+      id: 'amplify',
+      kind: 'damageEffect',
+      effectKind: 'damageAmplify',
+      amount: { formula: 'constantPlusPerStack', base: 15, perStack: 25, parameter: 'enhanced' },
+    },
+  ],
+  family: 'daniya.outro',
+  source: { ...NANOKA, ref: 'character/1211' },
+  evidence: {
+    quote:
+      '处于共鸣模态·集谐时，下一个登场的角色全伤害加深{2}，持续{3}秒。效果持续期间，该角色附加【集谐·偏移】后，该全伤害加深效果提升至{4}。',
+    refs: ['skill_trees.8'],
+    version: '3.8',
+    lang: 'zh',
+    fetchedAt: '2026-12-14',
+  },
+  assumptions: ['按受益角色在本轮内已附加偏移处理；未建模 16 秒窗口与跨轮残留。'],
+  verification: 'verified',
+  notes: '{2}=15%，{3}=16 秒，{4}=40%。',
+};
+
+/** 清宵：响应集谐·干涉，按层数 × 谐度破坏增幅点数提升最终伤害。 */
+const QINGXIAO_TUNE_RESPONSE: MechanismDefinition = {
+  id: 'qingxiao.tune-response.final-damage',
+  version: '1.0.0',
+  name: '干涉响应最终伤害',
+  aliases: ['干涉响应', '集谐响应', '谐度破坏增幅'],
+  kind: 'tune-break',
+  characterIds: [1413],
+  characterNames: ['清宵'],
+  requiresChain: 0,
+  scope: { characterIds: [1413] },
+  parameters: [
+    {
+      id: 'layers',
+      name: '干涉层数',
+      unit: 'count',
+      min: 0,
+      max: 5,
+      default: 2,
+      source: 'player',
+      description: '目标当前集谐·干涉层数。',
+    },
+    {
+      id: 'points',
+      name: '谐度破坏增幅',
+      unit: 'points',
+      min: 0,
+      max: 60,
+      default: 10,
+      source: 'player',
+      description: '清宵当前的谐度破坏增幅点数。',
+    },
+  ],
+  operations: [
+    {
+      id: 'final',
+      kind: 'damageEffect',
+      effectKind: 'finalMultiplier',
+      amount: { formula: 'product', coefficient: 0.12, parameters: ['layers', 'points'] },
+    },
+  ],
+  family: 'qingxiao.tune-response',
+  source: { ...NANOKA, ref: 'character/1413' },
+  evidence: {
+    quote:
+      '响应【集谐·干涉】：目标每有一层【集谐·干涉】效果，清宵自身的每点谐度破坏增幅会使自身对该目标造成的最终伤害提升{0}。',
+    refs: ['skill_trees.17'],
+    version: '3.8',
+    lang: 'zh',
+    fetchedAt: '2026-12-14',
+  },
+  assumptions: ['按声明层数与增幅点数结算，不建模偏谐值累积与干涉层数上限。'],
+  verification: 'verified',
+  notes: '{0}=0.12%。',
+};
+
+/** 达妮娅：与清宵同式的干涉响应。 */
+const DANIYA_TUNE_RESPONSE: MechanismDefinition = {
+  id: 'daniya.tune-response.final-damage',
+  version: '1.0.0',
+  name: '达妮娅干涉响应最终伤害',
+  aliases: ['达妮娅干涉响应', '计时溃灭'],
+  kind: 'tune-break',
+  characterIds: [1211],
+  characterNames: ['达妮娅'],
+  requiresChain: 0,
+  scope: { characterIds: [1211] },
+  parameters: [
+    {
+      id: 'layers',
+      name: '干涉层数',
+      unit: 'count',
+      min: 0,
+      max: 5,
+      default: 2,
+      source: 'player',
+      description: '目标当前集谐·干涉层数。',
+    },
+    {
+      id: 'points',
+      name: '谐度破坏增幅',
+      unit: 'points',
+      min: 0,
+      max: 60,
+      default: 10,
+      source: 'player',
+      description: '达妮娅当前的谐度破坏增幅点数。',
+    },
+  ],
+  operations: [
+    {
+      id: 'final',
+      kind: 'damageEffect',
+      effectKind: 'finalMultiplier',
+      amount: { formula: 'product', coefficient: 0.12, parameters: ['layers', 'points'] },
+    },
+  ],
+  family: 'daniya.tune-response',
+  source: { ...NANOKA, ref: 'character/1211' },
+  evidence: {
+    quote:
+      '响应【集谐·干涉】：目标每有一层【集谐·干涉】效果，达妮娅自身的每点谐度破坏增幅会使自身对该目标造成的最终伤害提升{0}。',
+    refs: ['skill_trees.17'],
+    version: '3.8',
+    lang: 'zh',
+    fetchedAt: '2026-12-14',
+  },
+  assumptions: ['按声明层数与增幅点数结算，不建模偏谐值累积。'],
+  verification: 'verified',
+  notes: '{0}=0.12%。',
+};
+
+/** 莫宁：目标处于干涉时，按共鸣效率超出 100% 的部分提升全队伤害，上限 40%。 */
+const MONING_INTERFERENCE_MARK: MechanismDefinition = {
+  id: 'moning.interference-mark.team-damage',
+  version: '1.0.0',
+  name: '干涉标记队伤提升',
+  aliases: ['干涉标记', '质能等价', '观测标记'],
+  kind: 'resonance-circuit',
+  characterIds: [1209],
+  characterNames: ['莫宁'],
+  requiresChain: 0,
+  scope: { team: true },
+  parameters: [
+    {
+      id: 'energyRegen',
+      name: '共鸣效率',
+      unit: 'percent',
+      min: 0,
+      max: 300,
+      default: 100,
+      source: 'player',
+      description: '莫宁当前的共鸣效率百分比。',
+    },
+  ],
+  operations: [
+    {
+      id: 'team-damage',
+      kind: 'damageEffect',
+      effectKind: 'damageBonus',
+      amount: { formula: 'linearCap', offset: 100, perUnit: 0.25, parameter: 'energyRegen', cap: 40 },
+    },
+  ],
+  family: 'moning.interference-mark',
+  source: { ...NANOKA, ref: 'character/1209' },
+  evidence: {
+    quote:
+      '若目标处于【震谐·干涉】或【集谐·干涉】状态，则附近队伍中所有角色对其造成的伤害提升：莫宁自身共鸣效率大于{7}时，每超过{8}的共鸣效率计算为{9}的伤害提升，上限{10}。',
+    refs: ['skill_trees.7'],
+    version: '3.8',
+    lang: 'zh',
+    fetchedAt: '2026-12-14',
+  },
+  assumptions: ['目标处于集谐·干涉，且莫宁在编队中；按当前共鸣效率线性换算并封顶。'],
+  verification: 'verified',
+  notes: '{7}=100%，{8}=1%，{9}=0.25%，{10}=40%。',
+};
+
+export const MECHANISM_CATALOG: MechanismDefinition[] = [
+  ...BASE_CATALOG,
+  QINGXIAO_HEART_LOCK_DEEPEN,
+  QINGXIAO_ILLUSION_BASIC_MULTIPLIER,
+  QINGXIAO_TIANJUN_EMPOWERED,
+  DANIYA_OUTRO_ALL_DMG,
+  QINGXIAO_TUNE_RESPONSE,
+  DANIYA_TUNE_RESPONSE,
+  MONING_INTERFERENCE_MARK,
 ];

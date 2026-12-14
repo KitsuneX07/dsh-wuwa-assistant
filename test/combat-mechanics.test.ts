@@ -718,3 +718,184 @@ test('Calcharo chain 2 can select one covered hit; attribution, reverse lookup, 
 });
 
 void enemy90;
+
+function qingxiaoEntry(id: string, skillName: string, skillType = '共鸣回路') {
+  return entry({
+    id,
+    ownerId: 1413,
+    damageType: 0,
+    canCrit: false,
+    skill: { type: skillType, name: skillName },
+    multiplier: { kind: 'manual', percent: 1000 },
+  });
+}
+
+function qingxiaoCharacter() {
+  const character = sanhuaCharacter();
+  character.id = 1413;
+  character.name = '清宵';
+  character.element = '气动';
+  return character;
+}
+
+function qingxiaoSnapshot(entries = true) {
+  const character = qingxiaoCharacter();
+  const rows = entries
+    ? [
+        qingxiaoEntry('illusion-a1', '普攻·昙体仙身'),
+        qingxiaoEntry('tianjun', '重击·天钧荡煞·昙体仙身'),
+        qingxiaoEntry('sword-a1', '普攻·弦剑', '常态攻击'),
+      ]
+    : [];
+  return withSnapshot({ characters: [character], entries: rows });
+}
+
+test('清宵心识锁定只加深列举技能，并按前七层额外加成', () => {
+  const base = settle(qingxiaoSnapshot());
+  let snapshot = qingxiaoSnapshot();
+  const added = addMechanism(snapshot, { definitionId: 'qingxiao.heart-lock.deepen', characterId: 1413 });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  snapshot = added.snapshot;
+  const layers = setMechanismParameter(snapshot, {
+    mechanism: '心识锁定伤害加深',
+    parameter: '心识锁定层数',
+    value: 3,
+  });
+  assert.equal(layers.ok, true, layers.ok ? '' : layers.issues.map(item => item.detail).join('; '));
+  if (!layers.ok) return;
+  const firstSeven = setMechanismParameter(layers.snapshot, {
+    mechanism: '心识锁定伤害加深',
+    parameter: '前七层层数',
+    value: 3,
+  });
+  assert.equal(firstSeven.ok, true, firstSeven.ok ? '' : firstSeven.issues.map(item => item.detail).join('; '));
+  if (!firstSeven.ok) return;
+  const report = settle(firstSeven.snapshot);
+  const ratio = (id: string) => {
+    const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+    const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+    return after / before;
+  };
+  // 3 层 × 2% + 前 3 层 × 5% = 21% 加深。
+  assert.ok(Math.abs(ratio('illusion-a1') - 1.21) < 0.01, String(ratio('illusion-a1')));
+  assert.ok(Math.abs(ratio('tianjun') - 1.21) < 0.01, String(ratio('tianjun')));
+  assert.ok(Math.abs(ratio('sword-a1') - 1) < 1e-9, String(ratio('sword-a1')));
+});
+
+test('清宵昙体普攻与天钧荡煞各自的倍率提升为 100%', () => {
+  const base = settle(qingxiaoSnapshot());
+  let snapshot = qingxiaoSnapshot();
+  for (const id of ['qingxiao.illusion-basic.multiplier', 'qingxiao.tianjun.empowered']) {
+    const added = addMechanism(snapshot, { definitionId: id, characterId: 1413 });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) return;
+    snapshot = added.snapshot;
+  }
+  const report = settle(snapshot);
+  for (const id of ['illusion-a1', 'tianjun']) {
+    const before = base.entries.find(item => item.entryId === id)?.perHit?.nonCrit ?? 0;
+    const after = report.entries.find(item => item.entryId === id)?.perHit?.nonCrit ?? 0;
+    assert.ok(Math.abs(after / before - 2) < 0.01, `${id} ${after / before}`);
+  }
+  const sword = report.entries.find(item => item.entryId === 'sword-a1');
+  const swordBefore = base.entries.find(item => item.entryId === 'sword-a1');
+  assert.equal(sword?.perHit?.nonCrit, swordBefore?.perHit?.nonCrit);
+});
+
+test('达妮娅延奏对受益角色提供 15% 或 40% 全伤害加深', () => {
+  const base = settle(qingxiaoSnapshot());
+  const daniya = sanhuaCharacter();
+  daniya.id = 1211;
+  daniya.name = '达妮娅';
+  daniya.element = '热熔';
+  const entries = [qingxiaoEntry('illusion-a1', '普攻·昙体仙身'), qingxiaoEntry('tianjun', '重击·天钧荡煞·昙体仙身')];
+  const snapshot = withSnapshot({ characters: [daniya, qingxiaoCharacter()], entries });
+  const added = addMechanism(snapshot, {
+    definitionId: 'daniya.outro.all-damage',
+    characterId: 1211,
+    instanceId: 'daniya-outro',
+  });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  const selected = selectMechanismEntries(added.snapshot, {
+    instanceId: 'daniya-outro',
+    entryIds: ['illusion-a1'],
+  });
+  assert.equal(selected.ok, true, selected.ok ? '' : selected.issues.map(item => item.detail).join('; '));
+  if (!selected.ok) return;
+  const enhanced = setMechanismParameter(selected.snapshot, {
+    mechanism: '未竟的谎言全伤害加深',
+    parameter: '附加偏移后',
+    value: 1,
+  });
+  assert.equal(enhanced.ok, true, enhanced.ok ? '' : enhanced.issues.map(item => item.detail).join('; '));
+  if (!enhanced.ok) return;
+  const report = settle(enhanced.snapshot);
+  const ratio = (id: string) => {
+    const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+    const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+    return after / before;
+  };
+  assert.ok(Math.abs(ratio('illusion-a1') - 1.4) < 0.01, String(ratio('illusion-a1')));
+  assert.ok(Math.abs(ratio('tianjun') - 1) < 1e-9, String(ratio('tianjun')));
+});
+
+test('干涉响应按层数与增幅点数相乘提升最终伤害', () => {
+  const base = settle(qingxiaoSnapshot());
+  let snapshot = qingxiaoSnapshot();
+  const added = addMechanism(snapshot, {
+    definitionId: 'qingxiao.tune-response.final-damage',
+    characterId: 1413,
+  });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  snapshot = added.snapshot;
+  for (const [parameter, value] of [
+    ['干涉层数', 2],
+    ['谐度破坏增幅', 10],
+  ] as const) {
+    const set = setMechanismParameter(snapshot, { mechanism: '干涉响应最终伤害', parameter, value });
+    assert.equal(set.ok, true, set.ok ? '' : set.issues.map(item => item.detail).join('; '));
+    if (!set.ok) return;
+    snapshot = set.snapshot;
+  }
+  const report = settle(snapshot);
+  const before = base.entries.find(item => item.entryId === 'illusion-a1')?.perHit?.expected ?? 0;
+  const after = report.entries.find(item => item.entryId === 'illusion-a1')?.perHit?.expected ?? 0;
+  // 0.12% × 2 层 × 10 点 = 2.4%
+  assert.ok(Math.abs(after / before - 1.024) < 0.002, String(after / before));
+});
+
+test('莫宁干涉标记按共鸣效率线性提升并封顶 40%', () => {
+  const moning = sanhuaCharacter();
+  moning.id = 1209;
+  moning.name = '莫宁';
+  moning.element = '热熔';
+  const entries = [qingxiaoEntry('illusion-a1', '普攻·昙体仙身')];
+  const base = settle(withSnapshot({ characters: [moning, qingxiaoCharacter()], entries }));
+  const before = base.entries.find(item => item.entryId === 'illusion-a1')?.zones?.damageBonus ?? 0;
+
+  const bonusGain = (value: number) => {
+    const created = withSnapshot({ characters: [moning, qingxiaoCharacter()], entries });
+    const added = addMechanism(created, {
+      definitionId: 'moning.interference-mark.team-damage',
+      characterId: 1209,
+    });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) return 0;
+    const set = setMechanismParameter(added.snapshot, {
+      mechanism: '干涉标记队伤提升',
+      parameter: '共鸣效率',
+      value,
+    });
+    assert.equal(set.ok, true, set.ok ? '' : set.issues.map(item => item.detail).join('; '));
+    if (!set.ok) return 0;
+    const report = settle(set.snapshot);
+    const after = report.entries.find(item => item.entryId === 'illusion-a1')?.zones?.damageBonus ?? 0;
+    return after - before;
+  };
+  // 200% 共鸣效率：(200-100)×0.25% = 25%；300%：(300-100)×0.25% = 50%，封顶 40%。
+  assert.ok(Math.abs(bonusGain(200) - 0.25) < 0.002, String(bonusGain(200)));
+  assert.ok(Math.abs(bonusGain(300) - 0.4) < 0.002, String(bonusGain(300)));
+});

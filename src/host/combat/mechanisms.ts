@@ -1719,6 +1719,8 @@ function operationNumbers(operation: MechanismOperation): number[] {
   const amount = operation.amount;
   if (amount.formula === 'constant') return [amount.value];
   if (amount.formula === 'perStack') return [amount.perStack];
+  if (amount.formula === 'product') return [amount.coefficient];
+  if (amount.formula === 'linearCap') return [amount.offset, amount.perUnit, amount.cap];
   return [amount.base, amount.perStack];
 }
 
@@ -2366,6 +2368,22 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
                   bad('missing-field', 'perStack amount 需要 perStack', `${operationPath}.amount.perStack`);
                 if (typeof amount.parameter !== 'string')
                   bad('missing-field', 'perStack amount 需要 parameter', `${operationPath}.amount.parameter`);
+              } else if (amount.formula === 'product') {
+                if (typeof amount.coefficient !== 'number')
+                  bad('missing-field', 'product amount 需要 coefficient', `${operationPath}.amount.coefficient`);
+                if (!Array.isArray(amount.parameters) || amount.parameters.some(item => typeof item !== 'string'))
+                  bad(
+                    'missing-field',
+                    'product amount 需要 parameters 字符串数组',
+                    `${operationPath}.amount.parameters`,
+                  );
+              } else if (amount.formula === 'linearCap') {
+                for (const key of ['offset', 'perUnit', 'cap']) {
+                  if (typeof amount[key] !== 'number')
+                    bad('missing-field', `linearCap amount 需要 ${key}`, `${operationPath}.amount.${key}`);
+                }
+                if (typeof amount.parameter !== 'string')
+                  bad('missing-field', 'linearCap amount 需要 parameter', `${operationPath}.amount.parameter`);
               } else if (amount.formula === 'constantPlusPerStack') {
                 if (typeof amount.base !== 'number')
                   bad('missing-field', 'constantPlusPerStack 需要 base', `${operationPath}.amount.base`);
