@@ -192,7 +192,22 @@ export interface RebuildInput {
   sonataTiers: SonataTierBuildInput[];
 }
 
+export interface TemplateBuild {
+  version: string;
+  gameVersion: string;
+  skillLevel: number;
+  weaponName: string;
+  weaponLevel: number;
+  resonanceLevel: number;
+  sets: string[];
+  slots: { id: number; name: string; cost: number; setId: number }[];
+  substats: { stat: ContributionStat; count: number; value: number }[];
+}
+
 export interface CombatCharacter {
+  /** Absent on personal builds, including plans saved before templates existed. */
+  template?: TemplateBuild;
+  personalBuild?: { fingerprint: string; skills: { type: string; name: string; level: number }[] };
   id: number;
   name?: string;
   level: number;
@@ -226,6 +241,12 @@ export const SUPPORTED_EFFECT_KINDS = [
   'effectCoeff',
   'tuneCoeff',
   'critRateBonus',
+  'atkPercent',
+  'atkFlat',
+  'hpPercent',
+  'hpFlat',
+  'defPercent',
+  'defFlat',
 ] as const;
 
 export type SupportedEffectKind = (typeof SUPPORTED_EFFECT_KINDS)[number];
@@ -238,6 +259,9 @@ export function effectUnit(kind: string) {
     case 'effectCoeff':
     case 'tuneCoeff':
     case 'tuneBreakBoost':
+    case 'atkFlat':
+    case 'hpFlat':
+    case 'defFlat':
       return 'points';
     default:
       return 'percent';

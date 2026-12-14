@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildFromManual, buildFromPanel, characterFromBuild } from '../src/host/combat/build.ts';
+import { buildFromManual, buildFromPanel, buildFromRebuild, characterFromBuild } from '../src/host/combat/build.ts';
 import { mergeResults } from '../src/host/combat/report.ts';
 import { createSnapshot } from '../src/host/combat/snapshot.ts';
 import { settle } from '../src/host/combat/index.ts';
 import type { CombatEffect, DamageEntry } from '../src/shared/combat/contracts.ts';
-import { draft, effect, enemyWith, entry, exampleCharacter, sanhuaCharacter } from './combat-fixtures.ts';
+import { draft, effect, enemyWith, entry, exampleCharacter, rebuildInput, sanhuaCharacter } from './combat-fixtures.ts';
 
 function settleDraft(options: Parameters<typeof draft>[0]) {
   const created = createSnapshot(draft(options));
@@ -549,4 +549,31 @@ test('a panel row with a percentage where points are required is not settled sil
   assert.equal(build.stats.atk, undefined);
   assert.ok(build.gaps.some(gap => gap.reason.includes('percentage')));
   assert.ok(build.gaps.some(gap => gap.reason.includes('no modelled stat')));
+});
+
+// --- Per-entry panel -------------------------------------------------------
+
+test('entry-scoped stat effects re-derive the panel for matching hits only', () => {
+  const build = buildFromRebuild(rebuildInput());
+  const character = characterFromBuild({ id: 1102, level: 90, element: '冷凝' }, build);
+  const plain = entry({ id: 'plain', ownerId: 1102, damageType: 4, multiplier: { kind: 'manual', percent: 100 } });
+  const buffed = entry({ id: 'buffed', ownerId: 1102, damageType: 4, multiplier: { kind: 'manual', percent: 100 } });
+  const { report } = settleDraft({
+    characters: [character],
+    entries: [plain, buffed],
+    effects: [
+      effect({ id: 'pct', kind: 'atkPercent', value: 50, scope: { kind: 'entry', entryId: 'buffed' } }),
+      effect({ id: 'flat', kind: 'atkFlat', value: 200, unit: 'points', scope: { kind: 'entry', entryId: 'buffed' } }),
+    ],
+  });
+  const byId = new Map(report.entries.map(item => [item.entryId, item]));
+  const base = character.build.bases?.atk;
+  if (!base) throw new Error('test build must keep the attack components');
+  const scaled = Math.floor(base.white * (1 + (base.percent + 50) / 100) + base.flat + 200);
+  assert.equal(byId.get('plain')?.baseValue, character.build.stats.atk);
+  assert.equal(byId.get('buffed')?.baseValue, scaled);
+  const plainHit = byId.get('plain')?.perHit;
+  const buffedHit = byId.get('buffed')?.perHit;
+  if (!plainHit || !buffedHit) throw new Error('both entries must produce a per-hit value');
+  assert.notEqual(plainHit.nonCrit, buffedHit.nonCrit);
 });

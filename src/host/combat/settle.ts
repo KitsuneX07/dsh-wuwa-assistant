@@ -336,7 +336,56 @@ const neutralMods: Record<SupportedEffectKind, number> = {
   effectCoeff: 0,
   tuneCoeff: 0,
   critRateBonus: 0,
+  atkPercent: 0,
+  atkFlat: 0,
+  hpPercent: 0,
+  hpFlat: 0,
+  defPercent: 0,
+  defFlat: 0,
 };
+
+const STAT_ROWS = [
+  ['atk', 'atkPercent', 'atkFlat'],
+  ['hp', 'hpPercent', 'hpFlat'],
+  ['def', 'defPercent', 'defFlat'],
+] as const;
+
+/**
+ * Per-entry panel adjustment. `atk*`/`hp*`/`def*` effects only reach the entries their scope covers,
+ * so the character's frozen panel is re-derived from its white/percent/flat components instead of
+ * being shared by every hit. A mechanism-level override keeps its delta on top.
+ */
+function statAdjustedIn(
+  character: CombatCharacter,
+  stats: Record<string, number>,
+  mods: Record<SupportedEffectKind, number>,
+  entry: DamageEntry,
+  issues: CombatIssue[],
+): Record<string, number> | undefined {
+  let next: Record<string, number> | undefined;
+  for (const [stat, percentKind, flatKind] of STAT_ROWS) {
+    const percent = mods[percentKind];
+    const flat = mods[flatKind];
+    if (percent === 0 && flat === 0) continue;
+    const bases = character.build.bases?.[stat];
+    if (!bases) {
+      issues.push(
+        issue(
+          'missing-input',
+          'error',
+          `characters.${character.id}.build.bases.${stat}`,
+          `${stat} percent/flat effects need the white, percent and flat components`,
+          entry.id,
+        ),
+      );
+      return undefined;
+    }
+    const override = (stats[stat] ?? 0) - (character.build.stats[stat] ?? 0);
+    next = next ?? { ...stats };
+    next[stat] = Math.floor(bases.white * (1 + (bases.percent + percent) / 100) + bases.flat + flat) + override;
+  }
+  return next ?? stats;
+}
 
 function sumApplied(decisions: ResolvedEffect[]) {
   const mods = { ...neutralMods };
@@ -602,6 +651,8 @@ export function settleEntry(
   const mods = sumApplied(decisions);
   const coefficient = isCoefficientFormula(formula);
   const baseStat = formula === 'effect' ? 'effectCoeff' : formula === 'tune' ? 'tuneCoeff' : entry.baseStat;
+  const entryStats = statAdjustedIn(character, effectiveStats, mods, entry, issues);
+  if (entryStats === undefined) return skipped(entry, type, element, issues);
   const baseValue =
     formula === 'effect'
       ? 3674 + mods.effectCoeff
@@ -609,7 +660,7 @@ export function settleEntry(
         ? enemy.tuneCoefficient === undefined
           ? undefined
           : enemy.tuneCoefficient + mods.tuneCoeff
-        : effectiveStats[entry.baseStat];
+        : entryStats[entry.baseStat];
   const baseGaps = character.build.gaps.filter(gap => gap.stat === baseStat && gap.certainty === 'unknown');
   if (baseValue === undefined || !Number.isFinite(baseValue)) {
     issues.push(
@@ -630,6 +681,7 @@ export function settleEntry(
       issues.push(issue('build-gap', 'error', `characters.${character.id}.build`, gap.reason, entry.id));
     return skipped(entry, type, element, issues);
   }
+  const stats = entryStats;
   const usedStats = new Set<string>(
     coefficient ? [] : [entry.baseStat, `elementDmg:${element}`, DAMAGE_TYPE_STAT[type]],
   );
@@ -716,8 +768,7 @@ export function settleEntry(
     return skipped(entry, type, element, issues);
   }
 
-  const panelBonus =
-    coefficient || element === 'physical' ? 0 : resolveCharacterStatsBonus(effectiveStats, element, type);
+  const panelBonus = coefficient || element === 'physical' ? 0 : resolveCharacterStatsBonus(stats, element, type);
   const damageBonus = 1 + (panelBonus + mods.damageBonus) / 100;
   const amplify = 1 + mods.damageAmplify / 100;
   // AFYG stores penetration as a signed adjustment to enemy damage reduction.
@@ -730,10 +781,10 @@ export function settleEntry(
     enemyDefense * (1 - mods.defenseReduction / 100) * (1 - mods.ignoreDefense / 100),
   );
   const defense = Math.max(0.01, characterTerm / (characterTerm + effectiveDefense));
-  const boost = (formula === 'effect' ? 0 : (effectiveStats.breakBonus ?? 0)) + mods.tuneBreakBoost;
+  const boost = (formula === 'effect' ? 0 : (stats.breakBonus ?? 0)) + mods.tuneBreakBoost;
   if (
     (formula === 'tune' || (formula !== 'effect' && mods.tuneStrainLayer !== 0)) &&
-    effectiveStats.breakBonus === undefined &&
+    stats.breakBonus === undefined &&
     !decisions.some(d => d.decision.applied && d.effect.kind === 'tuneBreakBoost')
   ) {
     issues.push(
@@ -828,8 +879,8 @@ export function settleEntry(
   let critRate: number | undefined;
   let critDmg: number | undefined;
   if (entry.canCrit) {
-    critRate = coefficient ? 0 : effectiveStats.critRate;
-    critDmg = coefficient ? 100 : effectiveStats.critDmg;
+    critRate = coefficient ? 0 : stats.critRate;
+    critDmg = coefficient ? 100 : stats.critDmg;
     if (critRate === undefined || !Number.isFinite(critRate)) {
       issues.push(
         issue(
