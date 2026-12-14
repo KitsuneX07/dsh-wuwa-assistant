@@ -771,7 +771,7 @@ export function settleEntry(
   const panelBonus = coefficient || element === 'physical' ? 0 : resolveCharacterStatsBonus(stats, element, type);
   const damageBonus = 1 + (panelBonus + mods.damageBonus) / 100;
   const amplify = 1 + mods.damageAmplify / 100;
-  // AFYG stores penetration as a signed adjustment to enemy damage reduction.
+  // Penetration is stored as a signed adjustment to enemy damage reduction.
   const reduction = (enemy.dmgReduction ?? 0) + mods.enemyDamageReduction + mods.damageReductionPenetration;
   const vulnerability = Math.max(0, 1 + (mods.vulnerability - reduction) / 100);
   const characterTerm = 800 + 8 * character.level;

@@ -1,4 +1,4 @@
-// AFYG cda06c0, effect-data.ts. Store per-hit ratios in ten-thousandths, like Nanoka rate_lv.
+// Store per-hit ratios in ten-thousandths, like Nanoka rate_lv.
 import { ELEMENT_ID, type Element } from './units.ts';
 
 export const STATUS_RATES = {
