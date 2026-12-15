@@ -302,30 +302,47 @@ test('crit rate is clamped to 0..100 and the expectation is not rounded again', 
   assert.equal(Number.isInteger(only(weighted).perHit?.expected), false);
 });
 
-test('multi-hit damage rounds each hit before multiplying', () => {
+test('fractional white attack survives until the total is floored for each entry', () => {
+  const build = buildFromRebuild(
+    rebuildInput({
+      base: { hp: 10000, atk: 462.5, def: 500 },
+      nodes: [
+        { stat: 'atkPct', amount: 94.4, unit: 'percent', origin: 'test', confidence: 'stated' },
+        { stat: 'atkFlat', amount: 350, unit: 'points', origin: 'test', confidence: 'stated' },
+      ],
+    }),
+  );
+  const { report } = settleDraft({
+    characters: [characterFromBuild({ id: 1001, level: 90, element: '冷凝' }, build)],
+    entries: ['plain', 'buffed'].map(id => entry({ id, ownerId: 1001, damageType: 4 })),
+    effects: [effect({ id: 'atk', kind: 'atkPercent', value: 5.5, scope: { kind: 'entry', entryId: 'buffed' } })],
+  });
+  // 962.5 × 1.944 + 350 = 2221.1. The next 52.9375 points cross the 2274 boundary.
+  assert.deepEqual(
+    report.entries.map(hit => hit.baseValue),
+    [2221, 2274],
+  );
+});
+
+test('multi-hit damage weights rounded outcomes before multiplying by the hit count', () => {
   const { report } = settleDraft({
     characters: [
       characterFromBuild(
-        { id: 1003, name: 'synthetic-rounding', level: 90, element: '冷凝' },
-        buildFromManual({
-          stats: { atk: 1.49 / 0.01 / 0.9 / 0.5013192612, critRate: 0, critDmg: 150 },
-        }),
+        { id: 1003, level: 90, element: '冷凝' },
+        buildFromManual({ stats: { atk: 298, critRate: 60, critDmg: 220 } }),
       ),
     ],
+    enemies: [enemyWith({ 冷凝: 0 }, 91)],
     entries: [
-      entry({
-        id: 'ten-hits',
-        ownerId: 1003,
-        damageType: 4,
-        multiplier: { kind: 'manual', percent: 1 },
-        hits: 10,
-        canCrit: false,
-      }),
+      entry({ id: 'ten-hits', ownerId: 1003, damageType: 4, multiplier: { kind: 'manual', percent: 1 }, hits: 10 }),
     ],
   });
-  assert.ok(Math.abs((only(report).perHit?.raw ?? 0) - 1.49) < 1e-9);
-  assert.equal(only(report).perHit?.nonCrit, 1);
-  assert.equal(only(report).total?.nonCrit, 10);
+  // Equal defence terms give 298 × 1% × 0.5 = 1.49, or 3.278 on a crit.
+  const hit = only(report);
+  assert.ok(Math.abs((hit.perHit?.raw ?? 0) - 1.49) < 1e-9);
+  assert.equal(hit.total?.nonCrit, 10);
+  assert.equal(hit.total?.crit, 30);
+  assert.ok(Math.abs(report.totals.expected - 22) < 1e-9);
 });
 
 // --- Unknown and missing input ---------------------------------------------

@@ -916,8 +916,7 @@ export function settleEntry(
     });
   }
 
-  // Per-hit rounding is the measured convention; the expectation weights the rounded endpoints and
-  // is not rounded again.
+  // Ruleset 1 weights the rounded per-hit outcomes. In-game rounding order remains unverified.
   const nonCrit = Math.round(raw);
   const crit = critDmg === undefined ? null : Math.round((raw * critDmg) / 100);
   const expectedPerHit =
