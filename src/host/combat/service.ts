@@ -1111,6 +1111,11 @@ export function createCombatService(options: CombatServiceOptions = {}) {
               default: spec.default,
             })),
             ...(item.definition.scope.selectedTargets ? { selectedTargets: true } : {}),
+            ...(item.definition.scope.nextCharacter ? { nextCharacter: true } : {}),
+            ...(item.definition.requiresConditions && { requiresConditions: item.definition.requiresConditions }),
+            ...(item.definition.requiresChain && { requiresChain: item.definition.requiresChain }),
+            ...(item.definition.timing && { timing: item.definition.timing }),
+            ...(item.definition.notes && { notes: item.definition.notes }),
             ...(item.definition.entrySelection && {
               entrySelection: item.definition.entrySelection,
               damageIds: item.definition.scope.damageIds ?? [],
@@ -2682,6 +2687,10 @@ function weaponInput(input: NonNullable<TrialSpec['weapon']> & object): WeaponBu
       'trial.weapon.attack',
     );
   }
+  const rank = input.resonanceLevel;
+  if (rank !== undefined && (!Number.isInteger(rank) || rank < 1 || rank > 5)) {
+    return failure('invalid', 'weapon resonance level must be 1–5', 'trial.weapon.resonanceLevel');
+  }
   const passive = input.passive;
   if (
     !passive ||
@@ -2720,6 +2729,7 @@ function weaponInput(input: NonNullable<TrialSpec['weapon']> & object): WeaponBu
   return {
     id: input.id,
     attack: input.attack,
+    ...(rank === undefined ? {} : { resonanceLevel: rank }),
     secondary: (input.secondary ?? []).map(part => contribution(part.stat, part.amount, part.unit)),
     passive: {
       status: passive.status,

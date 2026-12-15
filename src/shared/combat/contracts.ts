@@ -148,6 +148,8 @@ export interface CharacterBuild {
 
 export interface WeaponBuildInput {
   id: number;
+  /** Absent in older snapshots and when the equipped rank is unknown. */
+  resonanceLevel?: number;
   /** White attack, part of the attack base rather than a percentage source. */
   attack?: number;
   secondary: StatContribution[];
@@ -328,6 +330,7 @@ export type MechanismKind =
   | 'inherent-skill'
   | 'tune-break'
   | 'weapon'
+  | 'echo'
   | 'sonata';
 
 export type MechanismVerification = 'verified' | 'candidate' | 'rejected';
@@ -362,6 +365,8 @@ export interface MechanismScope {
   team?: boolean;
   /** Target one or more beneficiaries declared on the instance (`targetCharacterIds`). */
   selectedTargets?: boolean;
+  /** A transfer to exactly one party member other than the source. */
+  nextCharacter?: boolean;
   skillTypes?: string[];
   skillNames?: string[];
   skillIds?: string[];
@@ -374,8 +379,8 @@ export interface MechanismScope {
 
 /** Equipment source required for a rule to apply to its wearer. */
 export interface MechanismEquipmentBinding {
-  kind: 'weapon' | 'sonata';
-  /** Nanoka weapon id or sonata set id. */
+  kind: 'weapon' | 'sonata' | 'echo';
+  /** Nanoka weapon, lead echo or sonata set id. */
   id: number;
   /** Required equipped pieces for sonata rules (for example 2 or 5). */
   pieces?: number;
@@ -400,6 +405,7 @@ export interface MechanismEvidence {
 
 /** Numeric formulas the kernel accepts. Anything else is an unsupported mechanism. */
 export type MechanismAmount =
+  | { formula: 'weaponRank'; values: number[]; parameter?: string }
   | { formula: 'constant'; value: number }
   | { formula: 'perStack'; perStack: number; parameter: string }
   | { formula: 'constantPlusPerStack'; base: number; perStack: number; parameter: string }

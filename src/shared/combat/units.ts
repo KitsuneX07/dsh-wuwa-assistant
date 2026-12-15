@@ -352,6 +352,19 @@ const STATIC_CLAUSE = new RegExp(
   ].join('|')})提升(\\d+(?:\\.\\d+)?%)$`,
 );
 
+/** Nanoka numbers passive slots first, then resonance ranks. Missing ranks have no inferred value. */
+export function weaponStatSlot(name: string, param: unknown, slot: number, rank: number | undefined) {
+  const column = Array.isArray(param) ? param[slot] : undefined;
+  const amount = Array.isArray(column) && rank !== undefined ? parseTextPercent(column[rank - 1]) : undefined;
+  const keys: string[] = [];
+  for (const part of name.split('和')) {
+    const key = contributionKey(part, true);
+    if (key === undefined) return { keys: [], amount };
+    keys.push(key);
+  }
+  return { keys, amount };
+}
+
 /** A clause that only states a flat stat increase, e.g. "攻击提升{0}" with a numbered slot. */
 export const SLOT_CLAUSE = /^(.+?)提升\{(\d)\}$/;
 

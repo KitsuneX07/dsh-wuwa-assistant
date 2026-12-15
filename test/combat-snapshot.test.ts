@@ -5,6 +5,7 @@ import sampleB from '../tools/combat-panel/fixtures/sample-b.json' with { type: 
 import {
   echoInputsFromCharacter,
   nanokaAttributeNodes,
+  resolveWeaponPassive,
   sonataTierInputs,
   weaponInputFromNanoka,
 } from '../src/host/combat/adapters.ts';
@@ -46,6 +47,21 @@ function fixtureNodes(input: { attributeNodes: { name: string; param: string }[]
   assert.deepEqual(mapped.issues, []);
   return mapped.value ?? [];
 }
+
+test('9.7 戍关长刃的常驻普攻和重击共享同一谐振数值，缺阶不能取相邻列', () => {
+  const detail = { effect: '普攻和重击伤害加成提升{0}。', param: [['12%', '15%', '18%', '21%', '24%']] };
+  const stats = resolveWeaponPassive(detail, 5).contributions;
+  assert.deepEqual(
+    stats.map(s => [s.stat, s.amount]),
+    [
+      ['basicDmg', 24],
+      ['heavyDmg', 24],
+    ],
+  );
+  assert.equal(resolveWeaponPassive(detail, undefined).status, 'unparseable');
+  detail.param[0].pop();
+  assert.equal(resolveWeaponPassive(detail, 5).status, 'unparseable');
+});
 
 function fixtureRebuild(
   fixture: typeof sampleA | typeof sampleB,

@@ -82,6 +82,7 @@ export interface RoundPatch {
 
 export interface WeaponTrialInput {
   id: number;
+  resonanceLevel?: number;
   /** White attack. Omitted attack is missing data, not zero. */
   attack?: number;
   secondary?: { stat: string; amount: number; unit: 'points' | 'percent' }[];

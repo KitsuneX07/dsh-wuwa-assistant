@@ -24,6 +24,7 @@ import {
   parseNanokaElement,
   parseTextPercent,
   stripMarkup,
+  weaponStatSlot,
 } from './units.mjs';
 
 /** Effect clauses in document order, markup and whitespace removed, `{n}` slots kept. */
@@ -72,17 +73,10 @@ export function statsInClauses(clauses) {
   return [...stats].sort();
 }
 
-function slotAmount(param, slot, refinement) {
-  const column = Array.isArray(param) ? param[slot] : undefined;
-  if (!Array.isArray(column)) return undefined;
-  const index = Math.min(Math.max(refinement, 1), column.length) - 1;
-  return parseTextPercent(column[index]);
-}
-
 /**
  * Resolve one weapon's passive.
  * @param detail    Nanoka weapon detail (`effect`, `param`)
- * @param refinement resonance level 1..5, clamped to the parameter columns that exist
+ * @param refinement resonance level 1..5, required for ranked clauses
  */
 export function resolveWeaponPassive(detail, refinement) {
   const effect = detail?.effect;
@@ -108,13 +102,12 @@ export function resolveWeaponPassive(detail, refinement) {
     }
     const slot = SLOT_CLAUSE.exec(clause);
     if (slot) {
-      const key = contributionKey(slot[1], true);
-      const amount = slotAmount(detail.param, Number(slot[2]), refinement);
-      if (key !== undefined && amount !== undefined) {
-        applied.push({ key, amount, origin: `weapon-effect:param${slot[2]}`, clause });
+      const { keys, amount } = weaponStatSlot(slot[1], detail.param, Number(slot[2]), refinement);
+      if (keys.length && amount !== undefined) {
+        for (const key of keys) applied.push({ key, amount, origin: `weapon-effect:param${slot[2]}`, clause });
         continue;
       }
-      stopper = { clause, kind: 'unparseable', why: key === undefined ? 'stat not modelled' : 'parameter slot empty' };
+      stopper = { clause, kind: 'unparseable', why: !keys.length ? 'stat not modelled' : 'parameter slot empty' };
       break;
     }
     const percent = PERCENT_CLAUSE.exec(clause);
@@ -172,7 +165,7 @@ export function weaponFromDetail(detail, { level, breach, resonanceLevel }) {
     name: detail.name === undefined ? undefined : String(detail.name),
     attack: attack?.amount,
     secondary: secondary.map((part) => ({ name: part.name, amount: part.amount, percent: part.percent })),
-    passive: resolveWeaponPassive(detail, Number(resonanceLevel) || 1),
+    passive: resolveWeaponPassive(detail, resonanceLevel),
     source: 'nanoka-weapon-detail',
   };
 }

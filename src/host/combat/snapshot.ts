@@ -175,6 +175,11 @@ export function inspectSnapshotStructure(input: unknown): CombatIssue[] {
           bad(`${path}.rebuild.sonataTiers`, 'rebuild sonataTiers must be an array');
         if (rebuild.weapon !== null && !isRecord(rebuild.weapon))
           bad(`${path}.rebuild.weapon`, 'rebuild weapon must be an object or null');
+        if (isRecord(rebuild.weapon) && rebuild.weapon.resonanceLevel !== undefined) {
+          const rank = rebuild.weapon.resonanceLevel;
+          if (typeof rank !== 'number' || !Number.isInteger(rank) || rank < 1 || rank > 5)
+            bad(`${path}.rebuild.weapon.resonanceLevel`, 'weapon resonance level must be 1–5');
+        }
         if (typeof rebuild.nodeState !== 'string') bad(`${path}.rebuild.nodeState`, 'nodeState must be a string');
       }
     });

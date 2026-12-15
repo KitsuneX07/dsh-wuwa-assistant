@@ -62,11 +62,15 @@ function catalogEffectKinds(characters: (string | number)[]): Set<string> {
   }
   const recipes = [...ids].map(id => templates.get(id)).filter(item => item !== undefined);
   const covered = MECHANISM_CATALOG.filter(definition => {
-    if (definition.characterIds.some(id => ids.has(id))) return true;
     const equipment = definition.equipment;
-    if (!equipment) return false;
-    return recipes.some(recipe =>
-      mechanismEquipmentMatchesBuild({ weapon: recipe.weapon, sonataTiers: recipe.tiers }, equipment),
+    if (!equipment) return definition.characterIds.some(id => ids.has(id));
+    return recipes.some(
+      recipe =>
+        (!definition.characterIds.length || definition.characterIds.includes(recipe.id)) &&
+        mechanismEquipmentMatchesBuild(
+          { weapon: recipe.weapon, sonataTiers: recipe.tiers, echoes: recipe.slots },
+          equipment,
+        ),
     );
   });
   return new Set(

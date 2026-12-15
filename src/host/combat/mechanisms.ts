@@ -73,15 +73,36 @@ function issue(
 function equipmentMismatch(character: CombatCharacter, definition: MechanismDefinition): string | undefined {
   const binding = definition.equipment;
   if (!binding) return undefined;
-  if (character.rebuild && mechanismEquipmentMatchesBuild(character.rebuild, binding)) return undefined;
+  if (character.rebuild && mechanismEquipmentMatchesBuild(character.rebuild, binding)) {
+    if (usesWeaponRank(definition) && character.rebuild.weapon?.resonanceLevel === undefined)
+      return `${definition.name} 需要确认武器谐振阶数`;
+    return undefined;
+  }
   if (!character.rebuild) {
-    return `${definition.name} 需要可重建的装备信息以核对${binding.kind === 'weapon' ? '武器' : '合鸣套装'} ${binding.id}；当前角色没有装备重建数据`;
+    return `${definition.name} 需要可重建的装备信息以核对装备 ${binding.id}；当前角色没有装备重建数据`;
   }
   if (binding.kind === 'weapon') {
     const current = character.rebuild.weapon?.id;
     return `${definition.name} 需要装备武器 ${binding.id}，当前武器是 ${current ?? '无'}`;
   }
+  if (binding.kind === 'echo') return `${definition.name} 需要首位装备声骸 ${binding.id}`;
   return `${definition.name} 需要合鸣套装 ${binding.id} 至少 ${binding.pieces ?? 2} 件`;
+}
+
+function usesWeaponRank(definition: MechanismDefinition): boolean {
+  return definition.operations.some(op => op.kind !== 'attributeConversion' && op.amount.formula === 'weaponRank');
+}
+
+function invalidNextScope(scope: Record<string, unknown> | MechanismScope): boolean {
+  return (
+    scope.nextCharacter !== undefined &&
+    (typeof scope.nextCharacter !== 'boolean' ||
+      (scope.nextCharacter && (scope.selectedTargets !== true || scope.team === true)))
+  );
+}
+
+function invalidTransfer(scope: MechanismScope, owner: number, targets: number[]): boolean {
+  return scope.nextCharacter === true && (targets.length !== 1 || targets[0] === owner);
 }
 
 function applicabilityIssue(
@@ -194,6 +215,7 @@ export interface MechanismSettlementContext {
 
 interface PreparedInstance {
   index: number;
+  resonanceLevel?: number;
   instance: MechanismInstance;
   definition: MechanismDefinition;
   parameters: Record<string, number>;
@@ -422,13 +444,19 @@ function prepareInstance(
       return undefined;
     }
     const known = new Set(snapshot.characters.map(character => character.id));
-    if (selected.some(id => !Number.isInteger(id) || !known.has(id)) || new Set(selected).size !== selected.length) {
+    if (
+      invalidTransfer(definition.scope, instance.characterId, selected) ||
+      selected.some(id => !Number.isInteger(id) || !known.has(id)) ||
+      new Set(selected).size !== selected.length
+    ) {
       issues.push(
         issue(
           'mechanism-target',
           'error',
           `mechanisms.instances[${index}].targetCharacterIds`,
-          `${definition.name} 的受益角色必须是快照中不重复的角色 ID：${selected.join(', ')}`,
+          definition.scope.nextCharacter
+            ? '只能选择一名其他登场角色'
+            : `${definition.name} 的受益角色必须是快照中不重复的角色 ID：${selected.join(', ')}`,
         ),
       );
       return undefined;
@@ -588,6 +616,7 @@ function prepareInstance(
     selectedEntryIds,
     operations: definition.operations,
     conflictKeys: new Map(),
+    resonanceLevel: definition.equipment?.kind === 'weapon' ? character.rebuild?.weapon?.resonanceLevel : undefined,
   };
 }
 
@@ -733,7 +762,7 @@ function synthesizeEffects(prepared: PreparedInstance, issues: CombatIssue[]): C
   const effects: CombatEffect[] = [];
   for (const operation of prepared.operations) {
     if (operation.kind !== 'damageEffect') continue;
-    const amount = evaluateMechanismAmount(operation.amount as MechanismAmount, prepared.parameters);
+    const amount = evaluateMechanismAmount(operation.amount, prepared.parameters, prepared.resonanceLevel);
     if (!amount.ok) {
       issues.push(
         issue(
@@ -877,7 +906,7 @@ export function resolveMechanismPlan(
     context.instances.push({ instance: item.instance, definition: item.definition });
     for (const operation of item.operations) {
       if (operation.kind !== 'statModifier') continue;
-      const amount = evaluateMechanismAmount(operation.amount, item.parameters);
+      const amount = evaluateMechanismAmount(operation.amount, item.parameters, item.resonanceLevel);
       if (!amount.ok) {
         context.issues.push(
           issue(
@@ -1007,6 +1036,7 @@ interface DependencyRoundOverride {
 }
 
 interface DependencySnapshot {
+  resonanceLevel?: number;
   config: Record<string, { chains: number; stats: Record<string, number> }>;
   rotation: {
     id: string;
@@ -1085,6 +1115,9 @@ function dependencySnapshot(
   return {
     config,
     rotation,
+    ...(usesWeaponRank(definition) && {
+      resonanceLevel: snapshot.characters.find(c => c.id === instance.characterId)?.rebuild?.weapon?.resonanceLevel,
+    }),
     state: [...snapshot.conditions].sort(),
     parameters: sortedNumbers(instance.parameters),
     selectedEntryIds: [...(instance.selectedEntryIds ?? [])].sort(),
@@ -1136,6 +1169,7 @@ function auditInstance(
       after: typeof after === 'string' ? after : JSON.stringify(after),
     });
   };
+  push('config', '武器谐振阶数', previous.resonanceLevel, current.resonanceLevel);
   for (const [id, value] of Object.entries(current.config)) {
     const before = previous.config?.[id];
     if (!before) {
@@ -1538,15 +1572,7 @@ export function mechanismScopeEntryIds(
   const ids: string[] = [];
   for (const entry of snapshot.entries) {
     if (!targets.has(entry.ownerId)) continue;
-    const operation = definition.operations[0];
-    if (operation === undefined) continue;
-    if (operation.kind === 'damageEffect') {
-      if (mechanismScopeMatchesEntry(definition.scope, entry)) ids.push(entry.id);
-    } else if (operation.kind === 'attributeConversion') {
-      if (entry.canCrit) ids.push(entry.id);
-    } else if (statAffectsEntry(operation.stat, entry)) {
-      ids.push(entry.id);
-    }
+    if (operationsMatchEntry(definition, entry)) ids.push(entry.id);
   }
   return ids;
 }
@@ -1603,9 +1629,11 @@ function instanceMatchesEntry(
   ) {
     return false;
   }
-  const operations = definition.operations;
-  if (operations.length === 0) return false;
-  for (const operation of operations) {
+  return operationsMatchEntry(definition, entry);
+}
+
+function operationsMatchEntry(definition: MechanismDefinition, entry: DamageEntry): boolean {
+  for (const operation of definition.operations) {
     if (operation.kind === 'damageEffect' && mechanismScopeMatchesEntry(definition.scope, entry)) return true;
     if (operation.kind === 'attributeConversion' && entry.canCrit) return true;
     if (operation.kind === 'statModifier' && statAffectsEntry(operation.stat, entry)) return true;
@@ -2198,14 +2226,15 @@ export function setMechanismTargets(
   const unique = new Set(request.targetCharacterIds);
   if (
     request.targetCharacterIds.some(id => !Number.isInteger(id) || !known.has(id)) ||
-    unique.size !== request.targetCharacterIds.length
+    unique.size !== request.targetCharacterIds.length ||
+    invalidTransfer(definition.scope, instance.characterId, request.targetCharacterIds)
   ) {
     return fail(snapshot, [
       issue(
         'mechanism-target',
         'error',
         `mechanisms.instances.${request.instanceId}.targetCharacterIds`,
-        '受益角色必须是快照中不重复的角色 ID',
+        definition.scope.nextCharacter ? '只能选择一名其他登场角色' : '受益角色必须是快照中不重复的角色 ID',
       ),
     ]);
   }
@@ -2303,6 +2332,7 @@ function operationNumbers(operation: unknown): number[] {
   }
   const amount = asRecord(op.amount);
   if (!amount) return [];
+  if (amount.formula === 'weaponRank' && Array.isArray(amount.values)) return amount.values.filter(finiteNumber);
   const values =
     amount.formula === 'constant'
       ? [amount.value]
@@ -2339,6 +2369,10 @@ function validateCandidateAmount(value: unknown, path: string, issues: CombatIss
   }
   if (amount.formula === 'constant') {
     if (!finiteNumber(amount.value)) missing('value', 'constant amount 需要有限数字 value');
+  } else if (amount.formula === 'weaponRank') {
+    if (!Array.isArray(amount.values) || amount.values.length !== 5 || !amount.values.every(finiteNumber))
+      invalid('values', '需要五阶有限数值');
+    if (amount.parameter !== undefined && !nonEmptyString(amount.parameter)) invalid('parameter', '层数参数名无效');
   } else if (amount.formula === 'perStack') {
     if (!finiteNumber(amount.perStack)) missing('perStack', 'perStack amount 需要有限数字 perStack');
     if (!nonEmptyString(amount.parameter)) missing('parameter', 'perStack amount 需要非空字符串 parameter');
@@ -2359,7 +2393,7 @@ function validateCandidateAmount(value: unknown, path: string, issues: CombatIss
   } else {
     invalid(
       'formula',
-      `未知的 amount formula "${amount.formula}"；可用 constant/perStack/constantPlusPerStack/product/linearCap`,
+      `未知的 amount formula "${amount.formula}"；可用 constant/weaponRank/perStack/constantPlusPerStack/product/linearCap`,
     );
   }
   return ok;
@@ -2478,6 +2512,8 @@ export function createMechanismCandidate(input: CandidateInput): {
   }
   if (!declaration?.scope || typeof declaration.scope !== 'object' || Array.isArray(declaration.scope)) {
     issues.push(issue('missing-field', 'error', 'declaration.scope', '候选规则需要作用域 scope 对象'));
+  } else if (invalidNextScope(declaration.scope)) {
+    issues.push(issue('schema', 'error', 'declaration.scope.nextCharacter', 'nextCharacter 需要显式选择一名受益角色'));
   }
   let timing: MechanismTiming | undefined;
   if (declaration?.timing !== undefined) {
@@ -2515,8 +2551,10 @@ export function createMechanismCandidate(input: CandidateInput): {
       const kind = raw.kind;
       const id = raw.id;
       const pieces = raw.pieces;
-      if (kind !== 'weapon' && kind !== 'sonata') {
-        issues.push(issue('schema', 'error', 'declaration.equipment.kind', '装备绑定 kind 必须是 weapon 或 sonata'));
+      if (kind !== 'weapon' && kind !== 'sonata' && kind !== 'echo') {
+        issues.push(
+          issue('schema', 'error', 'declaration.equipment.kind', '装备绑定 kind 必须是 weapon、echo 或 sonata'),
+        );
       }
       if (!finiteNumber(id) || !Number.isInteger(id) || id <= 0) {
         issues.push(issue('schema', 'error', 'declaration.equipment.id', '装备绑定需要正整数 id'));
@@ -2524,17 +2562,17 @@ export function createMechanismCandidate(input: CandidateInput): {
       if (kind === 'sonata' && (!finiteNumber(pieces) || !Number.isInteger(pieces) || pieces <= 0)) {
         issues.push(issue('schema', 'error', 'declaration.equipment.pieces', '合鸣套装绑定需要正整数 pieces'));
       }
-      if (kind === 'weapon' && pieces !== undefined) {
-        issues.push(issue('schema', 'error', 'declaration.equipment.pieces', '武器绑定不应声明 pieces'));
+      if (kind !== 'sonata' && pieces !== undefined) {
+        issues.push(issue('schema', 'error', 'declaration.equipment.pieces', '仅合鸣套装可声明 pieces'));
       }
       if (
-        (kind === 'weapon' || kind === 'sonata') &&
+        (kind === 'weapon' || kind === 'echo' || kind === 'sonata') &&
         finiteNumber(id) &&
         Math.floor(id) === id &&
         id > 0 &&
-        (kind === 'weapon' ? pieces === undefined : finiteNumber(pieces) && Math.floor(pieces) === pieces && pieces > 0)
+        (kind !== 'sonata' ? pieces === undefined : finiteNumber(pieces) && Math.floor(pieces) === pieces && pieces > 0)
       ) {
-        equipment = kind === 'weapon' ? { kind, id } : { kind, id, pieces: pieces as number };
+        equipment = kind !== 'sonata' ? { kind, id } : { kind, id, pieces: pieces as number };
       }
     }
   }
@@ -2566,6 +2604,12 @@ export function createMechanismCandidate(input: CandidateInput): {
       continue;
     }
     if (!checked.operation) continue;
+    if (
+      checked.operation.kind !== 'attributeConversion' &&
+      checked.operation.amount.formula === 'weaponRank' &&
+      equipment?.kind !== 'weapon'
+    )
+      issues.push(issue('schema', 'error', `${path}.amount.formula`, 'weaponRank 需要绑定武器'));
     const supported = supportedOperation(checked.operation);
     if (!supported.ok) {
       const detail = `${checked.label}: ${supported.reason}`;
@@ -3176,8 +3220,8 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
         if (!record(equipment)) {
           bad('schema', '装备绑定必须是对象', `${at}.equipment`);
         } else {
-          if (equipment.kind !== 'weapon' && equipment.kind !== 'sonata') {
-            bad('schema', '装备绑定 kind 必须是 weapon 或 sonata', `${at}.equipment.kind`);
+          if (equipment.kind !== 'weapon' && equipment.kind !== 'sonata' && equipment.kind !== 'echo') {
+            bad('schema', '装备绑定 kind 必须是 weapon、echo 或 sonata', `${at}.equipment.kind`);
           }
           if (typeof equipment.id !== 'number' || !Number.isInteger(equipment.id) || equipment.id <= 0) {
             bad('schema', '装备绑定需要正整数 id', `${at}.equipment.id`);
@@ -3187,7 +3231,7 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
               bad('schema', '合鸣套装绑定需要正整数 pieces', `${at}.equipment.pieces`);
             }
           } else if (equipment.pieces !== undefined) {
-            bad('schema', '武器绑定不应声明 pieces', `${at}.equipment.pieces`);
+            bad('schema', '仅合鸣套装可声明 pieces', `${at}.equipment.pieces`);
           }
         }
       }
@@ -3216,6 +3260,8 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
           bad('schema', 'team 必须是布尔值', `${at}.scope.team`);
         if (scope.selectedTargets !== undefined && typeof scope.selectedTargets !== 'boolean')
           bad('schema', 'selectedTargets 必须是布尔值', `${at}.scope.selectedTargets`);
+        if (invalidNextScope(scope))
+          bad('schema', 'nextCharacter 需要显式选择一名受益角色', `${at}.scope.nextCharacter`);
       }
       if (
         definition.entrySelection !== undefined &&
@@ -3286,6 +3332,13 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
               const amount = operation.amount;
               if (typeof amount.formula !== 'string') {
                 bad('missing-field', 'amount formula 必须是字符串', `${operationPath}.amount.formula`);
+              } else if (amount.formula === 'weaponRank') {
+                if (!record(definition.equipment) || definition.equipment.kind !== 'weapon')
+                  bad('schema', 'weaponRank 需要绑定武器', `${operationPath}.amount.formula`);
+                if (!Array.isArray(amount.values) || amount.values.length !== 5 || !amount.values.every(finiteNumber))
+                  bad('schema', '需要五阶有限数值', `${operationPath}.amount.values`);
+                if (amount.parameter !== undefined && !nonEmptyString(amount.parameter))
+                  bad('schema', '层数参数名无效', `${operationPath}.amount.parameter`);
               } else if (amount.formula === 'constant') {
                 if (typeof amount.value !== 'number')
                   bad('missing-field', 'constant amount 需要 value', `${operationPath}.amount.value`);
@@ -3454,8 +3507,9 @@ export function sourceLabel(source: DataSourceRef): string {
 export function computeMechanismAmount(
   amount: MechanismAmount,
   parameters: Record<string, number>,
+  resonanceLevel?: number,
 ): number | undefined {
-  const result = evaluateMechanismAmount(amount, parameters);
+  const result = evaluateMechanismAmount(amount, parameters, resonanceLevel);
   return result.ok ? result.value : undefined;
 }
 

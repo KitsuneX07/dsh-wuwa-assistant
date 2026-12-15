@@ -53,13 +53,14 @@ export function mechanismDefinitionKey(definition: Pick<MechanismDefinition, 'id
   return `${definition.id}@${definition.version}`;
 }
 
-/** Whether a rebuildable equipment set matches a weapon or sonata binding. */
+/** Echo skills require the lead slot, even when the same echo is equipped elsewhere. */
 export function mechanismEquipmentMatchesBuild(
-  rebuild: Pick<RebuildInput, 'weapon' | 'sonataTiers'> | undefined,
+  rebuild: (Pick<RebuildInput, 'weapon' | 'sonataTiers'> & { echoes: { id: number; slot?: number }[] }) | undefined,
   equipment: MechanismEquipmentBinding,
 ): boolean {
   if (!rebuild) return false;
   if (equipment.kind === 'weapon') return rebuild.weapon?.id === equipment.id;
+  if (equipment.kind === 'echo') return rebuild.echoes.some(echo => echo?.slot === 0 && echo.id === equipment.id);
   const pieces = equipment.pieces ?? 2;
   return rebuild.sonataTiers.some(tier => tier.setId === equipment.id && tier.pieces >= pieces);
 }
@@ -126,7 +127,15 @@ export function resolveParameterName(
 export function evaluateMechanismAmount(
   amount: MechanismAmount,
   parameters: Record<string, number>,
+  resonanceLevel?: number,
 ): { ok: true; value: number } | { ok: false; reason: string } {
+  if (amount.formula === 'weaponRank') {
+    if (resonanceLevel === undefined || !Number.isInteger(resonanceLevel) || resonanceLevel < 1 || resonanceLevel > 5)
+      return { ok: false, reason: '缺少有效的武器谐振阶数' };
+    const stacks = amount.parameter === undefined ? 1 : parameters[amount.parameter];
+    const value = amount.values[resonanceLevel - 1] * stacks;
+    return Number.isFinite(value) ? { ok: true, value } : { ok: false, reason: '武器数值或层数无效' };
+  }
   if (amount.formula === 'constant') {
     return Number.isFinite(amount.value)
       ? { ok: true, value: amount.value }
@@ -215,6 +224,11 @@ function amountShapeProblem(value: unknown): string | undefined {
   }
   const amount = value as Record<string, unknown>;
   if (!nonEmptyString(amount.formula)) return 'amount 需要字符串 formula';
+  if (amount.formula === 'weaponRank') {
+    if (!Array.isArray(amount.values) || amount.values.length !== 5 || !amount.values.every(finiteNumber))
+      return 'weaponRank 需要五阶有限数值';
+    return amount.parameter === undefined || nonEmptyString(amount.parameter) ? undefined : '层数参数名无效';
+  }
   if (amount.formula === 'constant') {
     return finiteNumber(amount.value) ? undefined : 'constant amount 需要有限数字 value';
   }

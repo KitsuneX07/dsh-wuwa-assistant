@@ -9,6 +9,7 @@
 // the ones used by test/combat-mechanics.test.ts.
 
 import type { MechanismDefinition } from '../../shared/combat/contracts.ts';
+import additional from './mechanisms.generated.json' with { type: 'json' };
 
 const NANOKA = { kind: 'nanoka' as const, version: '3.8', lang: 'zh', fetchedAt: '2026-12-13' };
 
@@ -638,14 +639,15 @@ const QINGXIAO_ILLUSION_DODGE_MULTIPLIER: MechanismDefinition = {
 /** 达妮娅：延奏让下一个登场角色全伤害加深，附加偏移后提升。 */
 const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
   id: 'daniya.outro.all-damage',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '未竟的谎言全伤害加深',
   aliases: ['延奏加深', '未竟的谎言', '谨此致访'],
   kind: 'outro-skill',
   characterIds: [1211],
   characterNames: ['达妮娅'],
   requiresChain: 0,
-  scope: { team: true },
+  scope: { selectedTargets: true, nextCharacter: true },
+  timing: { trigger: 'daniya:outro', durationSeconds: 16 },
   parameters: [
     {
       id: 'enhanced',
@@ -653,7 +655,8 @@ const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
       unit: 'count',
       min: 0,
       max: 1,
-      default: 1,
+      integer: true,
+      default: 0,
       source: 'player',
       description: '1 表示受益角色在持续时间内附加了集谐·偏移，加深提升至 40%。',
     },
@@ -676,7 +679,7 @@ const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
     lang: 'zh',
     fetchedAt: '2026-12-14',
   },
-  assumptions: ['按受益角色在本轮内已附加偏移处理；未建模 16 秒窗口与跨轮残留。'],
+  assumptions: ['指定下一个登场角色，确认集谐模态与 16 秒内覆盖的命中。切人或达妮娅切换模态即结束。'],
   verification: 'verified',
   notes: '{2}=15%，{3}=16 秒，{4}=40%。',
 };
@@ -1305,14 +1308,14 @@ const ANKE_CHAIN3_GOAT: MechanismDefinition = {
 /** 安可：共鸣链 5 使共鸣技能伤害加成提升 35%。 */
 const ANKE_CHAIN5_SKILL: MechanismDefinition = {
   id: 'anke.chain5.skill-bonus',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '聚光灯勇士登场共鸣技能加成提升',
   aliases: ['聚光灯，勇士登场！', '安可共鸣链5'],
   kind: 'resonance-chain',
   characterIds: [1203],
   characterNames: ['安可'],
   requiresChain: 5,
-  scope: { characterIds: [1203], damageIds: ['1203001986', '1203201001'] },
+  scope: { characterIds: [1203], damageTypes: ['skill'] },
   parameters: [],
   operations: [
     {
@@ -1331,7 +1334,7 @@ const ANKE_CHAIN5_SKILL: MechanismDefinition = {
     lang: 'zh',
     fetchedAt: '2026-12-15',
   },
-  assumptions: ['覆盖热力羊咩与热情欢迎式两条共鸣技能伤害条目。'],
+  assumptions: ['按共鸣技能伤害类型匹配，包含黑咩·狂热。'],
   verification: 'verified',
   notes: '{0}=35%。',
 };
@@ -1410,15 +1413,15 @@ const JIABEILINA_CHAIN5_SKILLS: MechanismDefinition = {
 /** 漂泊者·导电：共鸣链 3 使超负荷伤害倍率提升 20%。 */
 const ROVER_ELECTRO_CHAIN3_OVERLOAD: MechanismDefinition = {
   id: 'rover.electro.chain3.overload-multiplier',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '化朽为奇超负荷倍率提升',
   aliases: ['化朽为奇', '超负荷', '漂泊者导电共鸣链3'],
   kind: 'resonance-chain',
-  characterIds: [1310],
+  characterIds: [1309, 1310],
   characterNames: ['漂泊者·导电'],
   requiresChain: 3,
   scope: {
-    characterIds: [1310],
+    characterIds: [1309, 1310],
     damageIds: ['13091110200', '13091110300', '13091110310'],
   },
   parameters: [],
@@ -1447,14 +1450,14 @@ const ROVER_ELECTRO_CHAIN3_OVERLOAD: MechanismDefinition = {
 /** 漂泊者·导电：共鸣链 4 使最终战略伤害倍率提升 20%。 */
 const ROVER_ELECTRO_CHAIN4_FINAL: MechanismDefinition = {
   id: 'rover.electro.chain4.final-strategy-multiplier',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '声动霄壤最终战略倍率提升',
   aliases: ['声动霄壤', '最终战略', '漂泊者导电共鸣链4'],
   kind: 'resonance-chain',
-  characterIds: [1310],
+  characterIds: [1309, 1310],
   characterNames: ['漂泊者·导电'],
   requiresChain: 4,
-  scope: { characterIds: [1310], damageIds: ['13092000100'] },
+  scope: { characterIds: [1309, 1310], damageIds: ['13092000100'] },
   parameters: [],
   operations: [
     {
@@ -1552,7 +1555,7 @@ const QIUSHUI_CHAIN4_MIST_BULLET: MechanismDefinition = {
 /** 尤诺：共鸣链 6 使至臻的完满伤害倍率增加 1600%。 */
 const YOUNUO_CHAIN6_PERFECTION: MechanismDefinition = {
   id: 'younuo.chain6.perfection-multiplier',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '唯一至臻的完满倍率提升',
   aliases: ['我所在，即为不变的独一', '至臻的完满', '尤诺共鸣链6'],
   kind: 'resonance-chain',
@@ -1565,7 +1568,7 @@ const YOUNUO_CHAIN6_PERFECTION: MechanismDefinition = {
     {
       id: 'multiplier',
       kind: 'damageEffect',
-      effectKind: 'multiplierBoost',
+      effectKind: 'multiplierAdd',
       amount: { formula: 'constant', value: 1600 },
     },
   ],
@@ -1573,12 +1576,14 @@ const YOUNUO_CHAIN6_PERFECTION: MechanismDefinition = {
   source: { ...NANOKA, ref: 'character/1410' },
   evidence: {
     quote: '重击·至臻的完满伤害倍率增加{0}。',
-    refs: ['chains.6'],
+    refs: ['chains.6', 'skill.damage/1410205002', 'skill.damage/1410205003'],
     version: '3.8',
     lang: 'zh',
     fetchedAt: '2026-12-15',
   },
-  assumptions: ['只覆盖重击·至臻的完满伤害条目 1410205002；同链状态/冷却效果未纳入。'],
+  assumptions: [
+    '1410205003 各等级比 1410205002 多 160000 万分位。仅基础条目增加 1600 个百分点，已强化条目不重复计入。',
+  ],
   verification: 'verified',
   notes: '{0}=1600%。',
 };
@@ -1759,14 +1764,14 @@ const SUISUI_CHAIN6_CRIT_DAMAGE: MechanismDefinition = {
 /** 秧秧：共鸣链 3 使共鸣技能伤害加成提升 40%。 */
 const YANGYANG_CHAIN3_SKILL: MechanismDefinition = {
   id: 'yangyang.chain3.skill-bonus',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '流息声声不绝共鸣技能加成提升',
   aliases: ['流息声声不绝', '秧秧共鸣链3'],
   kind: 'resonance-chain',
   characterIds: [1402],
   characterNames: ['秧秧'],
   requiresChain: 3,
-  scope: { characterIds: [1402], damageIds: ['1402105004', '1402105005'] },
+  scope: { characterIds: [1402], damageTypes: ['skill'] },
   parameters: [],
   operations: [
     {
@@ -1793,14 +1798,14 @@ const YANGYANG_CHAIN3_SKILL: MechanismDefinition = {
 /** 秧秧：共鸣链 4 使空中攻击释羽伤害提升 95%。 */
 const YANGYANG_CHAIN4_AERIAL: MechanismDefinition = {
   id: 'yangyang.chain4.aerial-bonus',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '若可侧耳倾听释羽伤害提升',
   aliases: ['若可侧耳倾听', '空中攻击释羽', '秧秧共鸣链4'],
   kind: 'resonance-chain',
   characterIds: [1402],
   characterNames: ['秧秧'],
   requiresChain: 4,
-  scope: { characterIds: [1402], damageIds: ['1402006001'] },
+  scope: { characterIds: [1402], damageIds: ['1402203003', '1402203005', '1402203004', '1402203009'] },
   parameters: [],
   operations: [
     {
@@ -1819,8 +1824,8 @@ const YANGYANG_CHAIN4_AERIAL: MechanismDefinition = {
     lang: 'zh',
     fetchedAt: '2026-12-15',
   },
-  assumptions: ['只覆盖空中攻击释羽伤害条目 1402006001。'],
-  verification: 'verified',
+  assumptions: ['覆声裁羽中释羽两段各有两个同曲线候选，排除普通空中攻击。原文未区分伤害加成与倍率区，暂不结算。'],
+  verification: 'candidate',
   notes: '{0}=95%。',
 };
 
@@ -1898,14 +1903,14 @@ const XIAKONG_CHAIN4_DEFENSE_IGNORE: MechanismDefinition = {
 /** 夏空：共鸣链 5 使共鸣解放伤害加成提升 40%，防御类减伤不纳入。 */
 const XIAKONG_CHAIN5_LIBERATION: MechanismDefinition = {
   id: 'xiakong.chain5.liberation-bonus',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '献予长夏的永恒叙诗解放加成提升',
   aliases: ['献予长夏的永恒叙诗', '夏空共鸣链5'],
   kind: 'resonance-chain',
   characterIds: [1407],
   characterNames: ['夏空'],
   requiresChain: 5,
-  scope: { characterIds: [1407], damageIds: ['1407200070', '1407200010'] },
+  scope: { characterIds: [1407], damageTypes: ['liberation'] },
   parameters: [],
   operations: [
     {
@@ -1932,14 +1937,14 @@ const XIAKONG_CHAIN5_LIBERATION: MechanismDefinition = {
 /** 尤诺：共鸣链 5 使共鸣解放伤害加成提升 20%。 */
 const YOUNUO_CHAIN5_LIBERATION: MechanismDefinition = {
   id: 'younuo.chain5.liberation-bonus',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '万千次虚掷的注视解放加成提升',
   aliases: ['万千次虚掷的注视', '尤诺共鸣链5'],
   kind: 'resonance-chain',
   characterIds: [1410],
   characterNames: ['尤诺'],
   requiresChain: 5,
-  scope: { characterIds: [1410], damageIds: ['1410300001'] },
+  scope: { characterIds: [1410], damageTypes: ['liberation'] },
   parameters: [],
   operations: [
     {
@@ -1958,7 +1963,7 @@ const YOUNUO_CHAIN5_LIBERATION: MechanismDefinition = {
     lang: 'zh',
     fetchedAt: '2026-12-15',
   },
-  assumptions: ['只覆盖尤诺共鸣解放技能伤害条目 1410300001。'],
+  assumptions: ['按共鸣解放伤害类型匹配，包含至臻的完满。'],
   verification: 'verified',
   notes: '{0}=20%。',
 };
@@ -2757,15 +2762,15 @@ const YINLIN_CHAIN1_SKILL: MechanismDefinition = {
 /** 漂泊者·导电：共鸣链 6 使共鸣技能千声翻涌和雷陨伤害倍率提升 20%。 */
 const ROVER_ELECTRO_CHAIN6_SKILLS: MechanismDefinition = {
   id: 'rover.electro.chain6.skill-multiplier',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '匣中心渊千声翻涌雷陨倍率提升',
   aliases: ['匣中心渊', '千声翻涌', '雷陨'],
   kind: 'resonance-chain',
-  characterIds: [1310],
+  characterIds: [1309, 1310],
   characterNames: ['漂泊者·导电'],
   requiresChain: 6,
   scope: {
-    characterIds: [1310],
+    characterIds: [1309, 1310],
     damageIds: [
       '13091250010',
       '13091170100',
@@ -3093,178 +3098,6 @@ const DANJIN_CHAIN3_LIBERATION: MechanismDefinition = {
   assumptions: ['作用于丹瑾的全部共鸣解放伤害。'],
   verification: 'verified',
   notes: '{0}=30%。',
-};
-
-/** 云琅（谐振 1 阶）：附加集谐·偏移后按层获得气动伤害加成。 */
-const YUNLANG_OFFSET_STACK: MechanismDefinition = {
-  id: 'weapon.21020106.offset-stack-bonus',
-  version: '1.0.0',
-  name: '云琅集谐偏移气动加成',
-  aliases: ['云琅', '清宵专武', '集谐偏移气动加成'],
-  kind: 'weapon',
-  characterIds: [],
-  characterNames: [],
-  equipment: { kind: 'weapon', id: 21020106 },
-  requiresConditions: ['weapon:21020106:offset-active'],
-  scope: {},
-  parameters: [
-    {
-      id: 'stacks',
-      name: '云琅气动加成层数',
-      aliases: ['气动层数', '集谐偏移层数'],
-      unit: 'count',
-      min: 0,
-      max: 5,
-      integer: true,
-      default: 5,
-      source: 'player',
-      description: '附加集谐·偏移后获得的层数；最多 5 层，每层气动伤害加成 11.2%。',
-    },
-  ],
-  operations: [
-    {
-      id: 'aero-per-stack',
-      kind: 'statModifier',
-      stat: 'elementDmg:气动',
-      amount: { formula: 'perStack', perStack: 11.2, parameter: 'stacks' },
-    },
-  ],
-  family: 'weapon.21020106.stack',
-  source: { ...NANOKA, ref: 'weapon/21020106' },
-  evidence: {
-    quote: '附加集谐偏移后，获得气动伤害加成提升{1}，持续{2}秒，最多叠加{3}层，该效果每{4}秒可触发1次。',
-    refs: ['weapon/21020106.effect'],
-    version: '3.8',
-    lang: 'zh',
-    fetchedAt: '2026-12-15',
-  },
-  assumptions: [
-    '按谐振 1 阶数值；模板默认武器谐振 1 阶。',
-    '静态“攻击提升12%”已由模板重建计入，本条不重复收录。',
-    '玩家声明已附加集谐·偏移且效果覆盖命中；层数默认 5，可调低；不推导 0.5 秒触发间隔与持续时间。',
-  ],
-  verification: 'verified',
-  notes: '{1}=11.2%，{2}=2秒，{3}=5，{4}=0.5秒。',
-};
-
-/** 云琅（谐振 1 阶）：叠满 5 层后，效果持续期间气动伤害无视 10% 防御。 */
-const YUNLANG_MAX_STACK_DEFENSE: MechanismDefinition = {
-  id: 'weapon.21020106.max-stack-defense-ignore',
-  version: '1.0.0',
-  name: '云琅满层气动无视防御',
-  aliases: ['云琅无视防御', '云琅满层', '气动无视防御'],
-  kind: 'weapon',
-  characterIds: [],
-  characterNames: [],
-  equipment: { kind: 'weapon', id: 21020106 },
-  timing: { durationSeconds: 30 },
-  requiresConditions: ['weapon:21020106:max-stack-active'],
-  scope: { elements: ['气动'] },
-  parameters: [],
-  operations: [
-    {
-      id: 'ignore-defense',
-      kind: 'damageEffect',
-      effectKind: 'ignoreDefense',
-      amount: { formula: 'constant', value: 10 },
-    },
-  ],
-  family: 'weapon.21020106.max-stack',
-  source: { ...NANOKA, ref: 'weapon/21020106' },
-  evidence: {
-    quote:
-      '达到上限后，获得下列效果：·该气动伤害加成提升效果持续时间延长至{5}秒。·效果持续期间，气动伤害无视目标{6}的防御。',
-    refs: ['weapon/21020106.effect'],
-    version: '3.8',
-    lang: 'zh',
-    fetchedAt: '2026-12-15',
-  },
-  assumptions: [
-    '按谐振 1 阶数值；需要玩家另行确认已叠满 5 层且效果仍覆盖命中。',
-    '只作用于气动伤害条目；持续时间延长由同一条件覆盖，不单独建模。',
-  ],
-  verification: 'verified',
-  notes: '{5}=30秒，{6}=10%。',
-};
-
-/** 赝作的矮星（谐振 1 阶）：附加聚爆效应或集谐·偏移后，共鸣解放伤害加成提升 36%。 */
-const FAKED_STAR_LIBERATION: MechanismDefinition = {
-  id: 'weapon.21050076.liberation-bonus',
-  version: '1.0.0',
-  name: '赝作的矮星解放增伤',
-  aliases: ['赝作的矮星', '达妮娅专武', '解放伤害加成'],
-  kind: 'weapon',
-  characterIds: [],
-  characterNames: [],
-  equipment: { kind: 'weapon', id: 21050076 },
-  timing: { durationSeconds: 5 },
-  requiresConditions: ['weapon:21050076:self-buff-active'],
-  scope: { damageTypes: ['liberation'] },
-  parameters: [],
-  operations: [
-    {
-      id: 'liberation-bonus',
-      kind: 'damageEffect',
-      effectKind: 'damageBonus',
-      amount: { formula: 'constant', value: 36 },
-    },
-  ],
-  family: 'weapon.21050076.self',
-  source: { ...NANOKA, ref: 'weapon/21050076' },
-  evidence: {
-    quote: '附加聚爆效应或集谐·偏移后，共鸣解放伤害加成提升{1}，持续{2}秒。',
-    refs: ['weapon/21050076.effect'],
-    version: '3.8',
-    lang: 'zh',
-    fetchedAt: '2026-12-15',
-  },
-  assumptions: [
-    '按谐振 1 阶数值；静态“攻击提升12%”已由模板重建计入。',
-    '玩家声明佩戴者已附加聚爆效应或集谐·偏移且 5 秒效果覆盖共鸣解放命中；不推导持续时间。',
-    '同行“队伍中的角色附加...后该角色攻击提升24%”需要按触发者动态选定目标，当前规则未纳入。',
-  ],
-  verification: 'verified',
-  notes: '{0}=12%，{1}=36%，{2}=5秒，{3}=24%，{4}=15秒。',
-};
-
-/** 宙算仪轨（谐振 1 阶）：造成治疗时，附近队伍全体暴击伤害提升 20%。 */
-const ORRERY_HEAL_CRIT_DAMAGE: MechanismDefinition = {
-  id: 'weapon.21010066.heal-crit-damage',
-  version: '1.0.0',
-  name: '宙算仪轨治疗暴伤提升',
-  aliases: ['宙算仪轨', '莫宁专武', '治疗暴击伤害'],
-  kind: 'weapon',
-  characterIds: [],
-  characterNames: [],
-  equipment: { kind: 'weapon', id: 21010066 },
-  timing: { durationSeconds: 4 },
-  requiresConditions: ['weapon:21010066:heal-triggered'],
-  scope: { team: true },
-  parameters: [],
-  operations: [
-    {
-      id: 'team-crit-damage',
-      kind: 'damageEffect',
-      effectKind: 'critDamageBonus',
-      amount: { formula: 'constant', value: 20 },
-    },
-  ],
-  family: 'weapon.21010066.heal',
-  source: { ...NANOKA, ref: 'weapon/21010066' },
-  evidence: {
-    quote: '造成治疗时，使附近队伍中所有角色的暴击伤害提升{4}，持续{5}秒，同名效果之间不可叠加。',
-    refs: ['weapon/21010066.effect'],
-    version: '3.8',
-    lang: 'zh',
-    fetchedAt: '2026-12-15',
-  },
-  assumptions: [
-    '按谐振 1 阶数值；静态“防御提升16%”已由模板重建计入。',
-    '玩家声明佩戴者已造成治疗且 4 秒效果覆盖命中；不推导治疗频率与覆盖率。',
-    '协奏能量回复不进入伤害模型；同名不可叠加按单实例处理。',
-  ],
-  verification: 'verified',
-  notes: '{0}=16%，{1}=8，{2}=20秒，{3}=1，{4}=20%，{5}=4秒。',
 };
 
 /** 清邪荡煞之心 5 件套：为敌人添加集谐·偏移时，自身暴击伤害 +20%、气动伤害 +30%。 */
@@ -3803,50 +3636,10 @@ const SONATA_36_PIECE5: MechanismDefinition = {
   notes: '{0}=15%，{1}=22.5%，{2}=30秒。',
 };
 
-/** 赝作的矮星（谐振 1 阶）：效果生效期间，触发聚爆/偏移的队伍角色攻击提升 24%。 */
-const FAKED_STAR_TEAM_ATTACK: MechanismDefinition = {
-  id: 'weapon.21050076.team-attack',
-  version: '1.0.0',
-  name: '赝作的矮星队友攻击提升',
-  aliases: ['赝作的矮星', '达妮娅专武', '队伍攻击提升'],
-  kind: 'weapon',
-  characterIds: [],
-  characterNames: [],
-  equipment: { kind: 'weapon', id: 21050076 },
-  timing: { durationSeconds: 15 },
-  requiresConditions: ['weapon:21050076:ally-proc-active'],
-  scope: { selectedTargets: true },
-  parameters: [],
-  operations: [
-    {
-      id: 'ally-attack',
-      kind: 'statModifier',
-      stat: 'atkPct',
-      amount: { formula: 'constant', value: 24 },
-    },
-  ],
-  family: 'weapon.21050076.team',
-  source: { ...NANOKA, ref: 'weapon/21050076' },
-  evidence: {
-    quote:
-      '该效果生效期间，队伍中的角色附加聚爆效应或集谐·偏移后，该角色攻击提升{3}，持续{4}秒，同名效果之间不可叠加。',
-    refs: ['weapon/21050076.effect'],
-    version: '3.8',
-    lang: 'zh',
-    fetchedAt: '2026-12-15',
-  },
-  assumptions: [
-    '玩家选择实际附加聚爆效应或集谐·偏移的队伍角色作为受益角色，并确认 15 秒效果覆盖命中。',
-    '需要先由佩戴者触发武器自身效果；按谐振 1 阶数值，不推导切人顺序与覆盖率。',
-  ],
-  verification: 'verified',
-  notes: '{3}=24%，{4}=15秒。',
-};
-
 /** 轻云出月 5 件套：使用延奏技能后，下一个登场角色攻击提升 22.5%。 */
 const SONATA_8_PIECE5: MechanismDefinition = {
   id: 'sonata.8.piece5',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '轻云出月五件套登场攻击提升',
   aliases: ['轻云出月', '延奏套装', '下一个登场角色'],
   kind: 'sonata',
@@ -3855,7 +3648,7 @@ const SONATA_8_PIECE5: MechanismDefinition = {
   equipment: { kind: 'sonata', id: 8, pieces: 5 },
   timing: { durationSeconds: 15 },
   requiresConditions: ['sonata:8:outro-next-active'],
-  scope: { selectedTargets: true },
+  scope: { selectedTargets: true, nextCharacter: true },
   parameters: [],
   operations: [
     {
@@ -3885,7 +3678,7 @@ const SONATA_8_PIECE5: MechanismDefinition = {
 /** 斑驳粉饰之沫 5 件套：延奏后下一个变奏登场角色热熔伤害提升 25%。 */
 const MOTLEY_PIECE5_OUTRO: MechanismDefinition = {
   id: 'sonata.28.piece5.outro-pyro',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '斑驳粉饰之沫五件套延奏热熔',
   aliases: ['斑驳粉饰之沫', '达妮娅套装', '下一个登场角色热熔'],
   kind: 'sonata',
@@ -3894,7 +3687,7 @@ const MOTLEY_PIECE5_OUTRO: MechanismDefinition = {
   equipment: { kind: 'sonata', id: 28, pieces: 5 },
   timing: { durationSeconds: 15 },
   requiresConditions: ['sonata:28:outro-next-active'],
-  scope: { selectedTargets: true },
+  scope: { selectedTargets: true, nextCharacter: true },
   parameters: [],
   operations: [
     {
@@ -4264,15 +4057,16 @@ const SONATA_18_PIECE5_SELF_LIB: MechanismDefinition = {
 /** 逆光跃彩之约 5 件套：延奏后下一个登场角色攻击提升，并按谐度破坏增幅追加。 */
 const SONATA_24_PIECE5: MechanismDefinition = {
   id: 'sonata.24.piece5',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '逆光跃彩之约五件套登场攻击',
   aliases: ['逆光跃彩之约', '延奏攻击套', '下一个登场角色'],
   kind: 'sonata',
   characterIds: [],
   characterNames: [],
   equipment: { kind: 'sonata', id: 24, pieces: 5 },
+  timing: { durationSeconds: 15 },
   requiresConditions: ['sonata:24:outro-next-active'],
-  scope: { selectedTargets: true },
+  scope: { selectedTargets: true, nextCharacter: true },
   parameters: [
     {
       id: 'breakBonus',
@@ -4455,15 +4249,16 @@ const SONATA_37_PIECE5_SELF: MechanismDefinition = {
 /** 镜影流电之瞬 5 件套：延奏后下一个变奏登场角色导电伤害提升 25%。 */
 const SONATA_37_PIECE5_OUTRO: MechanismDefinition = {
   id: 'sonata.37.piece5.outro',
-  version: '1.0.0',
+  version: '2.0.0',
   name: '镜影流电之瞬五件套延奏导电',
   aliases: ['镜影流电之瞬', '下一个登场角色导电'],
   kind: 'sonata',
   characterIds: [],
   characterNames: [],
   equipment: { kind: 'sonata', id: 37, pieces: 5 },
+  timing: { durationSeconds: 15 },
   requiresConditions: ['sonata:37:outro-next-active'],
-  scope: { selectedTargets: true },
+  scope: { selectedTargets: true, nextCharacter: true },
   parameters: [],
   operations: [
     {
@@ -4524,7 +4319,7 @@ const ROVER_HAVOC_CHAIN1_SKILL: MechanismDefinition = {
   notes: '{0}=30%。',
 };
 
-export const MECHANISM_CATALOG: MechanismDefinition[] = [
+export const BUILTIN_MECHANISMS: MechanismDefinition[] = [
   ...BASE_CATALOG,
   QINGXIAO_HEART_LOCK_DEEPEN,
   QINGXIAO_ILLUSION_BASIC_MULTIPLIER,
@@ -4598,10 +4393,6 @@ export const MECHANISM_CATALOG: MechanismDefinition[] = [
   LUHESI_CHAIN2_LIBERATION,
   DANJIN_CHAIN3_LIBERATION,
   ROVER_HAVOC_CHAIN1_SKILL,
-  YUNLANG_OFFSET_STACK,
-  YUNLANG_MAX_STACK_DEFENSE,
-  FAKED_STAR_LIBERATION,
-  ORRERY_HEAL_CRIT_DAMAGE,
   CLEAR_EVIL_HEART_PIECE5,
   MOTLEY_PIECE5,
   STAR_ORBIT_PIECE5,
@@ -4615,7 +4406,6 @@ export const MECHANISM_CATALOG: MechanismDefinition[] = [
   SONATA_27_PIECE5,
   SONATA_31_PIECE5,
   SONATA_36_PIECE5,
-  FAKED_STAR_TEAM_ATTACK,
   SONATA_8_PIECE5,
   MOTLEY_PIECE5_OUTRO,
   SONATA_1_PIECE5,
@@ -4632,3 +4422,5 @@ export const MECHANISM_CATALOG: MechanismDefinition[] = [
   SONATA_37_PIECE5_SELF,
   SONATA_37_PIECE5_OUTRO,
 ];
+
+export const MECHANISM_CATALOG = BUILTIN_MECHANISMS.concat(additional as unknown as MechanismDefinition[]);

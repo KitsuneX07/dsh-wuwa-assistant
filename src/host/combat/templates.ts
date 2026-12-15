@@ -76,7 +76,7 @@ export function templateCharacter(c: Recipe): CombatCharacter {
     weakness: c.weakness,
     nodes: c.nodes,
     nodeState: 'complete',
-    weapon: c.weapon,
+    weapon: c.weapon && { ...c.weapon, resonanceLevel: 1 },
     echoes,
     sonataTiers: c.tiers,
   };

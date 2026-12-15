@@ -27,6 +27,7 @@ import {
   readTextPercent,
   staticSonataTier,
   stripMarkup,
+  weaponStatSlot,
 } from '../../shared/combat/units.ts';
 import type { Element } from '../../shared/combat/units.ts';
 
@@ -170,13 +171,6 @@ function statsInClauses(clauses: string[]): string[] {
 /** A literal percentage clause, e.g. "攻击提升15%". */
 const PERCENT_CLAUSE_WITH_UNIT = /^(.+?)提升(\d+(?:\.\d+)?)%$/;
 
-function slotAmount(param: unknown, slot: number, refinement: number): number | undefined {
-  const column = Array.isArray(param) ? param[slot] : undefined;
-  if (!Array.isArray(column)) return undefined;
-  const index = Math.min(Math.max(refinement, 1), column.length) - 1;
-  return parseTextPercent(column[index]);
-}
-
 /**
  * Weapon passive resolution: applied / conditional-only / unparseable / no-effect.
  * The static build applies only an always-on clause; conditional clauses are an assumption (A1),
@@ -184,7 +178,7 @@ function slotAmount(param: unknown, slot: number, refinement: number): number | 
  */
 export function resolveWeaponPassive(
   detail: NanokaWeaponDetail | undefined,
-  refinement: number,
+  refinement: number | undefined,
 ): WeaponBuildInput['passive'] {
   const clauses = effectClauses(detail?.effect);
   if (clauses.length === 0) {
@@ -199,19 +193,19 @@ export function resolveWeaponPassive(
     }
     const slot = SLOT_CLAUSE.exec(clause);
     if (slot) {
-      const key = contributionKey(slot[1] as string, true);
-      const amount = slotAmount(detail?.param, Number(slot[2]), refinement);
-      if (key !== undefined && amount !== undefined) {
-        applied.push({
-          stat: key as StatContribution['stat'],
-          amount,
-          unit: 'percent',
-          origin: `weapon-effect:param${slot[2]}`,
-          confidence: 'stated',
-        });
+      const { keys, amount } = weaponStatSlot(slot[1], detail?.param, Number(slot[2]), refinement);
+      if (keys.length && amount !== undefined) {
+        for (const key of keys)
+          applied.push({
+            stat: key as StatContribution['stat'],
+            amount,
+            unit: 'percent',
+            origin: `weapon-effect:param${slot[2]}`,
+            confidence: 'stated',
+          });
         continue;
       }
-      stopper = { clause, kind: 'unparseable', why: key === undefined ? 'stat not modelled' : 'parameter slot empty' };
+      stopper = { clause, kind: 'unparseable', why: !keys.length ? 'stat not modelled' : 'parameter slot empty' };
       break;
     }
     const percentWithUnit = PERCENT_CLAUSE_WITH_UNIT.exec(clause);
@@ -277,7 +271,7 @@ export function resolveWeaponPassive(
 /** Resolve one weapon at a declared ascension, level and refinement. */
 export function weaponInputFromNanoka(
   detail: NanokaWeaponDetail | undefined,
-  options: { level: number; breach: number; resonanceLevel: number },
+  options: { level: number; breach: number; resonanceLevel?: number },
 ): AdapterResult<WeaponBuildInput> {
   const issues: CombatIssue[] = [];
   if (!detail) {
@@ -334,6 +328,7 @@ export function weaponInputFromNanoka(
   }
   const weapon: WeaponBuildInput = {
     id,
+    ...(options.resonanceLevel === undefined ? {} : { resonanceLevel: options.resonanceLevel }),
     secondary,
     passive: resolveWeaponPassive(detail, options.resonanceLevel),
   };

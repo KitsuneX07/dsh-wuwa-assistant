@@ -447,7 +447,7 @@ function freezeRebuild(
     const resolved = weaponInputFromNanoka(weaponCache.hit.data as NanokaWeaponDetail | undefined, {
       level: character.weapon.level,
       breach: character.weapon.breach ?? 0,
-      resonanceLevel: character.weapon.resonanceLevel ?? 1,
+      resonanceLevel: character.weapon.resonanceLevel,
     });
     if (!resolved.value || resolved.issues.some(item => item.severity === 'error')) {
       notices.push(

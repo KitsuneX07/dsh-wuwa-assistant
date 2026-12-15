@@ -279,6 +279,12 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
   const rules = service.rules(combatRole, { character: '散华' });
   assert.equal(rules.ok, true);
   if (rules.ok) assert.ok(Array.isArray(rules.value.rules as unknown[]));
+  const transfer = service.rules(combatRole, { mechanism: 'echo.6000189.next' });
+  if (!transfer.ok) throw Error(JSON.stringify(transfer.issues));
+  const [echo] = transfer.value.rules as Record<string, unknown>[];
+  assert.equal(echo.nextCharacter, true);
+  assert.deepEqual(echo.requiresConditions, ['echo.6000189.next']);
+  assert.deepEqual(echo.timing, { durationSeconds: 15 });
 
   const candidate = service.candidate(
     combatRole,

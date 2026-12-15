@@ -113,7 +113,7 @@ function runCharacter(character, db, weapons) {
   const weapon = weaponInputFromNanoka(weaponDetail, {
     level: character.weapon?.level ?? level,
     breach: character.weapon?.breach ?? breach,
-    resonanceLevel: character.weapon?.resonanceLevel ?? 1,
+    resonanceLevel: character.weapon?.resonanceLevel,
   });
   const echoes = echoInputsFromCharacter(character.echoes?.items ?? []);
   const sonata = sonataSources(db, character);
