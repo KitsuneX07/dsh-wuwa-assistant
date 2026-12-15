@@ -360,6 +360,8 @@ export interface MechanismScope {
   characterIds?: number[];
   /** Stat modifiers reach every character in the snapshot (team buffs); damage effects stay filtered. */
   team?: boolean;
+  /** Target one or more beneficiaries declared on the instance (`targetCharacterIds`). */
+  selectedTargets?: boolean;
   skillTypes?: string[];
   skillNames?: string[];
   skillIds?: string[];
@@ -368,6 +370,22 @@ export interface MechanismScope {
   entryIds?: string[];
   /** Stable Nanoka `skill.damage` IDs, matched against a frozen rate source. */
   damageIds?: string[];
+}
+
+/** Equipment source required for a rule to apply to its wearer. */
+export interface MechanismEquipmentBinding {
+  kind: 'weapon' | 'sonata';
+  /** Nanoka weapon id or sonata set id. */
+  id: number;
+  /** Required equipped pieces for sonata rules (for example 2 or 5). */
+  pieces?: number;
+}
+
+/** Optional declared activation window for a mechanism rule. */
+export interface MechanismTiming {
+  /** Trigger/condition id; defaults to the sole `requiresConditions` entry when omitted. */
+  trigger?: string;
+  durationSeconds: number;
 }
 
 export interface MechanismEvidence {
@@ -429,11 +447,15 @@ export interface MechanismDefinition {
   characterNames: string[];
   /** Resonance-chain node this rule needs; checked against `CombatCharacter.chains`. */
   requiresChain?: number;
+  /** Equipment binding checked against the wearer's rebuild input when present. */
+  equipment?: MechanismEquipmentBinding;
+  /** Declared trigger window used by timeline coverage reports. */
+  timing?: MechanismTiming;
   /** Player-declared states this rule needs. */
   requiresConditions?: string[];
   scope: MechanismScope;
-  /** A triggered rule may need one explicit hit selected from its otherwise matching scope. */
-  entrySelection?: 'single-when-ambiguous';
+  /** A multi-segment trigger can require explicit coverage even for a single eligible entry. */
+  entrySelection?: 'single-when-ambiguous' | 'explicit';
   parameters: MechanismParameterSpec[];
   operations: MechanismOperation[];
   /** Groups rules that buff the same target; duplicate instances in one family conflict. */
@@ -448,11 +470,30 @@ export interface MechanismDefinition {
   notes?: string;
 }
 
+export type MechanismConditionStatus = 'confirmed' | 'assumed' | 'unknown';
+
+/**
+ * Trigger/coverage state for one applied rule. Rule verification and Agent edits are separate:
+ * only a player-confirmed condition is counted in a new plan by default.
+ */
+export interface MechanismCondition {
+  status: MechanismConditionStatus;
+  /** What the player or Agent declared, kept so a saved plan can be traced back. */
+  statement?: string;
+  /** Who supplied the basis. `confirmed` requires the player; `assumed` is an Agent inference. */
+  basis?: 'player' | 'agent';
+  recordedAt?: string;
+  /** Set only in read views when an older snapshot predates condition tracking. */
+  legacy?: boolean;
+}
+
 export interface MechanismInstance {
   id: string;
   definitionId: string;
   definitionVersion: string;
   characterId: number;
+  /** Explicit beneficiaries for rules whose scope uses `selectedTargets`. */
+  targetCharacterIds?: number[];
   /** Player-confirmed hit entries; these are intersected with the definition's scope. */
   selectedEntryIds?: string[];
   parameters: Record<string, number>;
@@ -462,7 +503,9 @@ export interface MechanismInstance {
   evidence?: MechanismEvidence;
   source: DataSourceRef;
   assumptions: string[];
-  /** Dependency digest confirmed by the player; settlement warns when it no longer matches. */
+  /** Trigger/coverage state. Missing on old snapshots, which are replayed as confirmed. */
+  condition?: MechanismCondition;
+  /** Dependency digest for a player confirmation; it is never refreshed by Agent edits. */
   confirmedDependency?: string;
   confirmedAt?: string;
   review?: MechanismReview;
@@ -531,6 +574,11 @@ export interface DamageMechanismView {
   source: DataSourceRef;
   selectedEntryIds: string[];
   selectionRequired: boolean;
+  /** Current trigger/coverage state; old snapshots show legacy confirmed. */
+  condition: MechanismCondition;
+  /** True only when the rule is active and its confirmation dependency is current. */
+  active: boolean;
+  needsReconfirmation: boolean;
   parameters: MechanismParameterView[];
 }
 
@@ -658,6 +706,30 @@ export interface CombatTiming {
   windowSource?: TimingSource;
 }
 
+/**
+ * How a plan hit was taken from a named move row on the stage-8 move map. Kept on the hit so a
+ * reopened plan still shows which row and segment produced the multiplier, without re-reading Nanoka.
+ */
+export interface MoveHitRef {
+  /** Move row id from the `moves` action: `move:<characterId>:<nodeKey>:<rowKey>`. */
+  id: string;
+  /** The displayed row name, e.g. `普攻·幻灭之形第二段伤害`. */
+  label: string;
+  /** Parent skill of the row. It distinguishes same-named rows across skills and characters. */
+  skill: { type: string; name?: string; id?: string };
+  /** Zero-based segment index inside the row, and how many segments the row displays. */
+  segment: number;
+  segments: number;
+  /** Displayed `*N` for this segment. Reported only; never used as a hit count by itself. */
+  displayCount: number;
+  resolution: 'damage-id' | 'duplicate' | 'chosen';
+  damageId: string;
+  /** How `hits` was obtained: declared, taken from the display count as an assumption, or one. */
+  hitCountSource: 'declared' | 'display-count' | 'single';
+  /** Equal-curve ids kept when the damage id itself is not unique. */
+  candidates?: string[];
+}
+
 /** One damage line inside a step or a summary. `settleRoundId` moves settlement without a second copy. */
 export interface PlanHit {
   id: string;
@@ -675,10 +747,37 @@ export interface PlanHit {
   canCrit: boolean;
   requires?: string[];
   source: DataSourceRef;
+  /** Present when the hit was created from a named move row. */
+  move?: MoveHitRef;
   /** Settlement round. Defaults to the round that authors this hit. */
   settleRoundId?: string;
   /** Declared only to split a window boundary. */
   inWindow?: boolean;
+}
+
+/** Optional explicit state changes declared on one step; never inferred from skill text. */
+export interface PlanStepState {
+  /** Seconds from the round start; required to verify cooldown readiness. */
+  atSeconds?: number;
+  /** Character whose resources and cooldowns this step uses; defaults to the first hit owner. */
+  characterId?: number;
+  /** Resource amounts consumed by the acting character before gains. */
+  spend?: Record<string, number>;
+  /** Resource amounts gained by the acting character. */
+  gain?: Record<string, number>;
+  /** Resource amounts gained by every team member. */
+  teamGain?: Record<string, number>;
+  /** Cooldowns started by the acting character; reusing a still-active key is reported. */
+  cooldowns?: PlanStateCooldown[];
+  /** Condition/trigger ids activated at this step (matched against mechanism timing). */
+  triggers?: string[];
+  /** Explicit notes about state that could not be derived. */
+  assumptions?: string[];
+}
+
+export interface PlanStateCooldown {
+  key: string;
+  seconds: number;
 }
 
 export interface PlanStep {
@@ -688,6 +787,25 @@ export interface PlanStep {
   note?: string;
   hits: PlanHit[];
   inWindow?: boolean;
+  state?: PlanStepState;
+}
+
+/** Explicit initial resource ledger; missing resources stay unknown instead of becoming zero. */
+export interface PlanStateCharacterResources {
+  characterId: number;
+  resources: Record<string, number>;
+}
+
+export interface PlanStateLimit {
+  resource: string;
+  max: number;
+}
+
+export interface CombatPlanState {
+  initialResources?: PlanStateCharacterResources[];
+  limits?: PlanStateLimit[];
+  /** Explicit declarations for state the plan cannot derive. */
+  assumptions?: string[];
 }
 
 export type PlanEffectScope =
@@ -727,6 +845,8 @@ export interface RoundOverride {
   label?: string;
   note?: string;
   inWindow?: boolean;
+  /** Replaces the step's state declaration for this round only. */
+  state?: PlanStepState;
 }
 
 export interface MechanismRoundOverride {
@@ -773,6 +893,8 @@ export interface CombatPlan {
   templates: RotationTemplate[];
   rounds: CombatRound[];
   effects: PlanEffect[];
+  /** Optional declared resource/cooldown ledger inputs. */
+  state?: CombatPlanState;
   /** Used only when `mode` is `summary`. Ignored in steps mode so the two cannot double count. */
   summary?: SummaryLine[];
 }
@@ -899,11 +1021,18 @@ export type CombatIssueCode =
   | 'mechanism-conflict'
   | 'mechanism-duplicate'
   | 'mechanism-chain'
+  | 'mechanism-equipment'
+  | 'mechanism-target'
   | 'mechanism-stale'
+  | 'state-resource'
+  | 'state-cooldown'
+  | 'state-timing'
+  | 'state-assumption'
   | 'mechanism-evidence'
   | 'mechanism-overwrite'
   | 'mechanism-derived'
   | 'mechanism-entry-selection'
+  | 'mechanism-condition'
   | 'plan-duration'
   | 'plan-window';
 

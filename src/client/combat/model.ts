@@ -64,6 +64,10 @@ export function term(t: Translate, name: string) {
 }
 export const format = (value?: number | null) =>
   value == null ? '—' : value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+export const signed = (value?: number | null) => (value == null ? '—' : `${value > 0 ? '+' : ''}${format(value)}`);
+export function fill(template: string, values: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (match, key: string) => (key in values ? String(values[key]) : match));
+}
 export function hitName(hit: PlanHit) {
   return hit.label || hit.skill.name || hit.skill.type;
 }
@@ -106,4 +110,4 @@ export function startDraft(data: EditorState, t: Translate): CombatDraft {
     trials: [],
   };
 }
-export const pages = ['cbRotation', 'cbSetup', 'cbAnalysis'] as const satisfies readonly TextKey[];
+export const pages = ['cbRotation', 'cbSetup', 'cbLoop', 'cbAnalysis'] as const satisfies readonly TextKey[];

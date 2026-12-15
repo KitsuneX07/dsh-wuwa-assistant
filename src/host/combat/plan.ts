@@ -17,9 +17,10 @@ import type {
   RotationRoundView,
   RotationStepView,
 } from '../../shared/combat/contracts.ts';
-import { classifyPlacement, expandCombatPlan } from '../../shared/combat/plan.ts';
+import { classifyPlacement, expandCombatPlan, planAssumptions } from '../../shared/combat/plan.ts';
 import type { PlanExpansion } from '../../shared/combat/plan.ts';
-import { resolveMechanismPlan } from './mechanisms.ts';
+import { auditMechanismPlan, resolveMechanismPlan } from './mechanisms.ts';
+import type { MechanismSettlementOptions } from './mechanisms.ts';
 import { emptySummary, reportFromResults } from './report.ts';
 import { createSnapshot } from './snapshot.ts';
 import type { SnapshotDraft, SnapshotResult } from './snapshot.ts';
@@ -55,6 +56,7 @@ function mechanismsForRound(
   plan: MechanismPlan | undefined,
   round: CombatRound,
   entries: CombatSnapshot['entries'],
+  options: MechanismSettlementOptions = {},
 ): MechanismPlan | undefined {
   if (!plan) return undefined;
   return {
@@ -62,10 +64,30 @@ function mechanismsForRound(
     instances: plan.instances.map(instance => {
       const clone = structuredClone(instance);
       clone.id = `${round.id}::${instance.id}`;
+      const settlement = options.overrides?.get(instance.id);
+      if (settlement?.parameters) clone.parameters = { ...clone.parameters, ...settlement.parameters };
       const override = round.mechanismOverrides?.find(item => item.instanceId === instance.id);
       if (override?.parameters) clone.parameters = { ...clone.parameters, ...override.parameters };
-      const selected = override?.hitIds ?? instance.selectedEntryIds;
-      if (selected !== undefined && selected.length > 0) {
+      const hasSettlementSelection = settlement?.selectedEntryIds !== undefined;
+      const hasRoundSelection = override?.hitIds !== undefined;
+      const selected = hasRoundSelection
+        ? override?.hitIds
+        : hasSettlementSelection
+          ? settlement?.selectedEntryIds
+          : instance.selectedEntryIds;
+      if (hasRoundSelection || hasSettlementSelection) {
+        if (selected !== undefined && selected.length > 0) {
+          const remapped = selected.flatMap(id =>
+            entries
+              .filter(entry => entry.turnId === round.id && (entry.attribution?.localHitId === id || entry.id === id))
+              .map(entry => entry.id),
+          );
+          if (remapped.length === 0) clone.enabled = false;
+          else clone.selectedEntryIds = [...new Set(remapped)];
+        } else {
+          delete clone.selectedEntryIds;
+        }
+      } else if (selected !== undefined && selected.length > 0) {
         const remapped = selected.flatMap(id =>
           entries
             .filter(entry => entry.turnId === round.id && (entry.attribution?.localHitId === id || entry.id === id))
@@ -209,7 +231,7 @@ function rotationOf(plan: CombatPlan, expansion: PlanExpansion, results: DamageR
     mode: plan.mode,
     ...(plan.timing.windowSeconds === undefined ? {} : { windowSeconds: plan.timing.windowSeconds }),
     ...(plan.timing.windowSource === undefined ? {} : { windowSource: plan.timing.windowSource }),
-    assumptions: plan.assumptions,
+    assumptions: planAssumptions(plan),
     team: plan.team,
     stageConditions: plan.stageConditions,
     damage: take(results),
@@ -225,7 +247,11 @@ function rotationOf(plan: CombatPlan, expansion: PlanExpansion, results: DamageR
 }
 
 /** Expand the plan and settle each round separately. Schema 1 and 2 snapshots never reach here. */
-export function settleCombatPlan(snapshot: CombatSnapshot, priorIssues: CombatIssue[] = []): CombatReport {
+export function settleCombatPlan(
+  snapshot: CombatSnapshot,
+  priorIssues: CombatIssue[] = [],
+  options: MechanismSettlementOptions = {},
+): CombatReport {
   const plan = snapshot.plan;
   if (!plan) return reportFromResults(snapshot, [], priorIssues);
   const expansion = expandCombatPlan(plan, {
@@ -256,6 +282,7 @@ export function settleCombatPlan(snapshot: CombatSnapshot, priorIssues: CombatIs
     }
   }
   auditMechanisms(snapshot, expansion.entries, issues);
+  const inactive = auditMechanismPlan(reporting, options, issues);
   const results: DamageResult[] = [];
   for (const round of plan.rounds) {
     const roundEntries = expansion.entries.filter(entry => entry.turnId === round.id);
@@ -263,9 +290,19 @@ export function settleCombatPlan(snapshot: CombatSnapshot, priorIssues: CombatIs
       ...reporting,
       entries: roundEntries,
       plan: undefined,
-      mechanisms: mechanismsForRound(snapshot.mechanisms, round, expansion.entries),
+      mechanisms: mechanismsForRound(snapshot.mechanisms, round, expansion.entries, options),
     };
-    const context = resolveMechanismPlan(slice);
+    const roundAssumed =
+      options.assumeActive === undefined
+        ? undefined
+        : new Set([...options.assumeActive].map(id => `${round.id}::${id}`));
+    const roundInactive = new Set([...inactive].map(id => `${round.id}::${id}`));
+    const context = resolveMechanismPlan(slice, {
+      ...(roundAssumed === undefined ? {} : { assumeActive: roundAssumed }),
+      ...(roundInactive.size === 0 ? {} : { inactive: roundInactive }),
+      skipAudit: true,
+      quietStatus: true,
+    });
     issues.push(...context.issues);
     results.push(...settleSnapshot(slice, context, knownEntries));
   }

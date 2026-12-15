@@ -122,8 +122,12 @@ export function mergeResults(results: DamageResult[]): MergeGroup[] {
   return [...groups.values()].filter(group => group.entryIds.length > 1);
 }
 
-export function buildReport(snapshot: CombatSnapshot, compileIssues: CombatIssue[] = []): CombatReport {
-  const mechanismContext = resolveMechanismPlan(snapshot);
+export function buildReport(
+  snapshot: CombatSnapshot,
+  compileIssues: CombatIssue[] = [],
+  options: import('./mechanisms.ts').MechanismSettlementOptions = {},
+): CombatReport {
+  const mechanismContext = resolveMechanismPlan(snapshot, options);
   const results = settleSnapshot(snapshot, mechanismContext);
   return reportFromResults(snapshot, results, [...compileIssues, ...mechanismContext.issues]);
 }

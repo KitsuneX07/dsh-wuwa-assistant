@@ -1,20 +1,53 @@
 // Contracts for the combat-plan service. The Host implements them; a later panel can call the same
 // operations. Nothing here touches the filesystem or the saved personal roster.
 
-import type { CombatIssue, CombatPlan, CombatRound, EnemyState, PlanHit, TimingSource } from './contracts.ts';
+import type {
+  CombatIssue,
+  CombatPlan,
+  CombatPlanState,
+  CombatRound,
+  DataSourceRef,
+  EnemyState,
+  MechanismAuditChange,
+  MechanismCondition,
+  MechanismConditionStatus,
+  MechanismDefinition,
+  MechanismEvidence,
+  MechanismParameterSource,
+  MechanismUnit,
+  MechanismVerification,
+  MoveHitRef,
+  PlanHit,
+  PlanStepState,
+  TimingSource,
+} from './contracts.ts';
 
 export const COMBAT_RECORD_SCHEMA = 'dsh-wuwa-combat-record';
 export const COMBAT_RECORD_VERSION = 1;
 
 export interface CompactHit {
+  /** Consecutive hits with the same label share one step. */
+  step?: string;
   status?: import('./status.ts').StatusInput;
   id: string;
   ownerId?: number;
+  /**
+   * Named move row from the `moves` action: `move:<characterId>:<nodeKey>:<rowKey>` or the exact row
+   * label. The damage id, element, damage type and skill name come from the matched Nanoka entry.
+   */
+  move?: string;
+  /** Segment indexes of that row; omitted means every segment, one hit each. */
+  segments?: number[];
+  /**
+   * Use the displayed `*N` of each segment as the hit count. This is a declared assumption: the
+   * display count is not a proven in-combat hit count.
+   */
+  displayHits?: boolean;
+  /** Explicitly choose one equal-curve candidate; required when the move segment is ambiguous. */
+  damageId?: string;
   skillType?: string;
   skillName?: string;
   skillId?: string;
-  /** Nanoka `skill.damage` id. The multiplier is frozen from the cache when this is set. */
-  damageId?: string;
   /** Used when there is no cached damage row. Percentage points, not ten-thousandths. */
   multiplierPercent?: number;
   hits?: number;
@@ -25,7 +58,20 @@ export interface CompactHit {
   formula?: PlanHit['formula'];
 }
 
+/** Query contract for the read-only move map of one resonator. */
+export interface MoveQuery {
+  /** Resonator id or name. */
+  character: number | string;
+  /** Only rows of this skill name or skill type. */
+  skill?: string;
+  /** Only this move row id or exact row label. */
+  move?: string;
+  /** Drop rows that still need a decision. Defaults to true. */
+  includeUnresolved?: boolean;
+}
+
 export interface RoundPatch {
+  hitCounts?: Record<string, number>;
   label?: string;
   steps?: CombatRound['steps'];
   extraSteps?: CombatRound['extraSteps'];
@@ -60,21 +106,335 @@ export interface SonataTrialInput {
   contributions: { stat: string; amount: number; unit: 'points' | 'percent' }[];
 }
 
+/** One explicit, unsaved assumption of an unconfirmed mechanism condition. */
+export interface MechanismAssumptionInput {
+  /** Instance id, definition id, mechanism name or alias. */
+  mechanism: string;
+  character?: number | string;
+  /** The assumed trigger/coverage text; required so the trial can show what was assumed. */
+  statement: string;
+  /** Optional temporary numeric parameters, keyed by player-facing name, alias or id. */
+  parameters?: Record<string, number>;
+  /** Optional temporary covered entry ids inside the definition scope. */
+  selectedEntryIds?: string[];
+}
+
 /** An unsaved what-if. Applying it must not write the plan or the personal roster. */
+export interface SkillLevelTrialInput {
+  /** Skill type (e.g. 共鸣技能) or exact skill name; at least one is required. */
+  type?: string;
+  name?: string;
+  /** Skill level 1..20; the frozen rate table length is the upper bound. */
+  level: number;
+}
+
+export interface StatChangeTrialInput {
+  /** Final build stat key, e.g. critRate, critDmg, skillDmg, elementDmg:热熔. */
+  stat: string;
+  /** Additive percentage-point change applied only in the temporary trial copy. */
+  amount: number;
+}
+
 export interface TrialSpec {
-  character: number | string;
+  character?: number | string;
   weapon?: WeaponTrialInput | null;
   echoes?: EchoTrialInput[];
   sonataTiers?: SonataTrialInput[];
   chains?: number;
+  /** Temporarily shift frozen rate_lv indices for this character's matching hits. */
+  skillLevels?: SkillLevelTrialInput[];
+  /** Temporarily add final stat deltas (percent points) to this character's build. */
+  statChanges?: StatChangeTrialInput[];
   round?: { roundId: string } & RoundPatch;
   plan?: CombatPlan;
+  /** Assume unconfirmed conditions for the alternative side only; never saves or confirms them. */
+  assume?: MechanismAssumptionInput[];
+}
+
+export interface PlanMechanismView {
+  id: string;
+  definitionId: string;
+  definitionVersion: string;
+  name: string;
+  verification: string;
+  characterId: number;
+  enabled: boolean;
+  parameters: Record<string, number>;
+  selectedEntryIds: string[];
+  targetCharacterIds?: number[];
+  condition: MechanismCondition;
+  /** Effective active state after condition, verification and dependency checks. */
+  active: boolean;
+  needsReconfirmation: boolean;
+  /** Concrete fields that changed since the last player confirmation. */
+  changes: MechanismAuditChange[];
+}
+
+export interface MechanismAssumptionView {
+  instanceId: string;
+  definitionId: string;
+  definitionVersion: string;
+  name: string;
+  characterId: number;
+  /** Condition recorded on the saved plan before the trial. */
+  savedCondition: import('./contracts.ts').MechanismCondition;
+  /** The assumption used only in this trial; status remains unconfirmed in the saved plan. */
+  statement: string;
+  parameters: Record<string, number>;
+  selectedEntryIds: string[];
+  /** Entries the rule's scope covers in this snapshot (before any change). */
+  scopeEntryIds?: string[];
+  /** Entries whose settled expected damage changed in this trial. */
+  affectedEntries: string[];
+}
+
+/** One player-editable parameter of a pending mechanism, as shown under the panel total. */
+export interface PendingMechanismParameter {
+  id: string;
+  name: string;
+  aliases: string[];
+  unit: MechanismUnit;
+  current: number;
+  /** False when the plan omitted the value and settlement would fall back to the default. */
+  configured: boolean;
+  min: number;
+  max: number;
+  integer: boolean;
+  source: MechanismParameterSource;
+  description: string;
+  sharedKey?: string;
+}
+
+/** One entry inside a pending rule's definition scope, with rotation metadata for range selection. */
+export interface PendingScopeEntry {
+  entryId: string;
+  roundId: string;
+  /** One-based position in the plan's round order, so repeated template labels stay distinct. */
+  roundIndex: number;
+  roundLabel?: string;
+  stepId?: string;
+  /** One-based position of the step inside its round. */
+  stepIndex?: number;
+  stepLabel?: string;
+  ownerId: number;
+  ownerName?: string;
+  skill: { type: string; name?: string; id?: string };
+  label?: string;
+  damageId?: string;
+  move?: MoveHitRef;
+  hits: number;
+  expected: number;
+  multiplierPercent?: number;
+  /** Move row grouping key inside one round. */
+  key: string;
+  moveLabel: string;
+  /** One-based segment index and total segments shown for this row. */
+  segment: number;
+  segments: number;
+  segmentLabel: string;
+  /** Present for entries the rule currently reaches, before any trial adjustment. */
+  covered: boolean;
+}
+
+export interface PendingMechanismGap {
+  kind: 'condition' | 'parameter' | 'range' | 'selection' | 'verification' | 'unsupported' | 'chain' | 'state';
+  detail: string;
+  path?: string;
+  parameterId?: string;
+  parameterName?: string;
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  unit?: MechanismUnit;
+  conditionId?: string;
+  chain?: number;
+  currentChain?: number;
+}
+
+export interface PendingMechanismEstimate {
+  comparable: boolean;
+  conclusion: CombatComparison['conclusion'];
+  reason?: string;
+  baseline: number;
+  trial: number;
+  delta: number | null;
+  percent: number | null;
+  affectedEntries: number;
+}
+
+/** Per-variant growth comparison; each trial is applied to a clone and never saved. */
+export interface GrowthRequest {
+  variants: GrowthVariant[];
+}
+
+export interface PendingMechanismView {
+  instanceId: string;
+  definitionId: string;
+  definitionVersion: string;
+  name: string;
+  aliases: string[];
+  characterId: number;
+  characterName?: string;
+  verification: MechanismVerification;
+  /** Condition status, with `stale` when a previous player confirmation no longer matches. */
+  status: MechanismConditionStatus | 'stale';
+  condition: MechanismCondition;
+  changes: MechanismAuditChange[];
+  source: DataSourceRef;
+  evidence: MechanismEvidence;
+  /** Same evidence quote with verified placeholder values from notes substituted for display. */
+  evidenceReadable: string;
+  assumptions: string[];
+  parameters: PendingMechanismParameter[];
+  /** True when the kernel allows entry-level selection (damage-effect rules only). */
+  selectable: boolean;
+  entrySelection?: MechanismDefinition['entrySelection'];
+  selectionRequired: boolean;
+  scopeEntryIds: string[];
+  selectedEntryIds: string[];
+  coveredEntryIds: string[];
+  entries: PendingScopeEntry[];
+  coverage: {
+    entries: number;
+    hits: number;
+    expected: number;
+    share: number | null;
+    rounds: { id: string; index: number; label?: string; entries: number; hits: number }[];
+    moves: {
+      key: string;
+      label: string;
+      entries: number;
+      hits: number;
+      segments: { entryId: string; roundId: string; label: string }[];
+    }[];
+  };
+  gaps: PendingMechanismGap[];
+  estimate?: PendingMechanismEstimate;
+}
+
+/** Single-item gain preview computed from the same settlement path as `trial.assume`. */
+export interface MechanismGainPreview {
+  instanceId: string;
+  definitionId: string;
+  definitionVersion: string;
+  name: string;
+  characterId: number;
+  savedCondition: MechanismCondition;
+  statement: string;
+  parameters: Record<string, number>;
+  selectedEntryIds: string[];
+  baseline: CombatSide;
+  trial: CombatSide;
+  comparable: boolean;
+  conclusion: CombatComparison['conclusion'];
+  reason?: string;
+  delta: number | null;
+  percent: number | null;
+  affectedEntries: AssumptionEntryDelta[];
+  gaps: { code: string; severity?: string; path?: string; detail: string }[];
+}
+
+export interface MechanismCombinationMarginal {
+  /** Trial with the other selected assumptions and the same baseline, before adding this item. */
+  baseline: CombatSide;
+  /** Combined trial with every selected assumption. */
+  trial: CombatSide;
+  comparable: boolean;
+  conclusion: CombatComparison['conclusion'];
+  reason?: string;
+  /** Absolute expected-damage change from adding this item to the rest of the combination. */
+  delta: number | null;
+  percent: number | null;
+  affectedEntries: AssumptionEntryDelta[];
+  gaps: MechanismGainPreview['gaps'];
+}
+
+export interface MechanismCombinationItem {
+  instanceId: string;
+  definitionId: string;
+  definitionVersion: string;
+  name: string;
+  characterId: number;
+  statement: string;
+  parameters: Record<string, number>;
+  selectedEntryIds: string[];
+  /** Single-item gain against the shared baseline. */
+  solo: MechanismGainPreview;
+  /** Absolute marginal contribution when added to the rest of the selected assumptions. */
+  marginal: MechanismCombinationMarginal;
+}
+
+export interface MechanismCombinationConflict {
+  kind: 'duplicate' | 'shared-key' | 'dependency' | 'range' | 'conflict';
+  instanceIds: string[];
+  detail: string;
+  sharedKey?: string;
+  parameterId?: string;
+  blocking: boolean;
+}
+
+export interface MechanismCombinationPreview {
+  items: MechanismCombinationItem[];
+  baseline: CombatSide;
+  trial: CombatSide;
+  comparable: boolean;
+  conclusion: CombatComparison['conclusion'];
+  reason?: string;
+  delta: number | null;
+  percent: number | null;
+  affectedEntries: AssumptionEntryDelta[];
+  gaps: MechanismGainPreview['gaps'];
+  conflicts: MechanismCombinationConflict[];
+}
+
+export interface MechanismCandidateBlocker {
+  code: 'unreviewed' | 'rejected' | 'unsupported' | 'missing-evidence' | 'invalid-parameters';
+  detail?: string;
+}
+
+export interface MechanismCandidateView {
+  instanceId: string;
+  definitionId: string;
+  definitionVersion: string;
+  name: string;
+  aliases: string[];
+  characterId: number;
+  characterName?: string;
+  verification: MechanismVerification;
+  condition: MechanismCondition;
+  active: boolean;
+  source: DataSourceRef;
+  evidence: MechanismEvidence;
+  evidenceReadable: string;
+  assumptions: string[];
+  review?: import('./contracts.ts').MechanismReview;
+  unsupported?: MechanismDefinition['unsupported'];
+  blockers: MechanismCandidateBlocker[];
+}
+
+export interface AssumptionEntryDelta {
+  entryId: string;
+  ownerId: number;
+  turnId: string;
+  skill: { type: string; name?: string; id?: string };
+  hits: number;
+  excluded: number;
+  assumed: number;
+  delta: number;
 }
 
 export type PlanEdit =
   | ({ op: 'round'; roundId: string } & RoundPatch)
   | { op: 'set-parameter'; mechanism: string; parameter: string; value: number; character?: number | string }
   | { op: 'select-entries'; instanceId: string; entryIds: string[] }
+  | { op: 'set-targets'; instanceId: string; targetCharacterIds: number[] }
+  | {
+      op: 'set-condition';
+      instanceId: string;
+      status: MechanismConditionStatus;
+      statement?: string;
+      basis?: 'player' | 'agent';
+    }
   | {
       op: 'add-mechanism';
       definitionId: string;
@@ -85,8 +445,42 @@ export type PlanEdit =
   | { op: 'remove-mechanism'; instanceId: string }
   | { op: 'review'; instanceId: string; reviewer: string; accept: boolean; notes?: string }
   | { op: 'set-conditions'; conditions: string[] }
+  | { op: 'set-state-model'; state: CombatPlanState | null }
+  | { op: 'set-step-state'; roundId: string; stepId: string; state: PlanStepState | null }
   | { op: 'set-timing'; windowSeconds: number; windowSource: TimingSource }
   | { op: 'set-enemy'; enemy: EnemyState };
+
+export interface GrowthVariant {
+  label?: string;
+  trial: TrialSpec;
+}
+
+export interface GrowthComparisonRow {
+  label: string;
+  conclusion: CombatComparison['conclusion'];
+  comparable: boolean;
+  reason?: string;
+  baseline: number;
+  alternative: number;
+  delta: number | null;
+  percent: number | null;
+  dps: number | null;
+  windowExpected: number | null;
+  differences: number;
+}
+
+export interface GrowthReport {
+  planId: string;
+  revision: number;
+  baseline: {
+    expected: number;
+    dps: number | null;
+    windowExpected: number | null;
+    completeness: string;
+  };
+  characters: { characterId: number; source: 'template' | 'personal' | 'unknown' }[];
+  variants: GrowthComparisonRow[];
+}
 
 export interface CombatSide {
   label: string;

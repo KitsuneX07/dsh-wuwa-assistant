@@ -5,6 +5,7 @@ import { settleCombatPlan } from './plan.ts';
 import { buildReport, blockedReport } from './report.ts';
 import { checkCompatibility, createSnapshot, inspectSnapshotStructure, validateSnapshot } from './snapshot.ts';
 import type { SnapshotDraft } from './snapshot.ts';
+import type { MechanismSettlementOptions } from './mechanisms.ts';
 
 export * from '../../shared/combat/contracts.ts';
 export * from '../../shared/combat/units.ts';
@@ -20,14 +21,14 @@ export * from '../../shared/combat/plan.ts';
 export * from './plan.ts';
 
 /** Validate and settle a snapshot. Blocking structure/version issues never produce damage. */
-export function settle(snapshot: CombatSnapshot): CombatReport {
+export function settle(snapshot: CombatSnapshot, options: MechanismSettlementOptions = {}): CombatReport {
   try {
     const structural = inspectSnapshotStructure(snapshot);
     if (structural.length > 0) return blockedReport(snapshot, structural);
     const compatibility = checkCompatibility(snapshot);
     if (compatibility.some(item => item.severity === 'error')) return blockedReport(snapshot, compatibility);
-    if (snapshot.plan !== undefined) return settleCombatPlan(snapshot, compatibility);
-    return buildReport(snapshot, [...compatibility, ...validateSnapshot(snapshot)]);
+    if (snapshot.plan !== undefined) return settleCombatPlan(snapshot, compatibility, options);
+    return buildReport(snapshot, [...compatibility, ...validateSnapshot(snapshot)], options);
   } catch (error) {
     return blockedReport(snapshot, [
       {

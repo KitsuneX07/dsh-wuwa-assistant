@@ -5,6 +5,7 @@
 
 import type { CombatPlan, CombatReport, CombatSnapshot, EnemyState } from '../../shared/combat/contracts.ts';
 import type { CombatComparison, CombatDifference, CombatSide } from '../../shared/combat/service.ts';
+import { evaluateMechanismTimeline } from '../../shared/combat/timeline.ts';
 
 const CHANGE_LIMIT = 24;
 
@@ -17,7 +18,12 @@ export function compareSettlements(
   const right = sideOf('alternative', alternative.snapshot, alternative.report);
   const hitChanges = lineDiff(hitLines(baseline.report), hitLines(alternative.report));
   const stateChanges = lineDiff(stateKeys(baseline.snapshot), stateKeys(alternative.snapshot));
-  const coverageChanges = lineDiff(coverageKeys(baseline.snapshot), coverageKeys(alternative.snapshot));
+  const structuralCoverageChanges = lineDiff(coverageKeys(baseline.snapshot), coverageKeys(alternative.snapshot));
+  const appliedCoverageChanges = lineDiff(
+    appliedCoverageLines(baseline.report),
+    appliedCoverageLines(alternative.report),
+  );
+  const coverageChanges = [...structuralCoverageChanges, ...appliedCoverageChanges];
   const durationChanges = lineDiff(durationLines(baseline.snapshot), durationLines(alternative.snapshot));
   const checks = {
     hits: { match: hitChanges.length === 0, baseline: left.hits, alternative: right.hits },
@@ -29,14 +35,19 @@ export function compareSettlements(
       alternativeWindow: right.windowSeconds,
     },
   };
-  const differences = [
+  const structuralDifferences = [
     ...hitChanges.map(detail => difference('hit', 'hits', detail)),
     ...stateChanges.map(detail => difference('state', 'state', detail)),
-    ...coverageChanges.map(detail => difference('coverage', 'coverage', detail)),
+    ...structuralCoverageChanges.map(detail => difference('coverage', 'coverage', detail)),
     ...durationChanges.map(detail => difference('duration', 'duration', detail)),
     ...characterDiffs(baseline.snapshot, alternative.snapshot),
     ...roundDiffs(baseline.snapshot.plan, alternative.snapshot.plan),
     ...enemyDiffs(baseline.snapshot, alternative.snapshot),
+  ];
+  const rotationChanged = structuralDifferences.length > 0;
+  const differences = [
+    ...structuralDifferences,
+    ...(rotationChanged ? appliedCoverageChanges.map(detail => difference('coverage', 'coverage', detail)) : []),
   ].slice(0, CHANGE_LIMIT);
   const windowClear = checks.duration.match && left.dps !== null && right.dps !== null;
   const enemiesMatch = enemyKey(baseline.snapshot) === enemyKey(alternative.snapshot);
@@ -49,7 +60,7 @@ export function compareSettlements(
     reason = 'enemy-differs';
   } else if (!settlementClear) {
     reason = 'incomplete-settlement';
-  } else if (differences.length === 0) {
+  } else if (!rotationChanged) {
     conclusion = 'same-rotation-gain';
   } else {
     conclusion = 'same-window-gain';
@@ -153,10 +164,53 @@ function stateKeys(snapshot: CombatSnapshot): string[] {
         .map(([key, value]) => `${key}=${value}`)
         .join(',');
       const selected = (instance.selectedEntryIds ?? []).slice().sort().join(',');
-      return `${instance.id}[${instance.verification}]{${entries}} selected=${selected}`;
+      const targets = (instance.targetCharacterIds ?? []).slice().sort().join(',');
+      const confirmation = instance.condition?.status ?? 'legacy';
+      return `${instance.id}[${instance.verification}/${confirmation}]{${entries}} selected=${selected} targets=${targets}`;
     })
     .sort();
   return [...conditions.map(item => `condition:${item}`), ...parameters.map(item => `state:${item}`)];
+}
+
+function appliedCoverageLines(report: CombatReport): string[] {
+  const coverage = new Map<string, { entries: Set<string>; rounds: Set<string>; hits: number; expected: number }>();
+  for (const entry of report.entries) {
+    if (entry.status !== 'computed') continue;
+    const keys = new Set<string>();
+    for (const effect of entry.effects) {
+      if (!effect.applied) continue;
+      if (effect.rule !== undefined) {
+        keys.add(`rule:${effect.rule.instanceId}|${effect.rule.definitionId}@${effect.rule.definitionVersion}`);
+      } else {
+        keys.add(`effect:${effect.effectId}:${effect.kind}:${effect.value}`);
+      }
+    }
+    for (const decision of entry.mechanisms ?? []) {
+      if (!decision.applied) continue;
+      keys.add(`rule:${decision.instanceId}|${decision.definitionId}@${decision.definitionVersion}`);
+    }
+    for (const key of keys) {
+      let item = coverage.get(key);
+      if (!item) {
+        item = { entries: new Set<string>(), rounds: new Set<string>(), hits: 0, expected: 0 };
+        coverage.set(key, item);
+      }
+      item.entries.add(entry.entryId);
+      item.rounds.add(entry.turnId);
+      item.hits += entry.hits;
+      item.expected += entry.total?.expected ?? 0;
+    }
+  }
+  return [...coverage.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(
+      ([key, item]) =>
+        `applied:${key}:entries=${item.entries.size},hits=${item.hits},expected=${item.expected.toFixed(2)},rounds=${[
+          ...item.rounds,
+        ]
+          .sort()
+          .join('|')}`,
+    );
 }
 
 function coverageKeys(snapshot: CombatSnapshot): string[] {
@@ -176,7 +230,17 @@ function coverageKeys(snapshot: CombatSnapshot): string[] {
     const operation = definition?.operations.map(item => `${item.kind}:${item.id}`).join(',') ?? '';
     return `rule:${instance.definitionId}@${instance.definitionVersion}:${instance.enabled === false ? 'off' : 'on'}:${operation}`;
   });
-  return [...effects, ...rounds, ...mechanisms].sort();
+  const state = snapshot.plan?.state === undefined ? [] : [`state-model:${JSON.stringify(snapshot.plan.state)}`];
+  const timelineLines =
+    snapshot.plan === undefined
+      ? []
+      : evaluateMechanismTimeline(snapshot.plan, snapshot.mechanisms).entries.map(
+          item =>
+            `timeline:${item.instanceId}:${item.trigger ?? ''}:${item.durationSeconds}:${item.coveredSteps
+              .map(step => `${step.roundId}.${step.stepId}`)
+              .join('|')}`,
+        );
+  return [...effects, ...rounds, ...mechanisms, ...state, ...timelineLines].sort();
 }
 
 function durationLines(snapshot: CombatSnapshot): string[] {

@@ -1,6 +1,7 @@
 import type * as React from 'react';
 import { effectUnit, SUPPORTED_EFFECT_KINDS, type PlanEffect } from '../../shared/combat/contracts.ts';
 import type { TrialSpec } from '../../shared/combat/service.ts';
+import { mechanismAppliesToCharacter, mechanismConditionOf } from '../../shared/combat/mechanics.ts';
 import { DAMAGE_TYPES, type DamageType } from '../../shared/combat/units.ts';
 import { format, hitName, stepsFor, term, type View } from './model.ts';
 type Runtime = typeof React;
@@ -161,7 +162,7 @@ export function createSetup(React: Runtime) {
     const rules = [
       ...new Map(
         [...(state.rules ?? []), ...(m?.definitions ?? [])]
-          .filter(d => d.characterIds.includes(member))
+          .filter(d => mechanismAppliesToCharacter(c, d))
           .map(d => [d.id, d]),
       ).values(),
     ];
@@ -249,6 +250,10 @@ export function createSetup(React: Runtime) {
         {!rules.length && <p>{t('cbNoRules')}</p>}
         {rules.map(rule => {
           const instance = m?.instances.find(i => i.definitionId === rule.id && i.characterId === member);
+          const mechanism = instance ? state.mechanisms?.find(view => view.id === instance.id) : undefined;
+          const condition = instance ? (mechanism?.condition ?? mechanismConditionOf(instance)) : undefined;
+          const stale = mechanism?.needsReconfirmation ?? false;
+          const confirmed = condition?.status === 'confirmed';
           return (
             <section className="wc-card" key={rule.id}>
               <label>
@@ -269,8 +274,69 @@ export function createSetup(React: Runtime) {
                 {rule.name} {rule.requiresChain ? ` · ${rule.requiresChain} ${t('cbChain')}` : ''}
               </label>
               {rule.verification !== 'verified' && <small>{term(t, rule.verification)}</small>}
-              {instance && (
+              {instance && condition && (
                 <>
+                  <div className="wc-row">
+                    <small>
+                      {t('cbCondition')} · {stale ? t('cbConditionStale') : term(t, condition.status)}
+                      {!stale && condition.statement ? ` · ${condition.statement}` : ''}
+                    </small>
+                    {(!confirmed || stale) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          change(d => {
+                            d.edits.push({
+                              op: 'set-condition',
+                              instanceId: instance.id,
+                              status: 'confirmed',
+                              basis: 'player',
+                              statement: t(stale ? 'cbPlayerReconfirmedCondition' : 'cbPlayerConfirmedCondition'),
+                            });
+                          })
+                        }
+                      >
+                        {t(stale ? 'cbReconfirmCondition' : 'cbConfirmCondition')}
+                      </button>
+                    )}
+                  </div>
+                  {stale && condition.statement && (
+                    <small>
+                      {t('cbPreviousConfirmation')} · {condition.statement}
+                    </small>
+                  )}
+                  {(!confirmed || stale) && <small>{stale ? t('cbConditionStaleHint') : t('cbConditionHint')}</small>}
+                  {rule.scope.selectedTargets && (
+                    <div className="wc-row">
+                      <small>{t('cbTargets')}</small>
+                      {snapshot.characters.map(c => {
+                        const selected = instance.targetCharacterIds ?? [];
+                        const checked = selected.includes(c.id);
+                        return (
+                          <label key={c.id}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={checked && selected.length === 1}
+                              onChange={e => {
+                                const next = e.target.checked
+                                  ? [...selected, c.id]
+                                  : selected.filter(id => id !== c.id);
+                                change(d => {
+                                  d.edits.push({
+                                    op: 'set-targets',
+                                    instanceId: instance.id,
+                                    targetCharacterIds: next,
+                                  });
+                                });
+                              }}
+                            />
+                            {c.name ?? c.id}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
                   {rule.requiresConditions?.map(key => {
                     if (seenConditions.has(key)) return null;
                     seenConditions.add(key);

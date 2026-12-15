@@ -139,11 +139,11 @@
 
 - [x] 按 [DESIGN.md](../../DESIGN.md) 从窄侧栏设计方案概览、步骤编辑、参数检查和结果对比。
 - [x] 从伤害明细可查看公式、参数、增益来源和未验证假设。用户可直接修改 Agent 创建的方案。
-- [ ] 在 DSH Web 中分别通过 UI 与 Agent 执行同一修改，核对状态变化、错误提示、撤销结果和计算报告。
+- [x] 在 DSH Web 中分别通过 UI 与 Agent 执行同一修改，核对状态变化、错误提示、撤销结果和计算报告。见 7.5。
 
 从日常面板打开「战斗计算」。选择三人后可直接编排，也可先获取技能和装备资料。技能候选来自 Nanoka 技能树，需手动选择伤害条目和次数。试算时可放弃、应用或另存，个人练度保持不变。详见[面板设计与验收](combat-web-design.md)。
 
-Web 与 `wuwa_combat` 的直接调用测试覆盖共同读取、传递试算、拒绝过期写入和撤销。真实 DSH Web 中已验证界面操作，仍需在配置模型的环境中通过对话调用工具完成最后一项验收。
+Web 与 `wuwa_combat` 的直接调用测试和真实模型对话均已覆盖共同读取、传递试算、拒绝过期写入和撤销。
 
 ### 6.5 对齐椰果工具箱的战斗公式
 
@@ -190,26 +190,239 @@ Web 与 `wuwa_combat` 的直接调用测试覆盖共同读取、传递试算、�
 
 全部 0 跳过、0 悬空绑定，残差只有取整。过程中确认的通用口径：条目 ID 即绑定键；`ratioValue` 已含段数，命中数置 1；工程显式声明双暴时处决可暴击；缺分析块时按参考线推窗口；效应类 `tuneBreak` 基准不得再减一次 `breakBonus`；固定值条目按不可比范围单列。
 
-- [ ] **7.5 验收协同**。直接调用已覆盖共同读取、拒绝过期写入和撤销；仍需在配置模型的 DSH Web 中通过对话完成同一修改、错误提示与报告一致性验收。
+- [x] **7.5 验收协同**。在隔离的 DSH Web 0.3.0-rc.1 中，用 wuwa 助手模式和官方 DeepSeek-V4.1-Flash（High）完成真实对话验收。清宵、达妮娅、莫宁均用模板，每轮仅录入清宵一次 100% 攻击倍率的气动共鸣技能，作为协同对照。面板和 Agent 分别将第三轮改为两次，保存的方案与离线复算完整报告逐项一致。120 秒期望总伤从 15,975.84 升到 19,969.80，第二轮仍为 3,993.96，第三轮为 7,987.92。双方交叉撤销均恢复基准。Agent 过期写入返回 `stale-revision`，面板过期保存时提示冲突、保留三次命中的本地草稿且未覆盖已保存的两次。刷新后可接收 Agent 的一链试算，放弃后仍为零链。首次试算需提示顶层 `planId`，补充工具说明后新会话可直接试算。
 
 验证结论留在本文；一次性对照工具、派生快照与外部工具源码不进入仓库。
 
 ### 8. 让 Agent 自主构建战斗方案
 
-- [ ] 从自然语言需求选择练度来源，查询角色与装备资料，复用已有规则。缺少规则时提出有证据的候选，未复核的效果不计入。
-- [ ] 用第 7 阶段队伍从零编排循环、检查缺项、试算换武器并解释收益。玩家可在面板接手修改。记录工具调用次数、上下文用量和需要人工确认的步骤。
+- [x] 从自然语言需求选择练度来源，查询角色与装备资料，复用已有规则。缺少规则时提出有证据的候选，未复核的效果不计入。
+- [x] 用第 7 阶段队伍从零编排循环、检查缺项、试算换武器并解释收益。玩家可在面板接手修改。记录工具调用次数、上下文用量和需要人工确认的步骤。
+- [x] 招式映射：按共鸣者列出招式行、分段倍率与匹配情况，按招式建案并回读。见下方实现记录。
+- [x] **8.1 待确认增益集中展示**。右侧战斗面板总伤下方集中列出条件未确认、推定或已过期的机制实例，显示待确认数、角色与机制、状态、触发条件与来源依据、当前参数、覆盖轮次/招式/分段与影响范围；默认优先展示少量高收益项，其余可展开，缺失参数或受益范围明确提示，候选规则不计伤。见下方 8.1/8.2 实现记录。
+- [x] **8.2 单项收益预览**。复用 Host 假设试算结算链路，按同手法同窗口给出基准、试算总伤、差值与百分比；可交互调整层数、按轮次/招式/分段选择受益范围，支持取消、保留推定、恢复未知（不计入）和玩家确认计入；预览与取消不写盘，确认走草稿保存与修订保护。见下方 8.1/8.2 实现记录。
+- [x] **8.3 多增益组合试算与批量确认**。待确认增益区支持多选/全选，把所选多项假设放进同一基准做组合试算，复用 Host 现有 `trial.assume` 校验与 `settle`/`compare`，显示单项增益、组合总伤与差值、每项边际贡献；共享层数 `sharedKey` 参数同步，重复/共享值冲突/依赖未满足/范围冲突明确禁用或提示；批量玩家确认作为一批草稿编辑一次保存只增一个修订，失败整批回滚。见下方 8.3/8.4 实现记录。
+- [x] **8.4 候选规则复核**。确认并复用现有候选工具与服务能力；Web 面板展示候选原文引用、版本、状态与阻塞原因，可接受、拒绝并附注，走现有复核编辑与草稿保存路径；未复核候选不计伤且不能试算，接受后仍需确认触发条件，拒绝或接受后序列化离线复算一致，Agent 仍不能冒充玩家确认。见下方 8.3/8.4 实现记录。
+
+清宵、达妮娅、莫宁模板队盲测（同 7.5 模型，未提供对照工程）。首轮反复尝试队友命中归属和试算参数，114 次工具调用后人工中止。补充参数说明后，用相同需求新开会话，58 步、84 次工具调用（含 34 次伤害明细），累计 6,757,385 token，其中缓存读取 6,487,296，单步峰值输入 260,558。四轮共 84 次命中均已结算，面板可编辑和放弃修改。每轮仍把 21 次命中合在同一步，未验证操作顺序和资源。莫宁共鸣效率按 233% 声明，冻结模板为 297.04%。需核对层数、延奏目标、触发覆盖与武器被动。盲测中换装传入未识别的属性名，舍弃该收益结论。后续优先让 Agent 直接读取冻结属性与可用命中，减少猜测和试探建案。
+
+增加 `inspect`、按步骤编排和单轮命中次数修改后，按原题在全新 DSH Web 会话复测。首次预览因可选字段不符合无损 JSON 要求中止，修正后重跑完成。23 步、33 次工具调用（含 8 次伤害明细），累计 2,019,552 token，缓存读取 1,838,592，单步峰值输入 180,404。每轮 3 步、34 条伤害，四轮 188 次命中均结算。莫宁共鸣效率采用 297.04%。面板能接手第三轮、放弃改动并查看换装试算。
+
+本次仅验证工具流程。模型仍额外保存了一份探查方案。5 条机制中 4 条实际生效，心识锁定未命中，干涉标记全程覆盖、资源和手法顺序待核实。千古洑流仅计常驻部分，不能据此给出实战排名。此次模型还用了未支持的角色作用域，莫宁两项双暴效果未计入。复测后补充作用域校验，原会话数据只代表校验前的运行。
+
+补充作用域校验后，再次用相同原题在空白环境盲测。25 步、35 次工具调用（4 次伤害明细，2 次数据库查询报错），首步输入 12,588 token，累计 2,815,859，缓存读取 2,603,264，单步峰值输入 213,618。模型保存了两份草稿和一份交付版，每轮 14 步、16 条伤害、28 次命中。交付版四轮 64 条伤害均结算，期望总伤 1,425,029.96，换千古洑流临时试算为 1,358,063.38。面板显示与工具一致，第三轮修改后放弃可恢复基准。单独回放上次的错误请求，两项均定位到 `scope.kind`，改用 `characterIds` 后仅莫宁的 24 条伤害受影响。
+
+交付版仍手动假设两项延奏覆盖和干涉层数，未计心识锁定与武器条件被动，四轮同构未验证首轮资源。模型把估算称为保守下界、据此给出武器排名，证据不足。下一步应对照实战手法核实触发和覆盖，减少重复保存，验证待复核候选的完整流程。第 8 阶段仍待验收。
+
+#### 阶段 8 招式映射实现记录
+
+- 目标与边界：让 Agent 用招式名建案，免去猜 `damageId` 和手加多段倍率。招式替代的是“选行 + 选段 + 取倍率”这一步，结算仍走阶段 2 的 `rate_lv`、阶段 4 的方案展开和阶段 5 的服务与工具；不改伤害公式、不推导状态、不重做 UI。
+- 分层：`src/shared/combat/moves.ts` 只做纯解析与比对，`parseMoveTree` 读 `skill_trees[*].skill.level` 的伤害行与 `skill.damage` 条目，`matchMoveTree` 只在同一技能树节点内按全部可比等级列比对（显示半阶 0.55 个万分点）。`src/host/combat/moves.ts` 负责按版本、语言读既有只读缓存、生成有界目录并展开命中。契约在 `src/shared/combat/contracts.ts`（`MoveHitRef`、`PlanHit.move`）与 `src/shared/combat/service.ts`（`CompactHit.move`、`segments`、`displayHits`，`MoveQuery`）。
+- 判定口径：行 = 名称含“伤害”且不是数值类目的 `skill.level` 条目；段 = 显示里由一个 `+` 连接的百分数项。逐段状态分唯一、同属性多候选（可互换但 ID 不唯一）、异属性多候选、无匹配、证据不足（可比列 < 10，本批为 0）。`*N` 只作为显示次数报告，默认每次 1 击，只有 `displayHits` 明确声明才计入并写入方案假设 `move-display-hits`。同一节点内没有行对应的条目按占位 / 节点无展示行 / 曲线过短 / 同比缩放 / 固定偏移 / 无法对应分别计数，缩放与偏移不当作机制或招式。
+- 命中与回读：`create` 的命中可写 `move`（行 id 或行名）+ 可选 `segments`；省略段时整行逐段展开，每段一条命中，多段时命中 id 加 `-sN`。命中沿用既有 `rate_lv` 冻结方式，按冻结技能等级取倍率。`read` 的每条命中新增 `label`、`multiplierPercent` 和 `move`（行、段、候选、是否用显示次数），序列化后离线复算不变。旧的 `damageId`、手填倍率、缺缓存模板、冻结练度和旧方案继续可用。
+- 工具：`wuwa_combat` 新增 `moves`（必填 `query.character`，可选 `skill`、`move`、`includeUnresolved`，与 `planId` 同用时版本、语言和技能等级取自冻结方案），`create` 的 `hits` 增加 `move`、`segments`、`displayHits`；中英文工具说明同步更新。
+- 65 角色实测覆盖（Nanoka 3.8 zh 缓存，65/65 命中）：327 个有等级行的节点、2191 条等级行、1285 条招式行（可解析 1281 + 不可解析 4）、1978 段、3451 个伤害条目。正向唯一 1199、同属性多候选 725、异属性 30、无匹配 24、证据不足 0；反向可被行命名 2423，孤儿 1028（占位 136、节点无行 18、曲线过短 15、同比缩放 624、固定偏移 14、无法对应 221）。与上次只读分析脚本的 1285 行 / 1978 段一致；差异只在口径：`coverage.damageRows` 只计可解析行（1281），另有 4 条不可解析单独计数；目录里的 `percent` 按当前技能等级换算（默认 10 级），不等于分析脚本里第 1 列的面板显示值。
+- 实例（同一批缓存）：达妮娅“普攻·布景之形第四段伤害”同属性双候选 `1211004011`/`1211004021`，按同倍率取首个并保留候选；达妮娅“普攻·幻灭之形第二段伤害”`18.87%+7.08%*4` 展开为两条命中 `1211102001`/`1211102002`，与手写两条倍率的期望总伤完全一致；清宵“技能伤害”`16.8%*10+672%` 在共鸣解放与变奏技能下同名，必须用行 id（`move:1413:3:18`）区分，`displayHits` 展开为 10 击 + 1 击；达妮娅“空中攻击·布景之形伤害”异属性候选 `1211000001`/`1211100081` 被拒绝并提示用 `damageId` 指定。
+- 验证：`test/combat-moves.test.ts` 覆盖解析、分段、显示次数、跨节点不匹配、缩放孤儿、五个判定状态、按招式建案与原始 `damageId` 对照、显示次数的默认与显式假设、歧义/无匹配/证据不足/错误 `damageId` 的定位报错、缺缓存与版本/语言不匹配、工具 `moves` 与方案回读。真实缓存下端到端：清宵/达妮娅/莫宁模板队用三行招式建案，每轮 14 击、四轮 56 击，期望总伤 293,014.76，序列化后离线复算完全一致且无阻断。命令：`npm test`（219 项通过）、`npm run check`、`npm run build`、`node --test tools/combat-panel/`、改动文件的 `npx biome ci`；仓库级 `npm run check:style` 仍因未改动的既有文件格式差异报错。
+- 未做与限制：招式目录需要与方案同版本同语言的角色缓存，内置模板只有 10 级倍率、没有行文本，因此缺缓存时返回带路径的拒绝并提示改用 `damageId` 或手填；1028 个孤儿条目（含 624 个同比缩放）未纳入招式，需要机制或人工补属性；4 条不可解析行仍要手填；攻击形态（布景/幻灭、解伞/拢伞）只体现在行名，没有结构化字段；不推导实战命中数、层数、覆盖或时间轴；Web 面板未接入招式目录。
+
+#### 招式映射对话验收
+
+在隔离的 DSH Web 0.3.0-rc.1 中使用 wuwa 助手、DeepSeek-V4.1-Flash High 和清宵、达妮娅、莫宁零链专武一阶模板。两个会话分别测试完整教程轴和指定招式的换装。第 8 阶段整体仍未通过。
+
+| 场景 | 模型步数 | 工具调用 | 累计 token | 缓存读取 | 单步峰值输入 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 原教程轴，空白缓存，未提示使用 moves | 30 | 38 | 4,643,962 | 4,312,704 | 282,592 |
+| 四招对照，已有角色详情，明确要求 move 和显示次数 | 7 | 7 | 264,842 | 221,184 | 51,857 |
+
+**完整教程轴未通过。** 模型用 `wuwa_db` 加载 3.8 中文详情后主动查询三人招式，66 行、97 段与原始 10 级显示和候选属性相符。首次合并建案的 47 项输入中有 43 项使用招式，展开为 70 条后被 48 条上限拒绝。单独在 Host 重放两条轴，启动 43 项展开为 66 条，循环 35 项展开为 52 条，均被拒绝。展开后 48 条成功，49 条失败。
+
+模型改用手填合并倍率，`hitCounts=0` 无法按轮移除动作，留下一份混合草稿。另存的启动和循环样本每轮分别有 41 和 34 条，各仅 1 条保留招式引用。30 秒启动加三轮 25 秒循环的处决归属、位置和达妮娅闪避后重打普攻一、二段正确，最后 15 秒未外推。清宵落地两段错用一、二段，强化天钧只计基础倍率，达妮娅放逐第二段漏算。循环时长已改成 25 秒，假设文字仍写 30 秒。面板单轮与离线复算一致，第三轮可编辑并放弃。不能把样本小计作为教程轴伤害基准。
+
+**四招对照通过。** 达妮娅布景普攻第四段、幻灭普攻第二段、清宵变奏和解放均用 `move`，显式按显示次数全中，每轮 7 条、20 击。四轮基准 320,360.32，临时换入千古洑流 300,390.13，面板和工具一致。试算前后读回内容相同，放弃后基准恢复且修订仍为 1。武器属性由提示给定，仅计常驻被动。尚需在同一份完整方案中验证自主换装、解释收益和候选复核。
+
+#### 分轮建案复验
+
+- [x] `create` 可用 `rotation` 分别提交 `opener`、`cycle`、`finisher` 的 `hits` 和 `durationSeconds`。启动和收尾可省略，`cycle.repeat` 是循环总轮数（1–16）。窗口为已编排轮次的时长之和。顶层 `hits` 仍按四轮各 30 秒创建。两种输入互斥。
+- [x] 各段最多输入 48 项、展开 192 条。原启动 43 项展开 66 条，循环 35 项展开 52 条。合并后离线复算 105 秒共 222 条，未跳过，5 次处决归属和顺序正确。边界验证覆盖 48/49 项输入和 192/193 条展开记录。
+- [x] `moves` 默认返回精简目录，指定 `query.move` 或 `query.full:true` 查看候选与判定。三人 66 行目录的 JSON 从 55,603 字节降至 12,933 字节。`create` 和 `read` 用 `sameStepsAs` 指向步骤相同的循环，局部覆盖单列。`read` 带 `query.roundId` 返回该轮完整明细。
+
+同版 DSH Web、Flash High、空缓存原题复测，无人工纠正。25 步、38 次工具调用，累计 2,023,439 token，缓存读取 1,830,656，单步峰值输入 159,470。模型修正放逐第二段的候选错误后保存一份方案，启动 41 项、循环 33 项，其中 38 和 31 项使用招式。最终修订共 210 条、520 击，面板和离线复算的 105 秒小计均为 1,426,524.03。面板可单改第三轮并放弃，时长显示 30 / 25 / 25 / 25。最后 15 秒未计入。
+
+原题运行时建案与回读结果曾被 DSH 截断。精简回读后另开会话做 4 次调用，整案回读 32,820 字节，第三轮明细 27,726 字节，新建与回读对照方案均成功。上述原题消耗包含精简回读前的开销。
+
+第 8 阶段整体仍未通过。模型正确保留处决和达妮娅闪避重置，但清宵落地仍选普攻一、二段，强化天钧仅计基础倍率，达妮娅放逐第二段按一枚黯核代入。莫宁开场 E 和未指定的声骸技能未计伤害，最终没有角色机制实例。小计仅供核对各端一致性。
+
+#### 技能原文与编排指导对照
+
+DSH Web 0.3.0-rc.1，DeepSeek-V4.1-Flash High。五个独立空缓存会话使用相同教程轴提示词，没有人工纠正。三组共用精简回读与修正后的天钧规则。A 的 `moves` 不含原文，B 按返回的招式所属节点提供去标签、代入 `skill.param` 的 `skill.desc`，C 另在工具说明中提示核对衔接、形态、重置和强化覆盖。原文路径按工具结果核对，段数和机制按最终保存快照复算。累计 token 含缓存读取。
+
+| 组别 | 落地原句出现路径 | 启动和循环的落地普攻 | 步数 | 调用 | 首步输入 | 峰值输入 | 累计 token |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| A | wuwa_db | 1、2 | 21 | 33 | 13,790 | 154,394 | 1,896,697 |
+| B 第一次 | moves | 1、2 | 19 | 45 | 13,791 | 165,386 | 1,840,046 |
+| B 第二次 | moves | 3、4 | 35 | 47 | 13,791 | 207,405 | 3,243,044 |
+| C 第一次 | wuwa_db 和 moves | 3、4 | 38 | 42 | 13,837 | 193,166 | 3,836,987 |
+| C 第二次 | wuwa_db 和 moves | 3、4 | 31 | 45 | 13,837 | 252,133 | 3,372,720 |
+
+[清宵 3.8 中文详情](https://static.nanoka.cc/ww/3.8/zh/character/1413.json) 的 `skill_trees.1.skill.desc` 明确指出「施放空中攻击·弦剑第3段落地后，在一定时间内按下普攻，将会施放普攻·弦剑第3段。」按理想连续操作核对，五次返回都包含该句。保留 C 的通用提示，不强制推断时间窗。样本不足以证明稳定性或节省上下文。C 第二次曾漏传建队参数，后续自行补齐，但达妮娅 40% 延奏加深仍按整段覆盖，首击条件待核对。昙体普攻等其他规则的实际覆盖仍需另验。
+
+`qingxiao.tianjun.empowered@1.1.0` 依据同版 `skill_trees.7.skill` 的 `desc`、`param[7]`（100%）和 `level.29`。10 级基础行为 `27.84%×9+445.34%`，前段 `14130100010` / `14130100020` 为同曲线候选，末段 `14130100030`。均为无相心剑、气动、重击、攻击基值。排除已放大的变体。`entrySelection=explicit` 要求声明每次弦剑后未切人的下一次天钧受益分段，未选不计，不自动推导触发、切人或额外偏谐值。五份方案均保存 105 秒和 5 次处决，四次天钧共 8 条分段实际获得倍率提升。独立复算两轮各两次天钧，只选第一轮首次施放的两段，其余施放不变。以上仅验收指定动作和机制，不采纳整队总伤为基准。
+
+#### 清宵心识锁定与昙体普攻规则复查
+
+前几次真实对话里两条清宵规则均未生效，本次按 3.8 中文缓存（角色 `1413`，`detail` 抓取于 `2026-12-11T07:54:21.698Z`）逐项核对。
+
+- **匹配失败**。`qingxiao.heart-lock.deepen@1.0.0` 与 `qingxiao.illusion-basic.multiplier@1.0.0` 的 `scope.skillNames` 写的是招式行名（`重击·弦剑`、`普攻·昙体仙身`、`共鸣解放` 等），而结算条目的父技能名只来自 `skill_trees[n].skill.name`：`化弦为剑`、`无相心剑`、`天光云影沧澜兴`、`浮声一刹` 等。名称永不相等，改参数和层数都不影响结果：实测 7 条列举条目的倍率比全为 1.0000（层数 3、前七层 3 也不变），`inspectDamageParameters` 返回空数组。原用例用手工条目自带 `skillName: '普攻·昙体仙身'`，绕过了这一层。
+- **已强化变体**。`skill_trees.7` 每个基础条目都有同前缀的 2 倍条目（`1413080011` 对 `1413080010`、`1413081011` 对 `1413081010`、`14130100011` 对 `14130100010`、`14130120041` 对 `14130120040` 等），20 级曲线逐一为 2 倍（显示取整误差 ≤2），即同一招式已放大的条目；天钧规则已排除，本次两条规则同样只绑定基础条目，避免同一招式被加成两次。`重击·弦剑` 另有 1.4 倍条目（`1413070012`/`1413070022`/`1413070032`/`1413070042`），比值无原文支持，未纳入。
+- **条件未声明**。`昙体普攻倍率提升` 原文限定「重击·天钧荡煞·昙体仙身解锁前」，1.0.0 无任何触发声明，假设「本方案四段都发生在解锁前」是凭空断言。3.8 缓存无法区分这是技能等级解锁还是 `心剑意` 未满，2.0.0 改为 `entrySelection=explicit`：受益分段由玩家逐条声明，未选不计，不推定整段覆盖。
+- **证据不足**。`心识锁定伤害加深` 的 1.0.0 `refs` 含不存在的 `skill.damage/1413110001`，以及不吃该加深的 `skill.damage/1413050010`（浮声一刹）；2.0.0 改引 `skill_trees.5`（固有技能原文与 `param` 0–2）和 `skill_trees.7`，并列出五类技能的 `skill.damage` 条目。前 7 层原要求调用方自己算 `min(层数,7)` 并另设参数，现改为 `linearCap`（`perUnit 5`、`cap 35`）从同一层数换算，删除会被填错的前七层参数。
+- **内核缺口**。`effectScopes` 只在存在技能/类型过滤时才生成 `skill` 作用域，纯 `damageIds` 定义会退化成角色范围，`damageIds` 随之不生效（实测 14 条条目全部被加成）。已把 `damageIds` 计入技能过滤，使这类定义只命中列举条目。
+- **验证**。`test/combat-mechanics.test.ts` 用真实 `damageId` 建案：心识锁定 3 层时 8 条列举条目为 1.2092–1.2117（= 3×2% + 3×5%，取整），10 层为 1.55（前 7 层封顶），6 条相邻招式与 2 倍/1.4 倍变体保持 1.0000；昙体普攻显式选两段后为 2.0000/1.9965，同技能未选段、闪避反击、天钧与 2 倍变体保持 1.0000；越界条目选择被拒绝，层数 16 返回 0–15 且快照字节不变；两条规则序列化后离线复算逐条一致。命令：`node --test test/combat-mechanics.test.ts`（18 通过）、`npm test`（221 通过）、`npm run check`、`npm run lint`、改动文件的 `npx biome ci`。
+- **剩余缺口**。闪避反击·昙体仙身的 +100% 倍率是另一条规则，尚未实现；Web 面板不能选择受益分段，`explicit` 规则目前只能经工具/服务生效；2 倍与 1.4 倍变体的实际使用时机、以及「解锁前」指等级还是 `心剑意` 未满，都需要玩家确认后才能写成规则。
+
+#### 清宵两条 2.0.0 规则的对话复验
+
+DSH Web 0.3.0-rc.1，DeepSeek-V4.1-Flash High，三个独立空缓存会话。前两次沿用 C 组原题，玩家没有确认心识锁定层数或昙体普攻的受益范围。第三次单独声明条件，验证工具能否精确配置。以最终方案离线复算，并核对 Web 面板。
+
+| 会话 | 步数 | 调用 | 累计 token | 期望总伤 | 昙体普攻倍率提升 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 原题一，105 秒 | 37 | 58 | 3,636,957 | 1,606,282.225 | 四轮共 28 条全选，条件未经确认 |
+| 原题二，105 秒 | 26 | 40 | 2,501,262 | 1,524,576.845 | 受益范围未知，未计入 |
+| 明确条件，50 秒 | 19 | 23 | 708,952 | 35,300.55 | 只选第一轮第一段的两条 |
+
+两次原题均查询到两条规则，未擅填心识锁定层数。最终方案均为启动 30 秒加三轮 25 秒，落地 A3、A4，5 次处决，214 条结算，无跳过。原题一直接选用放大的天钧条目，原题二对基础天钧的 8 条分段应用强化。仅在内存中移除原题一的昙体普攻倍率提升后，恰好 28 条伤害变化，总伤降至 1,524,576.105，相差 81,706.12（相对未计入时增加 5.36%）。原题一另留探查草稿，原题二另存纠正落地段数后的方案，均未做到只留一份。未确认条件下的自主编排仍未稳定通过。
+
+明确条件对照每轮只录清宵昙体普攻第一、二段和浮声一刹·行罚。无机制总伤 27,523.66，心识锁定 3 层后为 30,960.95，6 条普攻均获得 6% 与 15% 加深，行罚不变。再指定第一轮普攻第一段，只有选中的两个分段获得 100% 倍率提升，第二轮不变。三个阶段均可离线还原，最终面板与工具一致。
+
+#### 条件确认、假设试算与建案预检实现记录
+
+在 DSH Web 0.3.0-rc.1 中使用 DeepSeek-V4.1-Flash High 复验。新方案由玩家在 Web 面板确认条件。Agent 可保留未知或推定条件，并给出假设试算。
+
+- **条件三态**：`MechanismInstance.condition` 新增 `status: confirmed | assumed | unknown`、`statement`、`basis: player | agent`、`recordedAt`；缺失该字段的旧快照按 `confirmed` 旧行为离线复算。`addMechanism` / `addMechanismCandidate` 新实例默认 `unknown`；`reviewMechanismCandidate` 只核实规则定义，`setMechanismParameter` / `selectMechanismEntries` 只改参数或覆盖，都不确认、不刷新 `confirmedDependency`。`setMechanismCondition`（批量 `op: set-condition`）记录声明：`confirmed` 必须 `basis: player` 且带非空 `statement`，`assumed` 必须 `basis: agent` 且带 `statement`，`unknown` 可省略；`confirmMechanismState` 改为玩家确认包装。
+- **默认只计已确认**：结算只计入 `confirmed` 且 `confirmedDependency` 与当前配置/轮次/参数/选择一致的规则；未确认规则以 `mechanism-condition`（assumption）提示并跳过，已确认后又被 Agent 修改的规则以 `mechanism-stale`（assumption）提示并跳过，均不再照旧生效。计划制按完整展开快照统一审计一次，再按轮传入 inactive 集合，避免逐轮切片误报或漏拦。`read` / `rules` / `detail` / `inspectDamageParameters` 返回条件、声明、参数、选择、`active` 与 `needsReconfirmation`；Web 配置页显示条件三态并提供玩家确认按钮（`set-condition`）。
+- **显式假设试算**：`TrialSpec.assume` 每项支持 `mechanism`（实例 id、定义 id、规则名/别名）、可选 `character`、必填 `statement`、可选 `parameters` 与 `selectedEntryIds`；在临时副本上复用参数范围、共享层数和条目范围/显式分段校验。替代侧用临时 `assumeActive` / `overrides` 结算，基准侧对同一快照不计入该假设，在相同手法窗口比较并返回 `assumptions` 与 `affectedEntries` 逐条差值以说明影响范围。条件、参数、覆盖、基准、修订和个人练度均不写回；未复核候选或已拒绝规则在假设试算中仍直接拒绝（`mechanism-candidate` / `mechanism-unsupported`），组合装备/链/轮次改动时两侧共享该改动、只比较假设差值。
+- **建案预检与原子保存**：先用 `validate` 检查队伍、手法和机制编辑，再以同一输入调用 `create`。任一步失败均不留草稿；同一方案 ID 重复保存会返回冲突。
+- **原题复测**：空缓存 Flash High 共 29 步、35 次工具调用、累计 3,231,509 token。先预检再建案一次，保存 105 秒、5 次处决，218 条结算，跳过 0 条。7 条机制均为未知且不生效，包括已选择 8 条天钧和 28 条昙体普攻的规则。面板与离线基准均为 1,626,632.62。在独立副本上仅假设昙体普攻受益，试算为 1,708,338.74，恰好 28 条变化，增加 81,706.12，基准不变。模型落地仍选了普攻一、二段；教程中明确写出的强化天钧需玩家在面板确认后才计入。该小计不能作为实战伤害基准。
+- **确认来源**：工具无法核验玩家原话，`validate`、`create` 和 `batch` 拒绝 Agent 自报 `confirmed` 或 `basis: player`。建案和预检也拒绝用 `effects` 手填与队伍目录中伤害效果同类的加成。检查按效果类别执行，可能同时拦下同类的其他来源。可信面板和服务仍可确认。
+- **单轮覆盖**：全局层数从 3 改为 4 或仅首轮改为 15，Web 均显示过期并停用原心识锁定，保留另一条已确认的昙体普攻，期望总伤从 35,300.55 降至 31,108.05。放弃后恢复；首轮 15 层重新确认并保存后，重开和离线结算均为 40,485.86，第二轮仍按 3 层。
+- **试算与预检**：独立对话先预检，再保存一份 50 秒方案。推定心识锁定 3 层，昙体普攻条件未知，基准 27,523.66。临时假设 3 层及第一轮昙体普攻第一段所有分段强化，试算 35,300.55，6 条命中共增加 7,776.89。回读仍为修订 1，两个条件仍未生效。面板单独确认 3 层预览为 30,960.95，放弃后恢复。工具独立重放还验证了越界分段、冒充玩家确认和手填莫宁延奏加深均被拒绝，无草稿；临时试算前后基准文件逐字节一致。
+- **限制**：假设试算由工具发起。共享层数的参数覆盖不会自动激活同一共享参数下的其他未确认机制。
+
+#### 待确认增益与单项收益预览实现记录（8.1 / 8.2）
+
+- **共享契约**：`src/shared/combat/service.ts` 新增 `PendingMechanismView`（含状态、来源依据、参数范围、范围条目、覆盖轮次/招式/分段与影响范围、缺口和预估）与 `MechanismGainPreview`；`src/shared/combat/editor.ts` 的 `preview` 请求支持单项 `assume`，`EditorState` 返回 `pending` 与 `gainPreview`。未改动结算公式或阶段 9 以后边界。
+- **Host 集中生成**：`src/host/combat/pending.ts` 从快照与报告构建待确认项：区分 `unknown` / `assumed` / `stale`，列出 `confirmed` 但缺范围或新确认过的项；按定义范围与已选条目计算覆盖的轮次、招式行、分段和预计伤害占比。参数缺失或越界、显式分段未选、单次触发歧义、共鸣链或声明状态不足、候选/未支持规则均给出明确缺口；候选规则不进入预估。预估通过同一 `trial.assume` 校验（`prepareTrialAssumptions` + `settle` + `compareSettlements` + `assumptionDeltas`）在草稿副本上计算，按可比正收益降序排列后再展示其他项。
+- **单项预览与保存边界**：`service.editor({ action: 'preview', assume: [...] })` 只接受一个假设，返回的 `gainPreview` 包含基准/试算 `CombatSide`、差值、百分比、`affectedEntries` 与缺口；失败或缺口保留在预览中并标明 `assumption-rejected` / `assumption-incomplete`，基准报告、`mechanisms`、待确认列表、草稿对象和磁盘记录均不变。草稿预览的修订校验仍沿用既有逻辑；确认、保留推定或恢复未知（不计入）只追加 `set-parameter` / `select-entries` / `set-condition` 草稿编辑，仍需通过现有保存按钮与修订保护落盘。
+- **Web 面板**：`src/client/combat/pending.tsx` 在头部总伤下方渲染窄侧栏卡片；区分“已确认基准”与假设值，显示待确认计数、角色/机制、状态标签、触发声明与来源、证据引用、当前参数与合法范围、来源假设和覆盖摘要；默认展示前两项高收益项，其余折叠展开。激活某项后可拖动滑块或输入数值、按轮次/招式/分段勾选受益范围（全选/清空、三态复选），预览随选择和参数防抖更新；支持取消、保留为推定（记录为玩家推定，不计入）、恢复未知（不计入，仍留在待确认列表）与玩家确认并计入；Agent 工具路径仍拒绝 `basis: player`，旧快照的 Agent 推定继续可读可复算。切换方案、打开/新建、保存、编辑草稿或改变假设时会清空当前选择并中止/丢弃过期预览响应。所有新增文案在 `locale/zh.json` 与 `locale/en.json`。
+- **显示修正**：待确认证据引用在视图层用定义 `notes` 中已核实的 `{n}=值` 映射代入原文占位符（如心识锁定显示“伤害加深2%，前7层每层额外加深5%”），原引用与快照定义保持不变。仅用 `damageId` 录入的命中按参考步骤名与步骤序号分组、轮次带方案序号区分，分段按组内序号保留倍率且 `damageId` 不重复显示；命名招式的分段保留 `#段号`。空选择时待确认缺口、预览缺口和本地提示按文案去重只显示一次；未知且未声明触发条件不显示“推定（Agent）”依据，确认按钮仍禁用。
+- **验收场景与测试**：`test/combat-preview.test.ts` 已加入 `npm test`。清宵 1413 / 达妮娅 1211 / 莫宁 1209 模板队，两轮各 25 秒，每轮清宵昙体普攻第一、二段（含显示次数）+ 浮声一刹·行罚：无机制基准 27,523.66；单项心识锁定 3 层试算 30,960.95（+3,437.29，12.49%）；单项仅第一轮昙体普攻第一段全部分段试算 31108.045（+3,584.385），影响条目仅第一轮两个分段，第二轮与行罚不变。测试还覆盖待确认项按可比收益排序、覆盖元数据与招式分段、未选范围时不可比并提示、过期重新确认与草稿保存修订冲突、候选规则不生效、预览前后基准/草稿/记录字节不变，以及序列化后离线复算。命令：`npm test`（236 项通过）、`npm run check`、`npm run build`、改动文件 `npx biome ci`；`npm run lint` 仅剩既有未改测试文件的非空断言警告。
+- **真实 Web 验收（DSH Web 0.3.0-rc.1，独立隔离配置）**：两项推定对照（清宵心识锁定 3 层 / 7 层）排序随收益反转；切换 3 层方案时昙体普攻第一（+3,584.38，13.02%）、心识锁定其次（+3,437.29，12.49%），7 层时心识锁定第一（+8,029.48，29.17%）；无跨方案残留。来源占位符已代入 2% / 7 层 / 5%，覆盖按“轮次 1/2 → 步骤 → 分段 1/2”分组且不重复显示 ID。未选范围时试算不可比、确认禁用，缺口文案仅出现一次；未知项来源为“未声明”。取消预览、切换、放弃修改后基准不变；手动 5 层并“保留为推定”标为玩家推定，保存重开回读为 `status=assumed, basis=player`、修订 3，试算 31,108.045 且心识锁定应用 0 条；首轮昙体普攻 2 条仍生效，第二轮 17,346.22 不变。“恢复未知（不计入）”仍留下未知项且不计入。工具仍拒绝伪造 `basis: player`，旧 Agent 推定可读可复算。
+- **未做与限制**：截至 8.2 仅实现单项预览，8.3 批量组合见下节；Web 面板不新增招式目录入口。共享层数参数覆盖仍只在本项假设副本内计算，不会自动激活同一共享参数下的其他未确认机制。真实原题对话仍可能选错落地普攻段数，本次未重测完整教程轴。
+
+#### 多增益组合试算与候选复核实现记录（8.3 / 8.4）
+
+- **共享契约**：`src/shared/combat/service.ts` 新增 `MechanismCombinationPreview`、`MechanismCombinationItem`、`MechanismCombinationMarginal`、`MechanismCombinationConflict` 与 `MechanismCandidateView` / `MechanismCandidateBlocker`；`src/shared/combat/editor.ts` 的 `preview` 请求新增 `combination`，`EditorState` 返回 `combinationPreview` 与 `candidates`。`assume` 单项预览与旧快照结构保持兼容，未改结算公式、未新增角色规则。
+- **Host 组合试算**：`service.editor` 复用 `prepareTrialAssumptions`、`settle`、`compareSettlements` 与 `assumptionDeltas` 在草稿副本上一次性校验并结算多项假设，不写盘；返回每项 `solo`（对同一已确认基准的单项增益）与 `marginal`（在同一基准且其余所选假设已生效时加入该项的绝对增量与相对百分比）。重复实例/规则、`sharedKey` 显式参数值不一致、未复核/不支持/缺链/缺状态依赖、越界或显式分段未选均转为 `conflicts` / `gaps` 并标记不可比（`assumption-conflict` / `assumption-incomplete`），不静默忽略也不重复计入。`prepareTrialAssumptions` 仍只为被假设的实例加入 `assumeActive`；共享层数参数虽同步到兄弟实例，但其他未确认机制不会因此自动生效。
+- **批量确认与保存边界**：Web 多选/全选后，批量“玩家确认并计入”在一次 `change()` 中追加所选项的 `set-parameter` / `select-entries` / `set-condition` 草稿编辑；现有 `save` 落盘仍只产生一个修订。任一项编辑校验失败时 Host 在写盘前中止整批，磁盘记录、基准报告与调用方草稿对象不变；取消预览、清空选择、放弃修改、切换/新建方案和编辑草稿会清空选择并由现有 token/AbortController 丢弃过期响应。共享 `sharedKey` 参数在 Web 中编辑一处会同步已选兄弟项，Host 仍做冲突兜底。
+- **候选复核**：确认现有 `candidate` / `review` 工具与服务接口已保存来源引用、版本、参数、假设及复核记录；Host `buildMechanismCandidates` 汇总未复核/已拒绝候选的原文引用、Nanoka 版本/语言、证据引用、来源、状态、复核记录与结构化阻塞原因（未复核、已拒绝、内核不支持、缺原文、参数范围无效）。Web 新增 `src/client/combat/candidates.tsx`，展示原文引用与版本并支持备注后接受/拒绝；复核作为 `review` 草稿编辑走现有草稿保存与修订保护（`service.editor` 草稿编辑白名单补入 `review`）。接受只提升规则定义与实例为已验证，不替玩家确认触发条件，因此仍需在待确认增益中确认后才计伤；未复核/已拒绝候选不计伤且无法试算；工具仍拒绝伪造 `confirmed` / `basis: player`。
+- **验收场景与测试**：新增 `test/combat-combination.test.ts` 与 `test/combat-candidate-review.test.ts`（均加入 `npm test`）。组合验收：清宵 1413 / 达妮娅 1211 / 莫宁 1209 模板队两轮各 25 秒，每轮昙体普攻第一、二段 + 浮声一刹·行罚；基准 27,523.66，心识锁定 3 层 + 第一轮昙体普攻第一段全部分段组合 35,300.55（+7,776.89），单项分别 30,960.95（+3,437.29）与 31108.045（+3,584.385），组合内边际分别为 35,300.55 − 31108.045 = 4,192.505 与 35,300.55 − 30,960.95 = 4,339.60（绝对增量，非单项相对百分比）；第二轮仅吃心识锁定，行罚不变。测试同时覆盖重复/范围/共享层数冲突、共享层数单独假设不激活兄弟机制、批量确认一次修订与失败整批回滚、序列化离线复算、候选原文/版本/阻塞原因、接受与拒绝备注保存及 Agent 不得冒充确认。命令：`node --test test/combat-combination.test.ts test/combat-candidate-review.test.ts`、`npm test`（243 项通过）、`npm run check`、`npm run build`、改动文件 `npx biome ci`。
+- **未做与限制**：组合试算只针对当前待确认增益区，不提供 Agent 工具侧组合入口；Web 不新增招式目录；候选复核界面仅支持已有候选实例，不提供从零创建候选的 Web 表单。
+- **独立 Web 验收（DSH Web 0.3.0-rc.1）**：待确认区全选两项，组合总伤 35,300.55、差值 +7,776.89（28.26%）；单项分别 +3,584.38（13.02%）与 +3,437.29（12.49%），边际分别为 +4,339.60（14.02%）与 +4,192.51（13.48%），与离线一致。点击“玩家确认并计入所选（2 项）”后仅改草稿（磁盘字节不变），保存后修订 1→2、离线 35,300.55，两个实例均为 confirmed/player，6 条命中拿到心识锁定、其中 2 条同时拿到昙体普攻倍率。独立 Host 调用验证重复项冲突会阻止试算，一批中混入无效实例时整批拒绝且记录字节不变。候选复核卡片显示原文“普攻伤害加成10%。”、Nanoka 3.8/zh、证据引用和“不计入且不能试算”的禁用勾选；附注接受后保存修订 3，定义 verified、复核人玩家、备注保留，总伤仍 27,523.66，候选项转为待确认未知项；另一候选附注拒绝后保存修订 5，定义 rejected，总伤不变。
+- **原题真实对话复测（Flash High，新隔离空缓存）**：15 步、22 次调用（validate 1、create 1、read 2、batch 1、moves 6、rules 7、wuwa_db 3、inspect 1），累计 1,344,394 token，单步峰值输入 178,855。先 validate 再 create，只保存一份 plan-b6223fc6 修订 2；105 秒（30/25/25/25）、210 条、520 击、跳过 0，离线期望总伤 1,402,007.745，面板 1,402,007.75 且列出待确认 7 项，一致。7 个机制实例全部 unknown/agent、应用 0 条：已为天钧 8 条、昙体普攻 28 条预选条目，但条件未确认，未替玩家确认，也未臆定层数。模型未试换武器，也未触发候选创建；清宵落地后的“2A”仍录为普攻·弦剑第一、二段而非 A3/A4，其他缺口（声骸技能未指定、集谐模态无切换字段、达妮娅 2E 追加黯核倍率未计）按前轮保留。第 8 阶段整体仍未勾选完成。
+
+#### 招式衔接诊断、完整试算换装与候选复核收口
+
+- **招式衔接的通用发现**：`src/shared/combat/moves.ts` 按 Nanoka 3.8 原始 `skill.desc` 的 `<size=40>` 小节标题与正文拆分句子，将 `施放/落地后…按下/短按普攻…将会施放/可施放` 解析为 `follow-up`，将 `下一次…获得强化` 解析为 `enhancement`（保留强化文本、占位参数索引/值与备注），将 `替换为` 解析为 `replacement`，将 `该技能伤害倍率提升` 解析为 `conditional-boost`。名称匹配统一中文/阿拉伯段号、可选前缀与 `伤害` 后缀，并优先按同角色伤害行解析；不能确认来源/目标或一个名称对应多个显示行时，不猜候选，而是输出 `hints`（保留去标签的原句、reason、候选行）和 `checklist`。`moves` 返回 `links`、`hints`、`checklist`，每条显示行附带从该行出发的 `links` 摘要；精简工具响应也保留这些字段与原始句子，默认单角色约 11–13 KB。
+- **真实缓存正反例**：清宵 1413 从 `空中攻击·弦剑第三段伤害` 解析出到 `普攻·弦剑第三段伤害` 的 `follow-up`（原文“施放空中攻击·弦剑第3段落地后，在一定时间内按下普攻，将会施放普攻·弦剑第3段。”），同时解析 `浮声一刹·行罚伤害 → 普攻·弦剑第四段伤害`、`闪避反击·弦剑 → 普攻·弦剑第四段`、`空中下落攻击 → 普攻·弦剑第三段` 与 `重击·弦剑 → 天钧荡煞·昙体仙身` 的 `enhancement`（`伤害倍率提升100%`，参数 `{7}=100%`）；`conditional-boost` 命中昙体普攻四段和闪避反击（各 `100%`）。清宵空中攻击第一、二段没有伪造到后续普攻的衔接。达妮娅 1211 解析 `放逐·幻灭之形第一段 → 第二段`、`闪避反击·布景之形 → 普攻·布景之形第四段`、`闪避反击·幻灭之形 → 普攻/空中攻击·幻灭之形第四段`（并列备选）、`久疏问候！ → 普攻·布景之形第四段`；`普攻·布景之形第四段` 仍为同节点双候选 `1211004011/1211004021`，`空中攻击·布景之形` 仍为异属性待复核，`轻唤·幻灭之形替换为放逐·幻灭之形` 因目标含两段而作为 `hints` 保留原文与两个候选行。测试夹具 `test/combat-moves-real-3.8-zh.json` 为上述真实缓存节点的裁剪副本（3.8/zh，清宵/达妮娅抓取于 2026-12-11）。对当前缓存全 65 名角色扫描：46 名有链接，共 235 条链接（follow-up 144、replacement 86、enhancement 3、conditional-boost 2）与 194 条 hints；最多单角色 21 条链接。
+- **validate 诊断**：`src/host/combat/assemble.ts` 在命名招式展开后调用 `moveSequenceNotices`，对同一角色相邻招式命中检查衔接：若上一条原文指向后续目标行、下一条却用了同一目标家族的更早分段（如清宵落地后录成普攻第一、二段），输出非阻断 `move link` notice，列出原文、目标行并明确说明木桩连段/另一分支可保留当前行；若下一条是强化目标基础行，提示该行只计基础倍率，需核对已复核且玩家确认的强化规则，避免选已放大变体或重复套用。诊断不阻止保存，仍按实际手法由玩家/Agent 选择。`moves`/`validate` 工具说明同步说明 `links` 指向另一显示行、同一行 `candidates` 只是等价伤害条目、已放大变体不叠乘。
+- **完整方案换装试算**：`wuwa_combat trial` 可直接对 105 秒保存方案换武器，只克隆临时快照重建，不写盘；`test/combat-service.test.ts` 验证 30/25/25/25 四轮从不写盘试算、基准/修订/文件字节/读回不变，面板草稿试算 `preview` 后不保存重新 `open` 仍为基准。武器被动口径固定为：`passive.status=applied` 时必须有非空 `contributions`，按常驻词条计入重建；`conditional-only` / `no-effect` 不得携带 contributions（携带会被 located 到 `trial.weapon.passive.contributions` 拒绝），不计入任何被动数值，也不由 trial 自动激活条件。`buildFromRebuild` 仅累加 `applied` 被动，防止快照中非 applied 的 contributions 被静默计入；trial notices 明确说明 applied 计入数量、conditional-only 排除、no-effect 不计。
+- **候选创建到复核闭环**：`createMechanismCandidate` 补齐必填 id/version/name/characterIds/scope/operations/version/lang/ref 校验，伤害类必须给非空且不重复的 `nanoka.damageIds`，`scope.damageIds` 必须全部列入证据，数值依据仍须出现在原文/param；`service.candidate` 校验候选 Nanoka 版本/语言与冻结方案一致、角色在队伍中，并在同版本同语言本地缓存存在时核对伤害 ID 属于该角色技能条目（缓存缺失时提示未核对）。`read` 的 `plan.candidates` 返回原文、版本/语言、引用、阻塞原因与复核记录/备注，`rules?includeCandidates=true` 也可发现候选。未复核候选以 `verification=candidate`、`condition=unknown`、`active=false` 保存，不计伤且 `trial.assume` 以 `mechanism-candidate` 拒绝；玩家在 Web 候选卡片附注接受/拒绝并保存后，接受只提升定义与实例为 `verified`（条件仍 `unknown/inactive`，需再在待确认区由玩家确认），拒绝状态不可再复核且不计伤。工具候选/复核说明均补齐上述流程，Agent 仍不能写入 `confirmed` 或 `basis:player`。
+- **验证命令**：`npm run check`、`npm run build`、`node --test test/combat-moves.test.ts`（16 通过）、`node --test test/combat-service.test.ts`（16 通过）、`node --test test/combat-candidate-review.test.ts`（3 通过）、`npm test`（248 通过）、改动文件 `npx biome ci` 通过。
+- **限制**：链接是从文本提取的提示，不推导触发时机、覆盖、层数或资源；`hints` 中的未结构化句子仍要人工核对或作为候选；trial 的 conditional-only 被动只排除、不在本工具内量化；候选伤害 ID 缓存核对仅在本地存在精确版本缓存时生效；真实 Flash High 原题复测由协调者执行，第 8 阶段前两项总体验收仍未勾选。
+
+#### 候选畸形运算修复
+
+- 真实 Flash High 用 `operations:[{kind:"multiplierBoost",value:150,unit:"percent",per:"cores"}]` 创建候选时，`createMechanismCandidate` 在 `supportedOperation` 报不支持后仍调用 `operationNumbers` 读取缺失的 `amount.formula`，抛出 TypeError。现 `createMechanismCandidate` 逐项校验 operation 对象、必填 `id`/`kind`、三种合法结构（`damageEffect` 需 `effectKind` + `amount`；`statModifier` 需 `stat` + `amount`；`attributeConversion` 需 `fromStat`/`toStat`/`threshold`/`perPoint`/`cap`）、`amount` 的五种 formula 字段及 `parameters` 定义字段；未知 kind、缺失字段、未知 formula、非对象项均返回 `declaration.operations[i]` 及具体子路径 issues，不再抛异常。`operationNumbers` 改为安全读取；`supportedOperation` 同时安全校验对象、id/kind、effectKind/stat、amount 形状与 attributeConversion 数值，不再依赖可能缺失的 `operation.id`；resolve/review/validate 的报错路径改用 `operations[i]` 与安全 label。
+- `locale/tools/zh.json` / `en.json` 的 `combatCandidate` 说明改为给出合法结构、三种 operation、五种 amount formula、必填 id/field 与完整合法 `damageEffect` 示例，并明确 effectKind 不能写在 operation.kind、不要发明 value/unit/per 字段或新运算，无法表达时保留原文并说明内核缺失。未新增未核实运算、未修改结算公式。
+- 测试：`test/combat-candidate-review.test.ts` 新增捕获畸形输入回归（直接调用和工具 `candidate` 都返回带路径 issues、不抛错、不写盘、不产生候选/机制、不改基准），覆盖缺失 amount、stat、attributeConversion 字段、未知 formula、非对象项和 `supportedOperation` 空值；同时验证三种合法结构、工具创建候选→readback→不计伤→trial.assume 拒绝→面板接受仅 verified 仍 unknown→拒绝候选不可再复核。验证：`npm run check`、`npm run build`、`node --test test/combat-candidate-review.test.ts`（4 通过）、`npm test`（249 通过）、改动文件 `npx biome ci` 退出 0。
+
+#### 招式衔接、换装与候选闭环独立复验
+
+- 构建与针对性检查：`npm run build`、`node --test test/combat-candidate-review.test.ts test/combat-preview.test.ts test/combat-moves.test.ts` 均通过；Pi 报告全量 `npm test` 249 项通过。环境为 DSH Web 0.3.0-rc.1、DeepSeek-V4.1-Flash High、独立空缓存。
+- 原题首轮（隔离环境）：18 步、32 次调用，累计 1,504,051 token，单步峰值输入 193,816。先 `validate` 再 `create`，只保存一份 `plan-e17116ca` 修订 1：105 秒（30/25/25/25）、214 条结算、540 击、跳过 0、期望总伤 1,413,421.03。新衔接诊断在 `validate` 报出落地后的 `follow-up` 要求，模型自行把清宵落地两段改为普攻·弦剑第三、四段；5 次处决保留；达妮娅 2E 第二段按 112.01% 手填并注明黯核追加倍率未计。6 条机制实例均为未知或推定，均未生效，未污染基准。
+- 完整方案换装：同会话第二轮用 `trial` 临时把清宵武器换为千古洑流（id 21020015；攻击 587.5、暴击率 24.3%、常驻共鸣效率 12.8%）。总伤从 1,413,421.03 降至 1,362,687.87（-50,733.16，约 -3.59%），莫宁、达妮娅变化为 0；试算后 `read` 修订仍为 1，磁盘记录武器仍为云琅，条件被动未计入。
+- 候选闭环（修复后重启环境、新会话）：10 步、15 次调用，累计 547,572 token，单步峰值输入 84,522。模型核实 Nanoka 3.8 原文后调用 `candidate` 提交 `qingxiao.illusion-dodge.multiplier@1.0.0`（昙体闪避反击倍率提升，关联伤害 ID `14130120040`/`14130120050`/`14130120060`），修订 1→2，候选 `verification=candidate`、`condition=unknown`、`active=false`，基准 1,413,421.03 不变。Web 面板显示原文、Nanoka 3.8/zh 与证据引用；填备注接受并保存后修订 2→3，定义转为 `verification=verified`、`review.reviewer=玩家` 且备注持久化，实例仍为 `unknown`、未计入伤害（待确认列表中 0 条命中、无可比预估）；重开面板显示 v3 且候选复核项消失。
+- 限制：衔接是文本证据提示，不推导触发时机、覆盖、层数或资源；`trial` 不量化条件被动；接受候选只核实规则定义，不替代玩家确认条件；原题中未确认机制仍需在面板逐项确认。
+
+#### 第 8 阶段真实 Agent 端到端验收（DSH Web 0.3.0-rc.2）
+
+- **环境**：隔离临时 profile（不读取现有用户 profile 的凭据），DSH Web 0.3.0-rc.2、`DeepSeek-V4.1-Flash`、推理强度 High、`wuwa 助手模式`、guest 模板练度；API Key 仅写入临时 profile，验收后连同临时目录删除。浏览器全程无控制台错误。
+- **会话一（自然语言从零建案 + 换武器试算）**：26 步、6m54s、55 次工具调用（`wuwa_combat` 48、`wuwa_db` 6、`web_search` 1）；助手请求用量合计 3,251,042 token（input 151,854、output 91,956、cache read 3,007,232、cache write 0），末步单次 250,634 token，界面显示上下文约 23%。模型选择模板练度，查询三名角色/武器与已有规则，调用 `validate`→`create` 保存 `plan-cabc99f5` 修订 7：105 秒（30/25/25/25），队伍 1413/1211/1209，415 条命中、0 跳过，期望总伤 887,150.05（`completeness=partial`，所有直伤机械合计）；复用 17 条已验证规则实例，并提交 3 条带 Nanoka 引用与伤害 ID 的候选（`moning.critical-protocol.energy-crit-scaling`、`moning.decoupling.tune-response-final-damage`、`daniya.illusion-basic.void-particle-boost`）；20 个机制实例全部 `condition=unknown`、`active=false`，未确认增益均未计入。模型还列出缺项，包括无谐度破坏步骤、无步骤 `atSeconds`、缺动态受益角色、达妮娅共鸣模态未定、放逐第二段/蚀域/莫宁谐振场未纳入及三个候选待复核。
+- **换武器试算**：模型查得千古洑流 id 21020015，临时替换清宵武器；`comparable=false`、`reason=incomplete-settlement`、`gain=null`，正确拒绝把未补全差值称为装备收益；仅报告未补全机械合计 887,150.05 → 835,138.12（-52,011.94，-5.86%，其中清宵 -52,011.94）并解释暴击率损失超过白值攻击收益、触发型被动与云琅条件规则未计入，试算未保存，修订保持 7。需要玩家在面板确认的 20 项待确认机制与 3 个候选已逐条列出。
+- **玩家面板接手**：在 Combat planner 打开修订 7；Loop 页实际显示 40 条步骤状态建议、7 条机制时间轴和临时应用建议后的 33 项缺口；玩家填写三名角色初始能量/协奏均为 0、上限 160/100，勾选并应用全部 40 条建议（达妮娅首轮帷幕终景的冷却/协奏歧义未猜），保存为修订 8。保存后当前账本显示 45 项状态缺口，包括首轮清宵 125 / 莫宁 175 / 达妮娅 125 能量不足、协奏触顶及全部步骤缺少 `atSeconds`；时间轴与建议均已落盘。修订 8 仍保持 0 个已确认机制。
+- **会话二（读取修订 8 做循环检查）**：13 步、约 3m6s、14 次工具调用（`wuwa_combat` 3、`read` 2、`pwsh` 9）；助手请求用量合计 1,089,902 token（input 88,146、output 26,652、cache read 975,104），界面显示约 12% 上下文。模型确认 40 条建议已全部写入、`suggestedState` 与当前账本一致，无需保存修改，修订仍为 8；逐项列出 9 次解放能量不足、协奏只增不减缺少消耗声明、所有步骤缺 `atSeconds`、清绝剑遁 30 秒大于 25 秒循环且每轮出现两次、达妮娅帷幕终景形态歧义、7 项机制触发未声明以及 3 个候选未复核。
+- **验收暴露的问题与修复**：第一次 `state` 工具输出约 63 KB 被溢写到 spill 文件，模型需要额外 `read` 与 PowerShell 解析。现在 `wuwa_combat state` 默认返回精简结果（profiles 必要字段、建议 `matchedRows` 改摘要、诊断每条最多 16 条并给出 `issueCount`/`issuesTruncated`），并支持 `query:{roundId, characterId}` 过滤；服务与面板仍保留完整数据。新增 `state tool compacts diagnostics and filters suggestions by query` 测试，中英文工具说明同步。
+- **验证**：最终代码后 `npm test` 278 项通过；`npm run check`、`npm run build`、改动文件 `npx biome ci` 通过；隔离预览服务、临时 profile 与 spill 已关闭删除。
 
 ### 9. 扩充角色与装备机制
 
 - [ ] 优先补齐基准队伍暴露的固有技能、共鸣链、武器被动、声骸技能、合鸣效果及切人后增益的生效与失效条件。
 - [ ] 复用 `wuwa-combat-character` 的证据核对流程。新增角色时分别记录模板配装、机制规则和需要扩展的通用运算，验证版本更新后旧方案仍可复算。
 
+#### 9.1 基准队伍规则与放逐变体实现记录
+
+- 新增已验证目录规则：
+  - `moning.outro.all-damage@1.0.0`：Nanoka 3.8 zh `skill_trees.8`「队伍中的角色全伤害加深{0}，持续{1}秒。」（25%，30 秒），全队 25% 伤害加深；未确认不计，确认后测试两条参照命中均变为 1.25 倍。
+  - `qingxiao.illusion-dodge.multiplier@1.0.0`：Nanoka 3.8 zh `skill_trees.7` 闪避反击·昙体仙身「重击·天钧荡煞·昙体仙身解锁前，该技能伤害倍率提升{0}。」（100%），绑定基础条目 `14130120040/14130120050/14130120060`，气动普攻且 `entrySelection=explicit`；测试中仅显式选中的两段翻倍，未选段及相邻普攻/重击不变；未确认不计。
+  - `daniya.entropy-form.attack@1.0.0`：Nanoka 3.8 zh `skill_trees.3`「熵变强化·幻灭之形 攻击提升{2}。」（30%），仅作用达妮娅自身的 `atkPct +30`；真实模板测试中达妮娅命中约 +12.9%、清宵不变，未确认不计。假设注明原文未标队伍时按自身处理；若后续证据显示为全队需升版本。
+- 放逐·幻灭之形第二段变体：新增 `src/host/combat/move-variants.ts`，为 `move:1211:2:5` 记录 1–5 枚黯核变体（依 `skill_trees.2` 原文每枚提升 150%、基准 112.01% 与 `skill.damage` 曲线核对）：`12111052110`（280.03%）、`12111052120`（448.04%）、`12111052130`（616.06%）、`12111052140`（784.07%）、`12111052150`（952.09%）。`moves` 在段上输出 `variants`（参数、选项、原文与 refs，精简输出也保留）；展开必须用 `move + damageId` 指定声明变体，缺失或非法 ID 返回 `hits.<id>.damageId` 的结构化错误，显式选择归因为 `resolution=chosen`，保存后离线复算一致。另有 1.4 倍条目 `12111051012` / `12111052112–152` 原文未解释来源，不列为可选变体，也未用于猜测。
+- 剩余缺口：达妮娅「天衣无缝」蚀域周期伤害依赖时间轴；幻灭之形且虚质粒子大于 0 时普攻转为解放伤害并倍率 +50% 需要伤害类型覆盖与状态；固有「蚀刻繁彩」的谐度破坏增幅按偏谐效率换算需要通用点数/资源运算；莫宁「最优求解」「分布式阵列」等技能伤害行可由 `moves` 取得，但触发与形态依赖战斗状态。以上留给第 10 阶段或后续通用原语评估，不猜层数、模式或全程覆盖；第 9 阶段另两项整体扩面尚未完成。
+- 验证：`node --test test/combat-moves.test.ts test/combat-mechanics.test.ts test/combat-service.test.ts` 通过；`npm test` 253 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。真实缓存下清宵/莫宁 `moves` 无 unmatched 行，达妮娅仅放逐第二段 1 条 unmatched，由上述 variants 处理。
+
+#### 9.2 全角色批量提取与已核验共鸣链/固有技能
+
+- 只读盘点（Nanoka 3.8 zh）：65 名角色共 585 个技能节点、390 条共鸣链文本；1281 条招式行中 16 unmatched、25 ambiguous、1028 个未解析孤儿条目；134 把武器（125 把有被动文本、110 把带条件）、37 个合鸣套（68 段效果）、187 个声骸（172 段不同技能文本）。
+- 批量提取使用 `minimax-code/MiniMax-M3.1-Flash`（每次最多 5 个单元并附角色技能索引与伤害类型元数据）。全部 975 个角色技能/共鸣链单元共 200 次调用、全部合法 JSON 且 unit 映射零错位：`non_damage` 357、`needs_state` 329、`needs_new_primitive` 143、`candidate` 125、`ambiguous` 21；生成 340 份草案，`createMechanismCandidate` 通过 268 份。模型输出只作为候选或分类建议，不直接进入目录。
+- 带 `damageIndex`（每个伤害 ID 的节点、伤害类型、元素、属性依据）的复核（164 个原 `needs_new_primitive`/`ambiguous` 单元，62 次调用）后：原 143 个 `needs_new_primitive` 中 37 个确认 `already_in_data`、54 个降为 `needs_state`、4 个成为候选、44 个保留新原语需求；原 21 个 `ambiguous` 中 6 个成为候选、10 个 needs_state。结论：不能笼统增加“伤害类型覆盖”运算，部分类型切换已由 Nanoka 的类型化 damageId 表达；剩余 44 个主要为额外独立伤害/追加攻击/召唤物协同（约 19）、条件类型切换（约 14）、资源换算/其他。
+- 首批从批量候选中人工校验并加入目录的 10 条共鸣链规则（均 `version: 1.0.0`、`verification: verified`，并设 `requiresChain`）：`youhu.chain3.attack`（釉瑚，攻击 +20%）、`feixue.chain2.kagami-multiplier`（居合倍率 +125%）、`luosela.chain3.duansheli-multiplier`（断舍离 +100%）、`luosela.chain5.yiwang-multiplier`（遗忘 +50%）、`yinlin.chain3.judgment-multiplier`（审判之雷 +55%）、`jinhsi.chain5.yisui-multiplier`（移岁诛邪 +120%）、`brant.chain3.flame-multiplier`（火焰归亡曲 +42%）、`lupa.chain4.wolf-multiplier`（狼舞的决意·极 +125%）、`suoming.chain4.attack`（锁暝攻击 +20%）、`qiuyuan.chain1.crit-rate`（仇远暴击率 +20%）。伤害倍率规则只绑定已核对的 `damageIds`，未解锁链或未确认条件时不计入；测试覆盖选中条目按预期倍率变化、相邻未选条目不变及未确认不计。
+- 第二批从候选中人工校验并加入目录的 13 条共鸣链规则：`anke.chain3.goat-multiplier`（白咩/黑咩倍率 +40%）、`anke.chain5.skill-bonus`（共鸣技能伤害加成 +35%）、`jiabeilina.chain3.liberation-multiplier`（炼净解放倍率 +130%）、`jiabeilina.chain5.skill-multiplier`（迫近/恶翼扬升/掠袭 +150%）、`rover.electro.chain3.overload-multiplier`（超负荷 +20%）、`rover.electro.chain4.final-strategy-multiplier`（最终战略 +20%）、`suoming.chain5.prison-multiplier`（重锁狱瘴 +40%）、`qiushui.chain4.mist-bullet-bonus`（雾化子弹 +30%，防御减伤未纳入）、`younuo.chain6.perfection-multiplier`（至臻的完满 +1600%）、`qianxiao.chain5.jike-bonus`（即刻·归无伤害加成 +100%）、`linnai.chain5.spray-multiplier`（爆炸喷涂 +70%）、`chun.chain2.yirihua-multiplier`（一日花 +120%）、`qiuyuan.chain4.attack`（仇远攻击 +20%）。每条均核对原文、参数、所属招式行与全部伤害 ID，测试覆盖未确认不计、锁定条目倍率变化和相邻条目不变。
+- 第三批从候选中人工校验并加入目录的 11 条共鸣链规则：`suisui.chain6.crit-damage`（穗穗，泠泠漱玉声/醒春潮暴击伤害 +500%）、`yangyang.chain3.skill-bonus`（秧秧共鸣技能加成 +40%）、`yangyang.chain4.aerial-bonus`（释羽 +95%）、`yangyang.chain5.liberation-bonus`（朔风旋涌 +85%）、`xiakong.chain4.defense-ignore`（夏空四拍重奏/解放无视 45% 防御）、`xiakong.chain5.liberation-bonus`（夏空解放加成 +40%）、`younuo.chain5.liberation-bonus`（尤诺解放加成 +20%）、`dengdeng.chain2.defense-ignore`（灯灯强化前扑/后撤无视 20% 防御）、`dengdeng.chain3.liberation-bonus`（啾啾专送 +30%）、`linnai.chain4.attack`（琳奈攻击 +20%）、`lupa.chain6.defense-ignore`（露帕三招式无视 30% 防御）。只纳入伤害相关部分；防御减伤、资源回复、状态替换等未进入伤害规则。测试新增 `ignoreDefense` 与 `critDamageBonus` 场景，并验证相邻未选条目不变。
+- 第四批从候选中人工校验并加入目录的 6 条共鸣链规则：`feixue.chain5.skill-multiplier`（绯雪，常世身/霜罚·白玉切/霜罚·落华 +80%）、`suisui.chain5.basic-heavy-multiplier`（穗穗，濯雨时普攻/重击 +100%）、`canteleila.chain1.skill-multiplier`（坎特蕾拉，翩跹/斑驳幻梦/感知汲取 +50%）、`canteleila.chain2.awakening-multiplier`（惊醒 +245%）、`canteleila.chain3.drowning-multiplier`（陷溺 +370%）、`fuluoluo.chain1.multiplier`（弗洛洛，亡与死的乐章/永不消逝的梦呓 +80%）。同链的回复、免疫打断、资源与状态逻辑未纳入伤害规则并写入 assumptions。累计已收录 40 条批量核验的共鸣链规则。
+- 固有技能静态规则补充（9 条）：`lingyang.inherent.intro-bonus`（凌阳变奏技能伤害 +50%）、`brant.inherent.pyro-bonus`（布兰特热熔伤害加成 +15%）、`jinhsi.inherent.spectro-bonus`（今汐衍射伤害加成 +20%）、`jinhsi.inherent.intro-multiplier`（今汐变奏倍率 +50%）、`xiakong.inherent.heavy-bonus`（夏空四拍重奏伤害 +30%）、`chun.inherent.basic-bonus`（椿普攻伤害加成 +15%）、`yuanwu.inherent.lift-thunder-multiplier`（渊武掀雷倍率 +40%）、`jianxin.inherent.liberation-bonus`（鉴心涤净力场伤害 +20%）、`rover.spectro.inherent.echo-bonus`（衍射漂泊者浮声千斩·回声伤害 +60%，两个衍射漂泊者变体共用）。模板技能树节点 9–16 已计入静态属性，故只收录节点 3–5 的固有技能条款；抗打断、削韧与条件触发部分写入 assumptions。
+- 第五批从候选与 `needs_state` 中人工校验并加入目录的 13 条共鸣链规则：`feixue.chain3.heavy-multiplier`（绯雪寒簇·常世身/枯霜·预求身 +160%）、`calcharo.chain5.intro-damage`（卡卡罗变奏技能 +50%）、`yinlin.chain1.skill-bonus`（吟霖磁殛咆哮/召雷磁爆 +70%，不含磁殛爆发）、`rover.electro.chain6.skill-multiplier`（导电漂泊者千声翻涌/雷陨 +20%）、`rover.aero.chain3.aero-bonus`（气动漂泊者气动伤害 +15%）、`rover.aero.chain5.liberation-multiplier`（气动漂泊者万象归墟 +20%）、`rover.aero.chain6.skill-multiplier`（气动漂泊者缥缈无相 +30%）、`rover.spectro.chain2.spectro-bonus`（衍射漂泊者衍射伤害 +20%）、`rover.spectro.chain5.liberation-bonus`（衍射漂泊者共鸣解放伤害 +40%）、`dengdeng.chain4.basic-bonus`（灯灯普攻伤害 +30%）、`luhesi.chain2.liberation-multiplier`（陆·赫斯于永冻中释义 +60%）、`danjin.chain3.liberation-bonus`（丹瑾共鸣解放伤害 +30%）、`rover.havoc.chain1.skill-bonus`（湮灭漂泊者共鸣技能伤害 +30%）。两个漂泊者变体可共用的规则合并为同一定义并写入 `characterIds`；按伤害类型限定的增伤统一使用 `damageEffect`，避免 `statModifier` 不支持逐条限定的限制。累计已收录 53 条批量核验的共鸣链规则。
+- 装备归属规则 schema：`MechanismDefinition` 新增可选 `equipment`（`weapon` id 或 `sonata` set id + 件数），实例化与结算时按佩戴者 `rebuild.weapon.id` / `rebuild.sonataTiers` 校验；无装备重建数据或装备不匹配返回 `mechanism-equipment`，不再把装备规则硬编码到单一角色。候选校验、快照结构校验、服务/面板规则发现与工具手动效果保护均按装备归属过滤；`characterIds` 可为空并配合 `equipment` 使用。
+- 基准队伍装备条件规则（7 条，均绑定装备并声明 `requiresConditions`）：`weapon.21020106.offset-stack-bonus`（清宵·云琅，集谐偏移后气动伤害每层 +11.2%，1–5 层）、`weapon.21020106.max-stack-defense-ignore`（叠满后气动伤害无视 10% 防御）、`weapon.21050076.liberation-bonus`（达妮娅·赝作的矮星，触发后共鸣解放伤害加成 +36%）、`weapon.21010066.heal-crit-damage`（莫宁·宙算仪轨，治疗后全队暴击伤害 +20%）、`sonata.34.piece5`（清邪荡煞之心五件套，集谐偏移后自身暴伤 +20%、气动伤害 +30%）、`sonata.28.piece5.self`（斑驳粉饰之沫五件套，聚爆效应后自身热熔伤害 +10%）、`sonata.25.piece5`（星构寻辉之环五件套，治疗时按偏谐值累积效率每 1% 提升全队攻击 0.2%，上限 25%）。模板已计入的武器静态攻击/防御、2 件套属性不重复收录；动态目标条款随后通过 `selectedTargets` 模型补齐。
+- 合鸣 5 件套批量补充（10 条装备规则）：`sonata.2.piece5`（熔山裂谷，施放共鸣技能后热熔 +30%）、`sonata.4.piece5`（啸谷长风，变奏登场后气动 +30%）、`sonata.5.piece5`（浮星祛暗，变奏登场后衍射 +30%）、`sonata.7.piece5`（隐世回光，治疗友方后全队攻击 +15%）、`sonata.14.piece5.attack`（无惧浪涛之勇常驻攻击 +15%）与 `sonata.14.piece5.energy-250`（共鸣效率达到 250% 后全属性伤害 +30%）、`sonata.17.piece5`（愿戴荣光之旅，命中风蚀敌人后暴击 +10%、气动 +30%）、`sonata.27.piece5`（长路启航之星，添加聚爆效应或震谐·偏移后暴击 +20%、热熔 +20%）、`sonata.31.piece5`（剪心辑梦之影，偏移后全队谐度破坏增幅 +20 点）、`sonata.36.piece5`（衔梦照世之心，电磁效应或同奏后暴击 +15%、导电 +22.5%）。同套多段效果拆分独立规则避免重复；触发与覆盖率由玩家确认，模板已计入的 2 件套静态属性不重复收录。
+- 动态受益角色支持：`MechanismScope.selectedTargets` 与 `MechanismInstance.targetCharacterIds` 允许规则指定实际受益角色；新增 `setMechanismTargets` 与 `set-targets` 批量编辑、受益角色合法性/重复校验、待办缺口提示、受益角色变更后的过期审计与重新确认，以及面板受益角色勾选。服务规则查询与实例视图返回 `selectedTargets` / `targetCharacterIds`。
+- 基于动态受益角色补齐的 3 条装备规则：`weapon.21050076.team-attack`（赝作的矮星，触发聚爆/偏移的队伍角色攻击 +24%）、`sonata.8.piece5`（轻云出月，延奏后下一个登场角色攻击 +22.5%）、`sonata.28.piece5.outro-pyro`（斑驳粉饰之沫，延奏后下一个变奏登场角色热熔伤害 +25%）。受益角色由玩家明确指定并确认覆盖；切换目标后旧确认自动失效，需重新确认。
+- 合鸣 5 件套第二批（13 条装备规则）：`sonata.1.piece5`（凝夜白霜，普攻/重击后冷凝伤害每层 +10%，最多 3 层）、`sonata.3.piece5`（彻空冥雷，重击/技能后导电伤害每层 +15%，最多 2 层）、`sonata.10.piece5.cryo` 与 `sonata.10.piece5.skill`（凌冽决断之心，技能后冷凝 +22.5%；解放后共鸣技能伤害每层 +18%，最多 2 层）、`sonata.11.piece5.crit` 与 `sonata.11.piece5.spectro`（此间永驻之光，光噪效应后暴击 +20%；攻击 10 层光噪目标时衍射 +15%）、`sonata.18.piece5.team` 与 `sonata.18.piece5.self-liberation`（奔狼燎原之焰，解放后全队热熔 +15%、自身解放伤害 +20%）、`sonata.24.piece5`（逆光跃彩之约，延奏后下一个登场角色攻击 +15% 并按谐度破坏增幅每点追加 0.3%，上限 15%，动态受益角色）、`sonata.33.piece5.purge` 与 `sonata.33.piece5.frost`（羽落空尘之歌，虚湮效应后暴击 +20%/重击 +35%；霜渐效应后按每 1% 共鸣效率提升全队攻击 0.1%，上限 25%）、`sonata.37.piece5.self` 与 `sonata.37.piece5.outro`（镜影流电之瞬，电磁效应后自身导电 +10%；延奏后下一个登场角色导电 +25%，动态受益角色）。
+- 验证：`npm test` 262 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。批量候选仍留在临时目录，未入库；装备（134 武器 + 68 合鸣 + 172 声骸文本）已完成 schema 并继续批量提取，44 个剩余新原语需求待进一步区分“已有 typed damageId / 可用手动额外命中 / 真正需通用运算”。
+
 ### 10. 校验状态与循环可持续性
 
-- [ ] 依据可靠的机制资料推导状态积累、消耗、持续时间和增益覆盖，检查协奏能量、共鸣能量与技能冷却能否支持下一轮。
-- [ ] 先定位不可执行的具体步骤和缺失条件，允许玩家或 Agent 明确指定尚不能推导的状态。逐帧模拟不作为前提。
+- [x] 依据可靠的机制资料推导状态积累、消耗、持续时间和增益覆盖，检查协奏能量、共鸣能量与技能冷却能否支持下一轮。
+- [x] 先定位不可执行的具体步骤和缺失条件，允许玩家或 Agent 明确指定尚不能推导的状态。逐帧模拟不作为前提。
+- **10.1 显式状态账本（已完成第一块）**：方案新增可选 `state` 账本输入（`initialResources` 每角色初始资源、`limits` 资源上限、`assumptions` 声明）与步骤 `state`（`atSeconds`、`characterId`、`spend`/`gain`/`teamGain`、`cooldowns[{key,seconds}]`、`assumptions`）。`src/shared/combat/state.ts` 的 `evaluatePlanState` 按轮次/步骤顺序计算，步骤内顺序为消耗 → 冷却校验/启动 → 自身获得 → 全队获得；输出最终资源、冷却就绪时间/剩余秒数、轮次起止时间与带路径的诊断：资源未声明/不足、超过上限、冷却未就绪（含剩余秒数）、缺少 `atSeconds` 或前置轮次时长导致无法验证冷却，以及显式假设。结构校验已接入 `inspectCombatPlan`；批量编辑新增 `set-state-model`，`round.steps[].state` 可随步骤替换；Host 新增 `state` 查询，工具新增 `state` 动作并在 locale 中记录声明格式；编辑视图返回 `state` 报告。缺少初始资源时按未知处理（自身获得从 0 起算并给出推定，消耗则报错），不把缺失静默当 0；冷却启动或校验缺少时刻时只报“无法验证”而不伪造结论。本轮未实现：从 Nanoka 技能文本自动解析冷却/能量消耗、将机制持续时间与逐条覆盖接入时间轴、独立面板可视化；这些留给第 10 阶段后续。
+- 验证：新增 `test/combat-state.test.ts`（4 项：资源/上限/冷却跨轮推进、资源不足/未知初值/冷却冲突/缺时刻诊断、结构校验路径、编辑解析），并补 `combat-service` 的 `state` 与编辑视图测试；`npm test` 267 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。
+- **10.2 机制持续时间与步骤触发覆盖**：`MechanismDefinition.timing`（可选 `trigger`，默认取唯一 `requiresConditions`；必填正数 `durationSeconds`）与步骤 `state.triggers` 接入结构校验与候选解析；`src/shared/combat/timeline.ts` 的 `evaluateMechanismTimeline` 按轮次时长和步骤 `atSeconds` 计算每实例的触发窗口、覆盖步骤与命中 ID，缺少触发器/时刻给出 `state-timing` 推定或错误。已为基准队伍及部分合鸣/武器规则补充明确持续时间。`state` 查询与编辑视图同时返回 `timeline`；本步仍只输出覆盖报告，不改变结算时的全局确认语义，逐条按时间窗口自动计入留待后续。
+- **10.3 技能冷却/资源行提取**：新增 `src/host/combat/skill-state.ts`，从 Nanoka `skill_trees.*.skill.level` 中提取冷却时间、消耗共鸣能量、回复协奏能量行，按技能等级（模板默认 10）取值并保留来源路径。真实 3.8 缓存验证基准队：清宵（技能 20s/解放 25s/能量 125/协奏 10+20+25）、达妮娅（技能 4s/20s、解放 25s/能量 125/协奏 10+20）、莫宁（技能 5s/16s、解放 25s/能量 175/协奏 10+20）。`state` 返回同版本同语言缓存的 `profiles`，供玩家或 Agent 编写步骤 `state`；尚未自动把命中映射为步骤声明。
+- 验证：`test/combat-state.test.ts` 现有 6 项（含时间轴窗口与技能行提取），`combat-service` 覆盖 `state`/时间轴/`profiles`；`npm test` 269 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。
+- **10.4 步骤状态建议**：`suggestStepStates` 按命中所属技能树节点（`move.id` 节点键）或技能类型/名称，把 `profiles` 的冷却、消耗共鸣能量、回复协奏能量行映射为步骤 `state` 建议（`spend.energy`、`gain.concerto`、`cooldowns`），保留已有声明且不覆盖已有同名资源；同一指标匹配多个动作时给出警告并跳过，不猜测。`state` 返回 `stepStateSuggestions`；`combat-state.test.ts` 增加对应测试。
+- 验证：`test/combat-state.test.ts` 现有 7 项；`npm test` 270 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。
+- **10.5 步骤状态应用与循环评估**：`src/shared/combat/state.ts` 共享技能状态行/建议类型，并新增 `setPlanStepState` / `applyStepStateSuggestions`；`RoundOverride.state` 支持只对单轮覆盖步骤 `state`（模板步骤不改其他轮）。新增 `PlanEdit` `set-step-state`（可写或清除单轮步骤状态），`parsePlanEdits` 校验并接入 `batch`/`create`/草稿编辑。`service.state` 与编辑视图除 `report`/`timeline`/`profiles`/`stepStateSuggestions` 外返回 `suggestedState`：在副本上合并全部建议，按轮次检查协奏能量、共鸣能量和技能冷却能否支撑后续轮次，缺初始资源、缺 `atSeconds` 或未声明时刻仍明确报缺口且不保存。`test/combat-state.test.ts` 新增模板覆盖应用/清除、跨轮资源不足与冷却剩余 5 秒、覆盖状态结构校验和 `set-step-state` 解析测试；`test/combat-service.test.ts` 新增建议评估、`batch set-step-state` 落盘与编辑视图回读测试。
+- 验证：`npm test` 277 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。
+- **10.6 循环面板与隔离 Web 验收**：新增战斗计算“循环”页（`src/client/combat/state.tsx`，`cbLoop`），可填写每名角色共鸣能量/协奏能量初始值与共享上限，查看当前账本诊断、结算后资源/冷却、临时应用全部建议后的循环评估、可选步骤建议写入入口以及机制时间轴覆盖条目（含 `coveredEntryIds`/`uncoveredEntryIds`）。初始资源直接改草稿 `plan.state`；写入建议通过共享 `setPlanStepState` 改草稿，不自动保存；中英文文案同步。实际隔离 DSH Web 0.3.0-rc.2（guest 模板队清宵/莫宁/达妮娅 + 浮声一刹）验证：循环页正常渲染；填写清宵初始能量 100、协奏 50 与上限 160/100 后当前账本立即显示 `100/160`、`50/100`；保存为 v1，重载并重新打开方案后仍回读相同资源与账本；控制台无错误。隔离空缓存不含 Nanoka 技能缓存，因此建议卡片与时间轴实例未能在浏览器中填充，相关数据路径由单元测试覆盖；UI/UX 子代理审查因模型配额失败，改为自查并修正了空建议时警告不显示与输入无障碍名称重复问题。
+- 验证：最终代码后 `npm test` 277 项通过、`npm run check`、`npm run build`、改动文件 `npx biome ci` 通过；隔离预览服务与临时配置已关闭删除。
 
 ### 11. 分析养成收益
 
-- [ ] 固定其余条件，比较专武、共鸣链、技能等级、声骸主副词条及配装属性的收益，区分模板估算与个人练度结果。
-- [ ] 比较换队友或改手法时，按相同窗口解释总伤、DPS 和增益覆盖变化。条件不齐时列出差异，不给出确定排名。
+- [x] 固定其余条件，比较专武、共鸣链、技能等级、声骸主副词条及配装属性的收益，区分模板估算与个人练度结果。
+- **11.1 技能等级试算（第一块）**：`TrialSpec.skillLevels` 支持按技能类型或精确技能名临时设置该角色命中条目的冻结 `rate_lv` 等级索引（1–20 且不得超过倍率表长度），保留手工倍率与其他加成；`dps`/试算不写回方案或个人练度，非法等级和越界返回结构化错误。`trial` 结果可用于比较技能等级收益；武器/共鸣链/声骸/套装/轮次/完整方案试算已有能力继续复用。当时仍缺的多方案收益对比与换队友/改手法增益覆盖差异说明由 11.2–11.4 补齐。
+- 验证：`combat-service.test.ts` 新增技能等级试算测试；`npm test` 271 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。
+- **11.2 多方案收益对比（第二块）**：新增 `growth` 服务方法与工具动作，一次调用接受 1–16 个 `{label?, trial}` 变体（复用 chains/weapon/echoes/sonataTiers/skillLevels/statChanges/round/plan/assume 临时试算），全部在基准副本上计算、不保存不改修订；返回基线摘要、每角色练度来源（template/personal/unknown）以及每个变体的 conclusion/comparable/delta/percent/dps/windowExpected/differences；不可比时差值为 null 且不做排名。`trial` 与 `growth` 共用同一试算/对比核心，验证了技能等级、属性变体对比与基线不变性。换队友与改手法的覆盖差异由 11.3 补齐。
+- 验证：`combat-service.test.ts` 新增技能等级与多方案对比测试；11.2 阶段 `npm test` 272 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。
+- **11.3 覆盖与时间轴对比解释（第三块）**：`compareSettlements` 将结构性差异与试算后实际生效的覆盖统计分开：`checks.coverage.changes` 与换手法时的 differences 会列出已生效规则的条目数、命中数、期望伤害、覆盖轮次，以及状态模型、机制确认状态、目标角色和时间轴窗口差异；固定手法试算（装备/共鸣链/显式假设）仍判定为 `same-rotation-gain` 且 differences 为空。`service.state` 与 `editor.open` 的时间轴条目补充 `coveredEntryIds`/`uncoveredEntryIds`（按规则作用域与实例选择过滤）。新增团队替换、效果覆盖差异测试，已有单方案假设预览保持同手法收益。`service.compare` 支持比较不同队伍/手法的已保存方案；窗口或敌人不同、结算不完整时 gain 为 null 并列出差异。
+- **11.4 临时属性试算（第四块）**：`TrialSpec.statChanges` 接受 `{stat, amount}` 列表，按百分点临时加到该角色的最终属性，支持 critRate、critDmg、energyRegen、healingBonus、breakBonus、offTuneRate、各伤害类型加成与 `elementDmg:<属性>`；不改变 atk/hp/def 基础换算，不写回方案或个人练度。非法属性、负值结果返回带路径的结构化错误；`trial` 与 `growth` 共用该能力，工具层接受 statChanges 并同步中英文说明。
+- 验证：`combat-service.test.ts` 新增覆盖差异、团队替换与属性试算测试；`npm test` 275 项通过；`npm run check`、`npm run build` 通过；改动文件 `npx biome ci` 通过。
+- [x] 比较换队友或改手法时，按相同窗口解释总伤、DPS 和增益覆盖变化。条件不齐时列出差异，不给出确定排名。

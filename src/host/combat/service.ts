@@ -7,14 +7,53 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   CombatIssue,
+  CombatPlan,
+  CombatPlanState,
+  CombatReport,
+  CombatRound,
   CombatSnapshot,
+  CombatCharacter,
+  MechanismDefinition,
+  MechanismInstance,
+  MoveHitRef,
+  PlanHit,
+  PlanStep,
+  PlanStepState,
   ContributionStat,
   EnemyState,
   StatContribution,
   WeaponBuildInput,
 } from '../../shared/combat/contracts.ts';
-import type { CombatComparison, PlanEdit, RoundPatch, ServiceFailure, TrialSpec } from '../../shared/combat/service.ts';
-import { catalogMechanisms, inspectDamageParameters } from './mechanisms.ts';
+import type {
+  AssumptionEntryDelta,
+  CombatComparison,
+  GrowthComparisonRow,
+  GrowthReport,
+  GrowthRequest,
+  MechanismAssumptionInput,
+  MechanismAssumptionView,
+  MechanismCandidateView,
+  MechanismCombinationConflict,
+  MechanismCombinationPreview,
+  MechanismGainPreview,
+  MoveQuery,
+  PlanEdit,
+  PlanMechanismView,
+  RoundPatch,
+  ServiceFailure,
+  TrialSpec,
+} from '../../shared/combat/service.ts';
+import { ELEMENTS } from '../../shared/combat/units.ts';
+import {
+  catalogMechanisms,
+  findMechanismInstance,
+  inspectDamageParameters,
+  mechanismAffectedEntryIds,
+  mechanismConditionState,
+  mechanismPlanOf,
+  mechanismScopeEntryIds,
+} from './mechanisms.ts';
+import type { MechanismSettlementOptions, MechanismSettlementOverride } from './mechanisms.ts';
 import {
   addMechanism,
   addMechanismCandidate,
@@ -22,28 +61,45 @@ import {
   removeMechanism,
   reviewMechanismCandidate,
   selectMechanismEntries,
+  setMechanismCondition,
   setMechanismParameter,
+  setMechanismTargets,
 } from './mechanisms.ts';
 import type { CandidateInput } from './mechanisms.ts';
 import {
   assemblePlan,
   availableHits,
+  inspectTeam,
   personalFingerprint,
   rebuildCharacter,
   refreshPlanSkillLevels,
 } from './assemble.ts';
 import type { EditorRequest, EditorState } from '../../shared/combat/editor.ts';
-import { inspectCombatPlan } from '../../shared/combat/plan.ts';
-import type { AssembleInput } from './assemble.ts';
+import { inspectCombatPlan, planAssumptions, roundSteps } from '../../shared/combat/plan.ts';
+import type { AssembleInput, TeamInspection } from './assemble.ts';
 import { compareSettlements } from './compare.ts';
-import { rebuildWithEquipment } from './build.ts';
+import { equipmentStatUnit, rebuildWithEquipment } from './build.ts';
 import type { EchoBuildInput } from '../../shared/combat/contracts.ts';
 import { effectUnit } from '../../shared/combat/contracts.ts';
-import { replacePlanRound } from '../../shared/combat/plan.ts';
 import { openNanokaLookup } from './nanoka-read.ts';
 import type { NanokaLookup } from './nanoka-read.ts';
+import { loadMatchedMoveTree, MOVE_LIMIT, MOVE_ORPHAN_LIMIT, moveCatalogView } from './moves.ts';
+import type { MoveCatalog } from './moves.ts';
+import { templates, templateVersion } from './templates.ts';
 import { settle } from './index.ts';
+import { buildMechanismCandidates, buildPendingMechanisms, impactGaps } from './pending.ts';
+import type { PendingEstimator } from './pending.ts';
 import { createSnapshot, setConditions } from './snapshot.ts';
+import {
+  mechanismAppliesToCharacter,
+  mechanismConditionOf,
+  resolveParameterName,
+} from '../../shared/combat/mechanics.ts';
+import { applyStepStateSuggestions, evaluatePlanState, setPlanStepState } from '../../shared/combat/state.ts';
+import type { PlanStateReport, SkillStateRow, StepStateSuggestionReport } from '../../shared/combat/state.ts';
+import { evaluateMechanismTimeline } from '../../shared/combat/timeline.ts';
+import type { MechanismTimelineReport } from '../../shared/combat/timeline.ts';
+import { extractSkillStateProfile, suggestStepStates } from './skill-state.ts';
 import { combatDirectory, isPlanId, readRecord, withRoleLock, writeRecord } from './record-store.ts';
 import type { CombatRecord } from './record-store.ts';
 import type { SavedRow } from '../snapshot.ts';
@@ -86,10 +142,26 @@ export interface PlanOutline {
     templateId?: string;
     durationSeconds?: number;
     effects: string[];
-    steps: { id: string; hits: { id: string; entryId: string; hits: number; skill: string }[] }[];
+    steps: {
+      id: string;
+      label?: string;
+      hits: {
+        id: string;
+        entryId: string;
+        hits: number;
+        skill: string;
+        ownerId: number;
+        damageId?: string;
+        label?: string;
+        multiplierPercent?: number;
+        move?: MoveHitRef;
+      }[];
+    }[];
   }[];
   assumptions: { id: string; text: string }[];
-  mechanisms: { id: string; name: string; verification: string; characterId: number }[];
+  mechanisms: PlanMechanismView[];
+  /** Candidate/rejected rules with evidence, review record and blockers, when any exist. */
+  candidates?: MechanismCandidateView[];
   history: {
     revision: number;
     at: string;
@@ -98,6 +170,25 @@ export interface PlanOutline {
     windowSeconds?: number;
     rounds: string[];
   }[];
+}
+
+export interface PlanPreview {
+  plan: PlanOutline;
+  summary: CombatSummary;
+}
+
+export type CreatePlanInput = Omit<AssembleInput, 'rows' | 'nanoka' | 'capturedAt' | 'retained'> & {
+  id?: string;
+  name?: string;
+  /** Optional mechanism/condition edits applied atomically to the new snapshot before saving. */
+  edits?: unknown;
+};
+
+export interface CombatTrialResult {
+  summary: CombatSummary;
+  comparison: CombatComparison;
+  assumptions?: MechanismAssumptionView[];
+  affectedEntries?: AssumptionEntryDelta[];
 }
 
 export interface CombatSummary {
@@ -119,7 +210,7 @@ export interface CombatSummary {
   windowExpected: number | null;
   characters: { id: string; label: string; expected: number; hits: number }[];
   rounds: { id: string; label: string; expected: number; hits: number; dps: number | null }[];
-  issues: { path: string; detail: string; severity: string }[];
+  issues: { code: string; path: string; detail: string; severity: string }[];
   issueCount: number;
   gaps: { path: string; detail: string }[];
 }
@@ -148,6 +239,33 @@ export function createCombatService(options: CombatServiceOptions = {}) {
 
   function stamp(): string {
     return now().toISOString();
+  }
+
+  function skillProfiles(snapshot: CombatSnapshot) {
+    const gameData = snapshot.provenance.gameData;
+    return snapshot.characters.flatMap(character => {
+      const cached = nanoka.character(character.id);
+      if (!cached) return [];
+      if (gameData.version !== 'unversioned' && cached.version !== gameData.version) return [];
+      if (cached.lang !== gameData.lang) return [];
+      const skillLevel = character.template?.skillLevel ?? 10;
+      const profile = extractSkillStateProfile(cached.data, skillLevel);
+      return [{ characterId: character.id, skillLevel: profile.skillLevel, rows: profile.rows }];
+    });
+  }
+
+  function planStateDetails(snapshot: CombatSnapshot) {
+    const plan = snapshot.plan;
+    if (!plan) return undefined;
+    const profiles = skillProfiles(snapshot);
+    const stepStateSuggestions = suggestStepStates(plan, profiles);
+    return {
+      profiles,
+      report: evaluatePlanState(plan),
+      stepStateSuggestions,
+      suggestedState: evaluatePlanState(applyStepStateSuggestions(plan, stepStateSuggestions.suggestions)),
+      timeline: timelineWithEntryCoverage(snapshot, evaluateMechanismTimeline(plan, snapshot.mechanisms)),
+    };
   }
 
   function fail(code: ServiceFailure['code'], detail: string, path = 'plan', issues?: CombatIssue[]): ServiceFailure {
@@ -238,21 +356,18 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       ...(record.undo?.revision === record.revision ? { undoRevision: record.revision } : {}),
       team: record.baseline.characters.map(character => ({
         source: character.template ? 'template' : 'personal',
-        template: character.template,
+        ...(character.template && { template: character.template }),
         id: character.id,
         ...(character.name === undefined ? {} : { name: character.name }),
       })),
       ...(plan?.timing.windowSeconds === undefined ? {} : { windowSeconds: plan.timing.windowSeconds }),
       rounds: (plan?.rounds ?? []).map(round => roundOutline(plan, round)),
-      assumptions: plan?.assumptions ?? [],
-      mechanisms: (record.baseline.mechanisms?.instances ?? []).map(instance => ({
-        id: instance.id,
-        name:
-          record.baseline.mechanisms?.definitions.find(item => item.id === instance.definitionId)?.name ??
-          instance.definitionId,
-        verification: instance.verification,
-        characterId: instance.characterId,
-      })),
+      assumptions: plan ? planAssumptions(plan) : [],
+      mechanisms: mechanismViews(record.baseline),
+      ...(() => {
+        const candidates = buildMechanismCandidates(record.baseline);
+        return candidates.length === 0 ? {} : { candidates };
+      })(),
       history: record.history.map(item => ({
         revision: item.revision,
         at: item.at,
@@ -267,9 +382,13 @@ export function createCombatService(options: CombatServiceOptions = {}) {
   }
 
   function summarize(record: CombatRecord, role: CombatRole): CombatSummary {
-    const report = settle(record.baseline);
+    return summarizeSnapshot(record, role, settle(record.baseline));
+  }
+
+  function summarizeSnapshot(record: CombatRecord, role: CombatRole, report: ReturnType<typeof settle>): CombatSummary {
     const rotation = report.rotation;
     const issues = report.issues.slice(0, ISSUE_LIMIT).map(item => ({
+      code: item.code,
       path: item.path,
       detail: item.detail,
       severity: item.severity,
@@ -310,6 +429,65 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         .filter(item => item.code === 'build-gap' || item.code === 'missing-input' || item.code === 'condition-unmet')
         .slice(0, ISSUE_LIMIT)
         .map(item => ({ path: item.path, detail: item.detail })),
+    };
+  }
+
+  /** Shared by create and validate so a preflight uses exactly the same input checks. */
+  function buildCreatePlan(role: CombatRole, input: CreatePlanInput, id: string): Result<CombatSnapshot> {
+    const { id: _id, name: _name, edits, ...assembly } = input;
+    const assembled = assemblePlan({
+      ...assembly,
+      rows: role.rows,
+      planId: id,
+      capturedAt: role.rosterAt,
+      nanoka,
+    });
+    if (!assembled.result.ok) {
+      return {
+        ok: false,
+        code: 'missing-input',
+        issues: assembled.result.issues,
+        notices: assembled.notices.length > 0 ? assembled.notices : ['the plan could not be created'],
+      };
+    }
+    const errors = assembled.result.issues.filter(item => item.severity === 'error');
+    if (errors.length > 0) return fail('invalid', 'the plan snapshot was rejected', 'snapshot', errors);
+    let snapshot = assembled.result.snapshot;
+    if (edits !== undefined) {
+      const parsed = parsePlanEdits(edits);
+      if (!parsed.ok)
+        return fail('invalid', 'the plan edits were rejected and nothing was saved', 'edits', parsed.issues);
+      for (const [index, edit] of parsed.edits.entries()) {
+        const applied = applyEdit(snapshot, edit);
+        if (!applied.ok) {
+          return fail(
+            'invalid',
+            `edit ${index + 1} was rejected; nothing was saved`,
+            `edits[${index}]`,
+            applied.issues.map(item => ({ ...item, path: `edits[${index}].${item.path}` })),
+          );
+        }
+        snapshot = applied.snapshot;
+      }
+    }
+    return { ok: true, value: snapshot, notices: assembled.notices };
+  }
+
+  function previewRecord(role: CombatRole, snapshot: CombatSnapshot, id: string, name: string): CombatRecord {
+    return {
+      schema: 'dsh-wuwa-combat-record',
+      version: 1,
+      id,
+      name,
+      roleKey: role.roleKey,
+      roleName: role.roleName,
+      revision: 0,
+      createdAt: stamp(),
+      updatedAt: stamp(),
+      personalFingerprint: fingerprintFor(role, snapshot, true),
+      characterIds: snapshot.characters.map(item => item.id),
+      baseline: snapshot,
+      history: [],
     };
   }
 
@@ -400,6 +578,8 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       for (const spec of draft.trials) {
         if (!spec || spec.plan || spec.round) return fail('invalid', 'edit rotation through plan', 'trials');
         if (spec.weapon !== undefined || spec.echoes !== undefined) {
+          if (spec.character === undefined)
+            return fail('invalid', 'trial.character is required for equipment trials', 'trials');
           const before = asRebuild(basis, spec.character);
           if (!before.ok) return before;
           basis = before.snapshot;
@@ -412,9 +592,18 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         const input = asPlain(raw);
         if (
           !input ||
-          !['set-parameter', 'select-entries', 'add-mechanism', 'remove-mechanism', 'set-conditions'].includes(
-            String(input.op),
-          )
+          ![
+            'set-parameter',
+            'select-entries',
+            'set-targets',
+            'add-mechanism',
+            'remove-mechanism',
+            'review',
+            'set-conditions',
+            'set-state-model',
+            'set-step-state',
+            'set-condition',
+          ].includes(String(input.op))
         )
           return fail('invalid', 'invalid rule edit', 'edits');
         const parsed = parseEdit(input, `edits[${index}]`);
@@ -479,15 +668,29 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           basis === initial ? 'saved' : 'rebuild',
         );
     }
+    const allRules =
+      request.action === 'preview' ? [] : catalogMechanisms({}, snapshot.mechanisms).map(r => r.definition);
     const extra =
       request.action === 'preview'
         ? {}
         : {
             options: availableHits(snapshot, role.rows, nanoka),
-            rules: snapshot.characters.flatMap(c =>
-              catalogMechanisms({ character: c.id }, snapshot.mechanisms).map(r => r.definition),
-            ),
+            rules: snapshot.characters.flatMap(c => allRules.filter(d => mechanismAppliesToCharacter(c, d))),
           };
+    const pendingEstimator: PendingEstimator = input => {
+      const result = previewAssumptionGain(snapshot, report, [input]);
+      return result.ok ? result : { ok: false };
+    };
+    const pending = buildPendingMechanisms(snapshot, report, pendingEstimator);
+    const gainPreview =
+      request.action === 'preview' && Array.isArray(request.assume) && request.assume.length > 0
+        ? previewAssumptionGain(snapshot, report, request.assume).preview
+        : undefined;
+    const combinationPreview =
+      request.action === 'preview' && Array.isArray(request.combination) && request.combination.length > 0
+        ? previewCombinationGain(snapshot, report, request.combination).preview
+        : undefined;
+    const planState = planStateDetails(snapshot);
     return {
       ok: true,
       notices: [],
@@ -496,6 +699,19 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         snapshot,
         report,
         comparison,
+        ...(planState === undefined
+          ? {}
+          : {
+              state: planState.report,
+              timeline: planState.timeline,
+              stepStateSuggestions: planState.stepStateSuggestions,
+              suggestedState: planState.suggestedState,
+            }),
+        mechanisms: mechanismViews(snapshot),
+        pending,
+        candidates: buildMechanismCandidates(snapshot),
+        ...(gainPreview === undefined ? {} : { gainPreview }),
+        ...(combinationPreview === undefined ? {} : { combinationPreview }),
         name,
         id: record?.id,
         revision: record?.revision,
@@ -530,37 +746,177 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       return { ok: true, value: plans, notices: [] };
     },
 
+    inspect(
+      role: CombatRole,
+      input: {
+        planId?: string;
+        characters?: (string | number)[];
+        personalIds?: number[];
+        version?: string;
+        lang?: string;
+        character?: string | number;
+        skill?: string;
+      },
+    ): Result<TeamInspection & { revision?: number; personalStale?: boolean }> {
+      const { planId, characters, personalIds, version, lang } = input;
+      let snapshot: CombatSnapshot;
+      let record: CombatRecord | undefined;
+      let notices: string[] = [];
+      if (planId) {
+        if (characters || personalIds || version || lang)
+          return fail('invalid', 'planId uses the frozen team and version', 'planId');
+        const loaded = load(role, planId);
+        if (!loaded.ok) return loaded;
+        record = loaded.value;
+        snapshot = record.baseline;
+      } else {
+        if (!characters) return fail('missing-input', 'supply characters or planId', 'characters');
+        const preview = assemblePlan({ characters, personalIds, version, lang, rows: role.rows, nanoka }, true);
+        if (!preview.result.ok) return fail('missing-input', 'missing team data', 'characters', preview.result.issues);
+        snapshot = preview.result.snapshot;
+        notices = preview.notices;
+      }
+      const owner = input.character === undefined ? undefined : resolveCharacter(snapshot, input.character);
+      if (input.character !== undefined && !owner)
+        return fail('invalid', 'character is not on the team', 'query.character');
+      return {
+        ok: true,
+        notices,
+        value: {
+          ...(record && {
+            revision: record.revision,
+            personalStale: fingerprintFor(role, snapshot) !== record.personalFingerprint,
+          }),
+          ...inspectTeam(snapshot, role.rows, nanoka, owner?.id, input.skill),
+        },
+      };
+    },
+
+    moves(
+      role: CombatRole,
+      query: MoveQuery & { planId?: string; version?: string; lang?: string; compact?: boolean },
+    ): Result<MoveCatalog> {
+      let frozen: CombatSnapshot | undefined;
+      if (query.planId) {
+        const loaded = load(role, query.planId);
+        if (!loaded.ok) return loaded;
+        frozen = loaded.value.baseline;
+      }
+      const version = frozen?.provenance.gameData.version ?? query.version ?? templateVersion;
+      const lang = frozen?.provenance.gameData.lang ?? query.lang ?? 'zh';
+      if (version === 'unversioned')
+        return fail('missing-input', 'the move map needs a game-data version; pass version', 'version');
+      let characterId: number;
+      let characterName: string | undefined;
+      if (frozen) {
+        const member = resolveCharacter(frozen, query.character);
+        if (!member) return fail('not-found', 'character is not on the frozen team', 'query.character');
+        characterId = member.id;
+        characterName = member.name;
+      } else {
+        const key = String(query.character).trim();
+        if (/^\d+$/.test(key)) {
+          characterId = Number(key);
+        } else {
+          const matches = [...templates.values()].filter(item => item.name === key);
+          if (matches.length > 1) return fail('invalid', 'name is ambiguous; use the numeric id', 'query.character');
+          const found = matches[0] ?? role.rows.find(item => item.name === key);
+          if (!found) return fail('not-found', `no resonator named ${key}`, 'query.character');
+          characterId = found.id;
+        }
+        characterName = templates.get(characterId)?.name ?? role.rows.find(item => item.id === characterId)?.name;
+      }
+      const loaded = loadMatchedMoveTree(nanoka, {
+        characterId,
+        ...(characterName === undefined ? {} : { characterName }),
+        version,
+        lang,
+      });
+      if (!loaded.ok)
+        return {
+          ok: false,
+          code: loaded.code === 'missing-cache' ? 'missing-input' : 'invalid',
+          issues: loaded.issues,
+          notices: [loaded.issues[0]?.detail ?? 'the move map is unavailable'],
+        };
+      const member = frozen?.characters.find(item => item.id === characterId);
+      const value = moveCatalogView(loaded.value, {
+        gameData: { kind: 'nanoka', version, lang },
+        ...(member ? { levelFor: (skill: { type: string; name?: string }) => skillLevelFor(member, skill) } : {}),
+        ...(query.skill === undefined ? {} : { skill: query.skill }),
+        ...(query.move === undefined ? {} : { move: query.move }),
+        ...(query.includeUnresolved === undefined ? {} : { includeUnresolved: query.includeUnresolved }),
+      });
+      const notices: string[] = [];
+      if (value.truncated.moves)
+        notices.push(`the move list was truncated at ${MOVE_LIMIT} rows; narrow the query with skill or move`);
+      if (!query.compact && value.truncated.unreachable)
+        notices.push(
+          `only the first ${MOVE_ORPHAN_LIMIT} entries without a displayed row are listed; they need a manual damageId`,
+        );
+      if (value.truncated.links)
+        notices.push('move links were truncated; query a specific move or skill to see its links');
+      if (value.truncated.hints)
+        notices.push('move link hints were truncated; query a specific skill to see its unresolved text');
+      if (value.hints.length > 0)
+        notices.push(
+          'some trigger/enhancement sentences did not resolve to rows; read hints/checklist instead of guessing a move',
+        );
+      if (value.moves.length === 0) notices.push('no damage row matched the query');
+      if (member === undefined)
+        notices.push(
+          "multipliers use skill level 10 and levelBasis 'default' until a plan freezes this character's level",
+        );
+      return { ok: true, value, notices };
+    },
+
     read(role: CombatRole, planId: string): Result<PlanOutline> {
       const loaded = load(role, planId);
       if (!loaded.ok) return loaded;
       return { ok: true, value: outline(role, loaded.value), notices: [] };
     },
 
-    create(
+    state(
       role: CombatRole,
-      input: Omit<AssembleInput, 'rows' | 'nanoka' | 'capturedAt' | 'retained'> & { id?: string; name?: string },
-    ): Result<PlanOutline> {
+      planId: string,
+    ): Result<{
+      planId: string;
+      revision: number;
+      report: PlanStateReport;
+      timeline: MechanismTimelineReport;
+      profiles: { characterId: number; skillLevel: number; rows: SkillStateRow[] }[];
+      stepStateSuggestions: StepStateSuggestionReport;
+      suggestedState: PlanStateReport;
+    }> {
+      const loaded = load(role, planId);
+      if (!loaded.ok) return loaded;
+      const snapshot = loaded.value.baseline;
+      if (!snapshot.plan) return fail('missing-input', 'plan has no plan data', 'planId');
+      const details = planStateDetails(snapshot);
+      if (!details) return fail('missing-input', 'plan has no plan data', 'planId');
+      return {
+        ok: true,
+        notices: [],
+        value: {
+          planId,
+          revision: loaded.value.revision,
+          report: details.report,
+          timeline: details.timeline,
+          profiles: details.profiles,
+          stepStateSuggestions: details.stepStateSuggestions,
+          suggestedState: details.suggestedState,
+        },
+      };
+    },
+
+    create(role: CombatRole, input: CreatePlanInput): Result<PlanOutline> {
       return locked(role, () => {
         const id = input.id ?? `plan-${randomUUID().slice(0, 8)}`;
         if (!isPlanId(id)) return fail('invalid', 'plan id is invalid', 'planId');
         if (readRecord(directory, role.roleKey, id)) return fail('conflict', `plan ${id} already exists`, 'planId');
-        const assembled = assemblePlan({
-          ...input,
-          rows: role.rows,
-          planId: id,
-          capturedAt: role.rosterAt,
-          nanoka,
-        });
-        if (!assembled.result.ok) {
-          return {
-            ok: false,
-            code: 'missing-input',
-            issues: assembled.result.issues,
-            notices: assembled.notices.length > 0 ? assembled.notices : ['the plan could not be created'],
-          };
-        }
-        const errors = assembled.result.issues.filter(item => item.severity === 'error');
-        if (errors.length > 0) return fail('invalid', 'the plan snapshot was rejected', 'snapshot', errors);
+        const built = buildCreatePlan(role, input, id);
+        if (!built.ok) return built;
+        const snapshot = built.value;
         const record: CombatRecord = {
           schema: 'dsh-wuwa-combat-record',
           version: 1,
@@ -571,14 +927,34 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           revision: 1,
           createdAt: stamp(),
           updatedAt: stamp(),
-          personalFingerprint: fingerprintFor(role, assembled.result.snapshot, true),
-          characterIds: assembled.characterIds,
-          baseline: assembled.result.snapshot,
+          personalFingerprint: fingerprintFor(role, snapshot, true),
+          characterIds: snapshot.characters.map(item => item.id),
+          baseline: snapshot,
           history: [],
         };
         writeRecord(directory, record);
-        return { ok: true, value: outline(role, record), notices: assembled.notices };
+        return { ok: true, value: outline(role, record), notices: built.notices };
       });
+    },
+
+    /** Non-persistent preflight with the same validation path as create; never writes a record. */
+    validate(role: CombatRole, input: CreatePlanInput): Result<PlanPreview> {
+      const id = input.id ?? `plan-${randomUUID().slice(0, 8)}`;
+      if (!isPlanId(id)) return fail('invalid', 'plan id is invalid', 'planId');
+      if (readRecord(directory, role.roleKey, id)) return fail('conflict', `plan ${id} already exists`, 'planId');
+      const built = buildCreatePlan(role, input, id);
+      if (!built.ok) return built;
+      const snapshot = built.value;
+      const report = settle(snapshot);
+      const record = previewRecord(role, snapshot, id, input.name?.trim() || id);
+      return {
+        ok: true,
+        value: {
+          plan: outline(role, record),
+          summary: summarizeSnapshot(record, role, report),
+        },
+        notices: [...built.notices, 'validation only: no plan was saved'],
+      };
     },
 
     saveAs(role: CombatRole, planId: string, newId: string, name?: string): Result<PlanOutline> {
@@ -634,8 +1010,8 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           hits: entry.hits,
           formula: entry.formula,
           baseStat: entry.baseStat,
-          baseValue: entry.baseValue,
-          multiplierPercent: entry.multiplierPercent,
+          baseValue: entry.baseValue ?? null,
+          multiplierPercent: entry.multiplierPercent ?? null,
           zones: entry.zones ?? null,
           perHit: entry.perHit ?? null,
           total: entry.total ?? null,
@@ -678,16 +1054,37 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     ): Result<Record<string, unknown>> {
       const plan = query.planId ? load(role, query.planId) : undefined;
       if (plan && !plan.ok) return plan;
-      const mechanismPlan = plan?.ok ? plan.value.baseline.mechanisms : undefined;
-      const found = catalogMechanisms(
-        {
-          ...(query.character === undefined ? {} : { character: query.character }),
-          ...(query.skill === undefined ? {} : { skill: query.skill }),
-          ...(query.mechanism === undefined ? {} : { mechanism: query.mechanism }),
-          ...(query.alias === undefined ? {} : { alias: query.alias }),
-          ...(query.includeCandidates === undefined ? {} : { includeCandidates: query.includeCandidates }),
-        },
-        mechanismPlan,
+      const baseline = plan?.ok ? plan.value.baseline : undefined;
+      const mechanismPlan = baseline?.mechanisms;
+      const baseQuery = {
+        ...(query.skill === undefined ? {} : { skill: query.skill }),
+        ...(query.mechanism === undefined ? {} : { mechanism: query.mechanism }),
+        ...(query.alias === undefined ? {} : { alias: query.alias }),
+        ...(query.includeCandidates === undefined ? {} : { includeCandidates: query.includeCandidates }),
+      };
+      let targetCharacter: CombatCharacter | undefined;
+      if (baseline && query.character !== undefined) {
+        const key = query.character;
+        if (typeof key === 'number') targetCharacter = baseline.characters.find(c => c.id === key);
+        else {
+          const text = key.trim();
+          targetCharacter = /^\d+$/.test(text)
+            ? baseline.characters.find(c => c.id === Number(text))
+            : baseline.characters.find(c => c.name === text || templates.get(c.id)?.name === text);
+        }
+      }
+      const found = (
+        targetCharacter
+          ? catalogMechanisms(baseQuery, mechanismPlan).filter(item =>
+              mechanismAppliesToCharacter(targetCharacter, item.definition),
+            )
+          : catalogMechanisms(
+              {
+                ...baseQuery,
+                ...(query.character === undefined ? {} : { character: query.character }),
+              },
+              mechanismPlan,
+            )
       ).slice(0, 20);
       return {
         ok: true,
@@ -700,6 +1097,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
             aliases: item.definition.aliases,
             verification: item.definition.verification,
             characterIds: item.definition.characterIds,
+            ...(item.definition.equipment === undefined ? {} : { equipment: item.definition.equipment }),
             inPlan: item.inPlan,
             instantiated: item.instantiated,
             parameters: item.parameters.map(spec => ({
@@ -712,17 +1110,42 @@ export function createCombatService(options: CombatServiceOptions = {}) {
               source: spec.source,
               default: spec.default,
             })),
+            ...(item.definition.scope.selectedTargets ? { selectedTargets: true } : {}),
+            ...(item.definition.entrySelection && {
+              entrySelection: item.definition.entrySelection,
+              damageIds: item.definition.scope.damageIds ?? [],
+            }),
             quote: item.definition.evidence.quote.slice(0, 240),
           })),
-          instances: (mechanismPlan?.instances ?? []).slice(0, 40).map(instance => ({
-            id: instance.id,
-            definitionId: instance.definitionId,
-            version: instance.definitionVersion,
-            verification: instance.verification,
-            characterId: instance.characterId,
-            enabled: instance.enabled,
-            parameters: instance.parameters,
-          })),
+          instances: (mechanismPlan?.instances ?? []).slice(0, 40).map(instance => {
+            const definition = mechanismPlan?.definitions.find(
+              item => item.id === instance.definitionId && item.version === instance.definitionVersion,
+            );
+            const state =
+              baseline && definition
+                ? mechanismConditionState(baseline, instance, definition)
+                : {
+                    condition: mechanismConditionOf(instance),
+                    active: false,
+                    needsReconfirmation: false,
+                  };
+            return {
+              id: instance.id,
+              definitionId: instance.definitionId,
+              version: instance.definitionVersion,
+              verification: instance.verification,
+              characterId: instance.characterId,
+              enabled: instance.enabled,
+              parameters: instance.parameters,
+              selectedEntryIds: instance.selectedEntryIds ?? [],
+              ...(instance.targetCharacterIds === undefined
+                ? {}
+                : { targetCharacterIds: [...instance.targetCharacterIds] }),
+              condition: state.condition,
+              active: state.active,
+              needsReconfirmation: state.needsReconfirmation,
+            };
+          }),
         },
       };
     },
@@ -800,6 +1223,56 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         const loaded = load(role, planId);
         if (!loaded.ok) return loaded;
         if (loaded.value.revision !== revision) return stale(revision, loaded.value.revision);
+        const issues: CombatIssue[] = [];
+        const version = loaded.value.baseline.provenance.gameData.version;
+        const lang = loaded.value.baseline.provenance.gameData.lang;
+        if (version !== 'unversioned' && input.nanoka.version !== version) {
+          issues.push(
+            issue(
+              'mechanism-evidence',
+              'candidate.nanoka.version',
+              `candidate Nanoka version ${input.nanoka.version} does not match the plan's frozen data version ${version}`,
+            ),
+          );
+        }
+        if (input.nanoka.lang !== lang) {
+          issues.push(
+            issue(
+              'mechanism-evidence',
+              'candidate.nanoka.lang',
+              `candidate Nanoka language ${input.nanoka.lang} does not match the plan's frozen language ${lang}`,
+            ),
+          );
+        }
+        if (!loaded.value.baseline.characters.some(character => character.id === characterId)) {
+          issues.push(
+            issue(
+              'unknown-reference',
+              'candidate.declaration.characterIds',
+              `character ${characterId} is not on the frozen team; candidates in this plan must belong to a team member`,
+            ),
+          );
+        }
+        const notices: string[] = [];
+        const cached = nanoka.character(characterId);
+        if (cached && cached.version === input.nanoka.version && cached.lang === input.nanoka.lang) {
+          const known = damageIdsInDetail(cached.data);
+          for (const damageId of input.nanoka.damageIds ?? []) {
+            if (known.has(damageId)) continue;
+            issues.push(
+              issue(
+                'mechanism-evidence',
+                'candidate.nanoka.damageIds',
+                `damage id ${damageId} is not declared by Nanoka ${cached.version}/${cached.lang} character ${characterId}`,
+              ),
+            );
+          }
+        } else {
+          notices.push(
+            `the exact Nanoka ${input.nanoka.version}/${input.nanoka.lang} character ${characterId} detail is not cached; damage ids were not checked against the local cache`,
+          );
+        }
+        if (issues.length > 0) return fail('invalid', issues[0].detail, 'candidate', issues);
         const added = addMechanismCandidate(loaded.value.baseline, { definition: created.definition, characterId });
         if (!added.ok) return fail('invalid', 'the candidate was not added', 'candidate', added.issues);
         const frozen = freeze(added.snapshot);
@@ -809,7 +1282,11 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         return {
           ok: true,
           value: summarize(saved.value, role),
-          notices: [...saved.notices, 'candidate rules do not change damage until they are reviewed'],
+          notices: [
+            ...saved.notices,
+            ...notices,
+            'candidate rules do not change damage until they are reviewed; read the plan to see verification=candidate, condition=unknown and active=false',
+          ],
         };
       });
     },
@@ -847,36 +1324,138 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       });
     },
 
-    trial(
-      role: CombatRole,
-      planId: string,
-      spec: TrialSpec,
-    ): Result<{ summary: CombatSummary; comparison: CombatComparison }> {
+    trial(role: CombatRole, planId: string, spec: TrialSpec): Result<CombatTrialResult> {
       const loaded = load(role, planId);
       if (!loaded.ok) return loaded;
-      const alternative = applyTrial(loaded.value.baseline, spec);
-      if (!alternative.ok) return alternative;
-      const equipment = spec.weapon !== undefined || spec.echoes !== undefined;
-      const basisSnapshot = equipment
-        ? asRebuild(loaded.value.baseline, spec.character)
-        : { ok: true as const, snapshot: loaded.value.baseline };
-      if (!basisSnapshot.ok) return basisSnapshot;
-      const comparison = compareSettlements(
-        { snapshot: basisSnapshot.snapshot, report: settle(basisSnapshot.snapshot) },
-        { snapshot: alternative.snapshot, report: settle(alternative.snapshot) },
-        equipment ? 'rebuild' : 'saved',
-      );
-      const summary = summarize({ ...loaded.value, baseline: alternative.snapshot }, role);
+      const evaluated = runTrialComparison(loaded.value.baseline, spec);
+      if (!evaluated.ok) return evaluated;
+      const { comparison, withoutAssumptions, withAssumptions, preparedAssumptions, equipment } = evaluated.value;
+      const summary = summarizeSnapshot(loaded.value, role, withAssumptions);
       const notices = ['this trial was not saved and did not change the baseline or the personal build'];
+      let assumptions: MechanismAssumptionView[] | undefined;
+      let affectedEntries: AssumptionEntryDelta[] | undefined;
+      if (preparedAssumptions?.ok) {
+        affectedEntries = assumptionDeltas(withoutAssumptions, withAssumptions);
+        const changed = new Set(affectedEntries.map(item => item.entryId));
+        assumptions = preparedAssumptions.views.map(view => ({
+          ...view,
+          affectedEntries:
+            affectedEntries
+              ?.filter(item => view.scopeEntryIds === undefined || view.scopeEntryIds.includes(item.entryId))
+              .map(item => item.entryId) ?? [],
+        }));
+        notices.push(
+          'explicit assumption trial only: the condition remains unconfirmed in the saved plan; confirmation state, revision and personal build are unchanged',
+        );
+        if (preparedAssumptions.options?.assumeActive && changed.size === 0)
+          notices.push('the assumed condition changed no settled entry');
+      }
       if (spec.chains !== undefined)
         notices.push(
           'a chain trial changes only the chain count rules read; it does not remove bonuses already in the panel',
+        );
+      if (spec.skillLevels !== undefined && spec.skillLevels.length > 0)
+        notices.push(
+          'a skill-level trial shifts only frozen rate_lv indices for matching hits; manual multipliers and other bonuses are unchanged',
+        );
+      if (spec.statChanges !== undefined && spec.statChanges.length > 0)
+        notices.push(
+          'a stat-change trial adds declared final-stat percentage deltas only in the temporary snapshot; atk/hp/def base conversion is unchanged',
         );
       if (equipment)
         notices.push(
           'equipment gain compares two rebuilds of the frozen base, not the personal panel against a rebuild',
         );
-      return { ok: true, value: { summary, comparison }, notices };
+      if (spec.weapon !== undefined) {
+        if (spec.weapon === null) {
+          notices.push('the trial removed the weapon; its white attack and passive are no longer counted');
+        } else if (spec.weapon.passive?.status === 'applied') {
+          notices.push(
+            `weapon passive counted as static contributions (${spec.weapon.passive.contributions?.length ?? 0}); only always-on clauses belong in applied, while triggered/timed/stacked clauses are excluded`,
+          );
+        } else if (spec.weapon.passive?.status === 'conditional-only') {
+          notices.push(
+            'weapon passive is conditional-only and is excluded from this static rebuild trial; only weapon white attack and secondary stats are compared',
+          );
+        } else if (spec.weapon.passive?.status === 'no-effect') {
+          notices.push('weapon passive declared no static effect and contributes nothing to this trial');
+        }
+      }
+      return {
+        ok: true,
+        value: {
+          summary,
+          comparison,
+          ...(assumptions === undefined ? {} : { assumptions }),
+          ...(affectedEntries === undefined ? {} : { affectedEntries }),
+        },
+        notices,
+      };
+    },
+
+    growth(role: CombatRole, planId: string, request: GrowthRequest): Result<GrowthReport> {
+      const loaded = load(role, planId);
+      if (!loaded.ok) return loaded;
+      if (!request || !Array.isArray(request.variants) || request.variants.length < 1 || request.variants.length > 16) {
+        return failure('invalid', 'variants must contain 1 to 16 trial entries', 'variants');
+      }
+      const snapshot = loaded.value.baseline;
+      const baselineReport = settle(snapshot);
+      const baselineRotation = baselineReport.rotation;
+      const variants: GrowthComparisonRow[] = [];
+      for (const [index, variant] of request.variants.entries()) {
+        if (!variant || typeof variant !== 'object' || !variant.trial || typeof variant.trial !== 'object') {
+          return failure('invalid', 'each variant needs a trial object', `variants[${index}]`);
+        }
+        const evaluated = runTrialComparison(snapshot, variant.trial);
+        if (!evaluated.ok) {
+          return failure(
+            evaluated.code,
+            `variant ${index + 1} was rejected: ${evaluated.notices[0] ?? 'invalid trial'}`,
+            `variants[${index}].trial`,
+            evaluated.issues,
+          );
+        }
+        const comparison = evaluated.value.comparison;
+        const baseline = comparison.baseline.expected;
+        const alternative = comparison.alternative.expected;
+        const delta = comparison.gain?.expected ?? (comparison.comparable ? alternative - baseline : null);
+        variants.push({
+          label:
+            typeof variant.label === 'string' && variant.label.trim() !== ''
+              ? variant.label.trim()
+              : `variant ${index + 1}`,
+          conclusion: comparison.conclusion,
+          comparable: comparison.comparable,
+          ...(comparison.reason === undefined ? {} : { reason: comparison.reason }),
+          baseline,
+          alternative,
+          delta,
+          percent: delta === null || baseline === 0 ? null : (delta / baseline) * 100,
+          dps: comparison.alternative.dps,
+          windowExpected: comparison.alternative.windowExpected,
+          differences: comparison.differences.length,
+        });
+      }
+      return {
+        ok: true,
+        notices: ['growth variants are temporary trials; nothing was saved and the baseline is unchanged'],
+        value: {
+          planId: loaded.value.id,
+          revision: loaded.value.revision,
+          baseline: {
+            expected: baselineReport.totals.expected,
+            dps: baselineRotation?.dps ?? null,
+            windowExpected: baselineRotation?.included?.expected ?? null,
+            completeness: baselineReport.completeness,
+          },
+          characters: snapshot.characters.map(character => ({
+            characterId: character.id,
+            source: character.personalBuild ? 'personal' : character.template ? 'template' : 'unknown',
+          })),
+          variants,
+        },
+      };
     },
 
     compare(role: CombatRole, planId: string, otherPlanId: string): Result<CombatComparison> {
@@ -991,6 +1570,40 @@ export function roleKeyFor(parts: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
+/** Effective mechanism condition state for read/add/editor views. */
+function mechanismViews(snapshot: CombatSnapshot): PlanMechanismView[] {
+  const plan = snapshot.mechanisms;
+  return (plan?.instances ?? []).map(instance => {
+    const definition = plan?.definitions.find(
+      item => item.id === instance.definitionId && item.version === instance.definitionVersion,
+    );
+    const state = definition
+      ? mechanismConditionState(snapshot, instance, definition)
+      : {
+          condition: mechanismConditionOf(instance),
+          active: false,
+          needsReconfirmation: false,
+          changes: [],
+        };
+    return {
+      id: instance.id,
+      definitionId: instance.definitionId,
+      definitionVersion: instance.definitionVersion,
+      name: definition?.name ?? instance.definitionId,
+      verification: instance.verification,
+      characterId: instance.characterId,
+      enabled: instance.enabled !== false,
+      parameters: instance.parameters,
+      selectedEntryIds: instance.selectedEntryIds ?? [],
+      ...(instance.targetCharacterIds === undefined ? {} : { targetCharacterIds: [...instance.targetCharacterIds] }),
+      condition: state.condition,
+      active: state.active,
+      needsReconfirmation: state.needsReconfirmation,
+      changes: state.changes,
+    };
+  });
+}
+
 function freeze(
   snapshot: CombatSnapshot,
 ): { ok: true; snapshot: CombatSnapshot } | { ok: false; issues: CombatIssue[] } {
@@ -1017,15 +1630,26 @@ function applyEdit(
     const plan = snapshot.plan;
     if (!plan) return { ok: false, issues: [issue('missing-input', 'plan', 'the snapshot has no plan')] };
     const { op: _op, roundId, ...patch } = edit;
-    const round = plan.rounds.find(item => item.id === roundId);
-    if (!round) return { ok: false, issues: [issue('unknown-reference', `rounds.${roundId}`, 'round was not found')] };
-    const nextRound = { ...structuredClone(round), ...clonePatch(patch) };
+    const next = structuredClone(plan);
+    const nextRound = next.rounds.find(item => item.id === roundId);
+    if (!nextRound)
+      return { ok: false, issues: [issue('unknown-reference', `rounds.${roundId}`, 'round was not found')] };
+    Object.assign(nextRound, clonePatch(patch));
     if (patch.steps) {
       nextRound.steps = structuredClone(patch.steps);
       delete nextRound.templateId;
       delete nextRound.overrides;
     }
-    return freeze({ ...snapshot, plan: replacePlanRound(plan, roundId, nextRound) });
+    if (patch.hitCounts !== undefined) {
+      if (patch.steps || patch.extraSteps)
+        return {
+          ok: false,
+          issues: [issue('invalid-value', 'hitCounts', 'cannot replace steps and edit counts together')],
+        };
+      const problem = updateHitCounts(next, nextRound, patch.hitCounts);
+      if (problem) return { ok: false, issues: [problem] };
+    }
+    return freeze({ ...snapshot, plan: next });
   }
   if (edit.op === 'set-parameter') {
     const edited = setMechanismParameter(snapshot, edit);
@@ -1033,6 +1657,17 @@ function applyEdit(
   }
   if (edit.op === 'select-entries') {
     const edited = selectMechanismEntries(snapshot, { instanceId: edit.instanceId, entryIds: edit.entryIds });
+    return edited.ok ? freeze(edited.snapshot) : { ok: false, issues: edited.issues };
+  }
+  if (edit.op === 'set-targets') {
+    const edited = setMechanismTargets(snapshot, {
+      instanceId: edit.instanceId,
+      targetCharacterIds: edit.targetCharacterIds,
+    });
+    return edited.ok ? freeze(edited.snapshot) : { ok: false, issues: edited.issues };
+  }
+  if (edit.op === 'set-condition') {
+    const edited = setMechanismCondition(snapshot, edit);
     return edited.ok ? freeze(edited.snapshot) : { ok: false, issues: edited.issues };
   }
   if (edit.op === 'add-mechanism') {
@@ -1055,6 +1690,24 @@ function applyEdit(
     const edited = setConditions(snapshot, edit.conditions);
     return edited.ok ? freeze(edited.snapshot) : { ok: false, issues: edited.issues };
   }
+  if (edit.op === 'set-state-model') {
+    if (!snapshot.plan) return { ok: false, issues: [issue('missing-input', 'plan', 'the snapshot has no plan')] };
+    const next = structuredClone(snapshot.plan);
+    if (edit.state === null) delete next.state;
+    else next.state = structuredClone(edit.state);
+    return freeze({ ...snapshot, plan: next });
+  }
+  if (edit.op === 'set-step-state') {
+    if (!snapshot.plan) return { ok: false, issues: [issue('missing-input', 'plan', 'the snapshot has no plan')] };
+    const changed = setPlanStepState(snapshot.plan, edit.roundId, edit.stepId, edit.state);
+    if (!changed.ok) {
+      return {
+        ok: false,
+        issues: [issue('unknown-reference', `rounds.${edit.roundId}.steps.${edit.stepId}`, changed.detail)],
+      };
+    }
+    return freeze({ ...snapshot, plan: changed.plan });
+  }
   if (edit.op === 'set-timing') {
     const plan = snapshot.plan;
     if (!plan) return { ok: false, issues: [issue('missing-input', 'plan', 'the snapshot has no plan')] };
@@ -1073,6 +1726,49 @@ function applyEdit(
   return { ok: false, issues: [issue('invalid-value', 'op', 'unknown edit')] };
 }
 
+function updateHitCounts(plan: CombatPlan, round: CombatRound, counts: Record<string, number>) {
+  if (!asPlain(counts) || !Object.keys(counts).length)
+    return issue('invalid-value', 'hitCounts', 'supply hit IDs and positive integer counts');
+  const pending = new Map(Object.entries(counts));
+  for (const [id, count] of pending) {
+    if (!Number.isSafeInteger(count) || count < 1)
+      return issue('invalid-value', `hitCounts.${id}`, 'expected a positive integer');
+  }
+  function update(hit: PlanHit) {
+    const count = pending.get(hit.id);
+    if (count === undefined) return;
+    hit.hits = count;
+    pending.delete(hit.id);
+  }
+  if (plan.mode === 'summary') {
+    for (const line of plan.summary ?? []) if (line.roundId === round.id) update(line.hit);
+  } else {
+    const template = plan.templates.find(t => t.id === round.templateId);
+    for (const step of roundSteps(round, template)) {
+      if (!step.hits.some(hit => pending.has(hit.id))) continue;
+      let hits = step.hits;
+      if (template?.steps.some(source => source.id === step.id)) {
+        round.overrides ??= [];
+        let override = round.overrides.find(item => item.stepId === step.id);
+        if (!override) {
+          override = { stepId: step.id };
+          round.overrides.push(override);
+        }
+        override.hits ??= structuredClone(hits);
+        hits = override.hits;
+      }
+      hits.forEach(update);
+    }
+  }
+  if (pending.size)
+    return issue(
+      'unknown-reference',
+      `hitCounts.${pending.keys().next().value}`,
+      `use the local hit id from read for ${round.id}`,
+    );
+  return undefined;
+}
+
 function clonePatch(patch: RoundPatch): RoundPatch {
   const next: RoundPatch = {};
   if (patch.label !== undefined) next.label = patch.label;
@@ -1083,15 +1779,706 @@ function clonePatch(patch: RoundPatch): RoundPatch {
   return next;
 }
 
+type TrialAssumptionsResult =
+  | { ok: true; options: MechanismSettlementOptions; views: MechanismAssumptionView[] }
+  | ServiceFailure;
+
+/** Validate unconfirmed-condition assumptions on a scratch copy; never mutates the saved snapshot. */
+function prepareTrialAssumptions(snapshot: CombatSnapshot, inputs: MechanismAssumptionInput[]): TrialAssumptionsResult {
+  if (!Array.isArray(inputs)) return failure('invalid', 'assume must be an array', 'trial.assume');
+  const base = structuredClone(snapshot);
+  let scratch = structuredClone(snapshot);
+  const active = new Set<string>();
+  const views: MechanismAssumptionView[] = [];
+  for (const [index, raw] of inputs.entries()) {
+    const at = `trial.assume[${index}]`;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return failure('invalid', 'each assumption must be an object', at);
+    }
+    if (typeof raw.mechanism !== 'string' || raw.mechanism.trim() === '') {
+      return failure('invalid', 'mechanism is required for an assumption', `${at}.mechanism`);
+    }
+    if (typeof raw.statement !== 'string' || raw.statement.trim() === '') {
+      return failure('invalid', 'statement is required so the assumed condition is explicit', `${at}.statement`);
+    }
+    if (raw.character !== undefined && typeof raw.character !== 'string' && typeof raw.character !== 'number') {
+      return failure('invalid', 'character must be a name or numeric id', `${at}.character`);
+    }
+    const found = findMechanismInstance(scratch, {
+      mechanism: raw.mechanism,
+      ...(raw.character === undefined ? {} : { character: raw.character }),
+    });
+    if (!found.ok) {
+      const first = found.issues[0];
+      return failure(
+        first?.code === 'mechanism-conflict' ? 'conflict' : 'invalid',
+        first?.detail ?? 'no mechanism matched the assumption',
+        `${at}.mechanism`,
+        found.issues.map(item => ({ ...item, path: `${at}.mechanism` })),
+      );
+    }
+    const { instance, definition } = found;
+    if (instance.enabled === false) {
+      return failure('invalid', `${definition.name} 已停用，不能试算生效`, at);
+    }
+    if (
+      definition.verification !== 'verified' ||
+      instance.verification !== 'verified' ||
+      definition.unsupported !== undefined
+    ) {
+      const detail =
+        definition.unsupported?.reason ?? `${definition.name} 尚未通过规则复核；未审核规则不能借假设试算生效`;
+      return failure('invalid', detail, at, [
+        {
+          code: definition.unsupported ? 'mechanism-unsupported' : 'mechanism-candidate',
+          severity: 'error',
+          path: at,
+          detail,
+        },
+      ]);
+    }
+    const savedInstance = mechanismPlanOf(base).instances.find(item => item.id === instance.id) ?? instance;
+    if (raw.parameters !== undefined) {
+      if (!raw.parameters || typeof raw.parameters !== 'object' || Array.isArray(raw.parameters)) {
+        return failure('invalid', 'parameters must be an object of parameter names to numbers', `${at}.parameters`);
+      }
+      for (const [key, value] of Object.entries(raw.parameters)) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+          return failure('invalid', `${key} must be a finite number`, `${at}.parameters.${key}`);
+        }
+        const edited = setMechanismParameter(scratch, {
+          character: instance.characterId,
+          mechanism: definition.id,
+          parameter: key,
+          value,
+        });
+        if (!edited.ok) {
+          return failure(
+            'invalid',
+            edited.issues[0]?.detail ?? `${key} was rejected`,
+            `${at}.parameters.${key}`,
+            edited.issues.map(item => ({ ...item, path: `${at}.parameters.${key}` })),
+          );
+        }
+        scratch = edited.snapshot;
+      }
+    }
+    if (raw.selectedEntryIds !== undefined) {
+      if (!Array.isArray(raw.selectedEntryIds) || raw.selectedEntryIds.some(item => typeof item !== 'string')) {
+        return failure('invalid', 'selectedEntryIds must be a string array', `${at}.selectedEntryIds`);
+      }
+      const selected = selectMechanismEntries(scratch, {
+        instanceId: instance.id,
+        entryIds: [...raw.selectedEntryIds],
+      });
+      if (!selected.ok) {
+        return failure(
+          'invalid',
+          selected.issues[0]?.detail ?? 'entry selection was rejected',
+          `${at}.selectedEntryIds`,
+          selected.issues.map(item => ({ ...item, path: `${at}.selectedEntryIds` })),
+        );
+      }
+      scratch = selected.snapshot;
+    }
+    const effective = mechanismPlanOf(scratch).instances.find(item => item.id === instance.id) ?? instance;
+    active.add(instance.id);
+    views.push({
+      instanceId: instance.id,
+      definitionId: definition.id,
+      definitionVersion: definition.version,
+      name: definition.name,
+      characterId: instance.characterId,
+      savedCondition: mechanismConditionOf(savedInstance),
+      statement: raw.statement.trim(),
+      parameters: { ...effective.parameters },
+      selectedEntryIds: [...(effective.selectedEntryIds ?? [])],
+      scopeEntryIds: mechanismAffectedEntryIds(scratch, effective, definition),
+      affectedEntries: [],
+    });
+  }
+  const basePlan = mechanismPlanOf(base);
+  const scratchPlan = mechanismPlanOf(scratch);
+  for (const view of views) {
+    const effective = scratchPlan.instances.find(item => item.id === view.instanceId);
+    if (!effective) continue;
+    view.parameters = { ...effective.parameters };
+    view.selectedEntryIds = [...(effective.selectedEntryIds ?? [])];
+  }
+  const overrides = new Map<string, MechanismSettlementOverride>();
+  for (const instance of scratchPlan.instances) {
+    const before = basePlan.instances.find(item => item.id === instance.id);
+    if (!before) continue;
+    const parametersChanged = JSON.stringify(before.parameters) !== JSON.stringify(instance.parameters);
+    const selectionChanged =
+      JSON.stringify(before.selectedEntryIds ?? []) !== JSON.stringify(instance.selectedEntryIds ?? []);
+    if (!parametersChanged && !selectionChanged) continue;
+    overrides.set(instance.id, {
+      ...(parametersChanged ? { parameters: { ...instance.parameters } } : {}),
+      ...(selectionChanged ? { selectedEntryIds: [...(instance.selectedEntryIds ?? [])] } : {}),
+    });
+  }
+  return {
+    ok: true,
+    options: { assumeActive: active, ...(overrides.size === 0 ? {} : { overrides }) },
+    views,
+  };
+}
+
+interface AssumptionSetEvaluation {
+  ok: boolean;
+  views: MechanismAssumptionView[];
+  trialReport: CombatReport;
+  comparison: CombatComparison;
+  affectedEntries: AssumptionEntryDelta[];
+  gaps: MechanismGainPreview['gaps'];
+  comparable: boolean;
+  reason?: string;
+}
+
+/** Settle and compare one validated assumption set through the same path as `trial.assume`. */
+function evaluateAssumptionSet(
+  snapshot: CombatSnapshot,
+  baselineReport: CombatReport,
+  inputs: MechanismAssumptionInput[],
+): AssumptionSetEvaluation {
+  const prepared = prepareTrialAssumptions(snapshot, inputs);
+  if (!prepared.ok) {
+    const comparison = compareSettlements(
+      { snapshot, report: baselineReport },
+      { snapshot, report: baselineReport },
+      'saved',
+    );
+    return {
+      ok: false,
+      views: [],
+      trialReport: baselineReport,
+      comparison,
+      affectedEntries: [],
+      gaps: impactGaps(prepared.issues),
+      comparable: false,
+      reason: 'assumption-rejected',
+    };
+  }
+  const trialReport = settle(snapshot, prepared.options);
+  const comparison = compareSettlements(
+    { snapshot, report: baselineReport },
+    { snapshot, report: trialReport },
+    'saved',
+  );
+  const affectedEntries = assumptionDeltas(baselineReport, trialReport);
+  const plan = mechanismPlanOf(snapshot);
+  const indices = new Set(
+    prepared.views
+      .map(view => plan.instances.findIndex(item => item.id === view.instanceId))
+      .filter(index => index >= 0),
+  );
+  const relevant = new Set([
+    'mechanism-condition',
+    'mechanism-entry-selection',
+    'mechanism-range',
+    'mechanism-unsupported',
+    'mechanism-candidate',
+    'mechanism-chain',
+    'mechanism-conflict',
+    'condition-unmet',
+    'missing-input',
+    'build-gap',
+    'plan-window',
+    'plan-duration',
+  ]);
+  const issues = [
+    ...baselineReport.issues.filter(item => item.severity === 'error'),
+    ...trialReport.issues.filter(item => {
+      if (item.severity === 'error') return true;
+      if (!relevant.has(item.code)) return false;
+      if (
+        [...indices].some(
+          index =>
+            item.path.includes(`mechanisms.instances[${index}]`) || item.path.includes(`mechanisms.instances.${index}`),
+        )
+      )
+        return true;
+      return prepared.views.some(view => item.detail.includes(view.name));
+    }),
+  ];
+  const gaps = impactGaps(issues);
+  const incomplete = gaps.some(gap =>
+    [
+      'mechanism-entry-selection',
+      'mechanism-range',
+      'mechanism-candidate',
+      'mechanism-unsupported',
+      'mechanism-chain',
+      'mechanism-conflict',
+      'condition-unmet',
+    ].includes(gap.code),
+  );
+  const comparable = comparison.comparable && !incomplete;
+  const reason = comparable ? comparison.reason : incomplete ? 'assumption-incomplete' : comparison.reason;
+  return {
+    ok: true,
+    views: prepared.views,
+    trialReport,
+    comparison,
+    affectedEntries,
+    gaps,
+    comparable,
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+/**
+ * Compute one unsaved single-item assumption preview on top of the draft baseline. Uses the same
+ * validation and delta path as `trial.assume`; failures stay in the preview gaps instead of writing.
+ */
+function previewAssumptionGain(
+  snapshot: CombatSnapshot,
+  baselineReport: CombatReport,
+  raw: unknown,
+): { ok: true; preview: MechanismGainPreview } | { ok: false; preview: MechanismGainPreview } {
+  const inputs = Array.isArray(raw) ? (raw as MechanismAssumptionInput[]) : [];
+  const first = inputs[0];
+  let instance: MechanismInstance | undefined;
+  let definition: MechanismDefinition | undefined;
+  if (first && typeof first === 'object' && typeof first.mechanism === 'string') {
+    const found = findMechanismInstance(snapshot, {
+      mechanism: first.mechanism,
+      ...(first.character === undefined ? {} : { character: first.character }),
+    });
+    if (found.ok) {
+      instance = found.instance;
+      definition = found.definition;
+    }
+  }
+  const meta = {
+    instanceId: instance?.id ?? (first && typeof first.mechanism === 'string' ? first.mechanism : ''),
+    definitionId: definition?.id ?? '',
+    definitionVersion: definition?.version ?? '',
+    name: definition?.name ?? (first && typeof first.mechanism === 'string' ? first.mechanism : ''),
+    characterId: instance?.characterId ?? 0,
+    savedCondition: instance ? mechanismConditionOf(instance) : { status: 'unknown' as const },
+    statement: first && typeof first.statement === 'string' ? first.statement : '',
+    parameters: first?.parameters && typeof first.parameters === 'object' ? { ...first.parameters } : {},
+    selectedEntryIds: first && Array.isArray(first.selectedEntryIds) ? [...first.selectedEntryIds] : [],
+  };
+  const failed = (issues: CombatIssue[]): { ok: false; preview: MechanismGainPreview } => {
+    const comparison = compareSettlements(
+      { snapshot, report: baselineReport },
+      { snapshot, report: baselineReport },
+      'saved',
+    );
+    return {
+      ok: false,
+      preview: {
+        ...meta,
+        baseline: comparison.baseline,
+        trial: comparison.alternative,
+        comparable: false,
+        conclusion: 'not-comparable',
+        reason: 'assumption-rejected',
+        delta: null,
+        percent: null,
+        affectedEntries: [],
+        gaps: impactGaps(issues),
+      },
+    };
+  };
+  if (!Array.isArray(raw) || raw.length !== 1) {
+    return failed([issue('invalid-value', 'trial.assume', 'single-item preview expects exactly one assumption')]);
+  }
+  const evaluated = evaluateAssumptionSet(snapshot, baselineReport, inputs);
+  const view = evaluated.views[0];
+  if (!view) {
+    return failed(
+      evaluated.gaps.length > 0
+        ? evaluated.gaps.map(gap => ({
+            code: gap.code as CombatIssue['code'],
+            severity: (gap.severity as CombatIssue['severity']) ?? 'error',
+            path: gap.path ?? 'trial.assume',
+            detail: gap.detail,
+          }))
+        : [issue('invalid-value', 'trial.assume', 'no mechanism matched the preview')],
+    );
+  }
+  const comparison = evaluated.comparison;
+  const baseline = comparison.baseline.windowExpected ?? comparison.baseline.expected;
+  const trial = comparison.alternative.windowExpected ?? comparison.alternative.expected;
+  const comparable = evaluated.comparable;
+  const reason = evaluated.reason;
+  return {
+    ok: true,
+    preview: {
+      ...meta,
+      definitionId: view.definitionId,
+      definitionVersion: view.definitionVersion,
+      name: view.name,
+      statement: view.statement,
+      parameters: { ...view.parameters },
+      selectedEntryIds: [...view.selectedEntryIds],
+      baseline: comparison.baseline,
+      trial: comparison.alternative,
+      comparable,
+      conclusion: comparable ? comparison.conclusion : 'not-comparable',
+      ...(reason === undefined ? {} : { reason }),
+      delta: comparable ? trial - baseline : null,
+      percent: comparable && baseline !== 0 ? ((trial - baseline) * 100) / baseline : null,
+      affectedEntries: evaluated.affectedEntries,
+      gaps: evaluated.gaps,
+    },
+  };
+}
+
+/**
+ * Combine several assumptions on the same baseline. Conflicts are reported explicitly instead of
+ * silently ignoring or double-counting an item; every marginal is measured against the same
+ * baseline with the other selected assumptions already active.
+ */
+function previewCombinationGain(
+  snapshot: CombatSnapshot,
+  baselineReport: CombatReport,
+  raw: unknown,
+): { ok: boolean; preview: MechanismCombinationPreview } {
+  const inputs = Array.isArray(raw) ? (raw as MechanismAssumptionInput[]) : [];
+  const conflictMap = new Map<string, MechanismCombinationConflict>();
+  function addConflict(conflict: MechanismCombinationConflict) {
+    const key = `${conflict.kind}:${conflict.instanceIds.join(',')}:${conflict.sharedKey ?? ''}:${conflict.detail}`;
+    if (!conflictMap.has(key)) conflictMap.set(key, conflict);
+  }
+  if (!Array.isArray(raw) || raw.length === 0) {
+    const comparison = compareSettlements(
+      { snapshot, report: baselineReport },
+      { snapshot, report: baselineReport },
+      'saved',
+    );
+    return {
+      ok: false,
+      preview: {
+        items: [],
+        baseline: comparison.baseline,
+        trial: comparison.alternative,
+        comparable: false,
+        conclusion: 'not-comparable',
+        reason: 'assumption-rejected',
+        delta: null,
+        percent: null,
+        affectedEntries: [],
+        gaps: [{ code: 'invalid-value', detail: 'combination preview expects at least one assumption' }],
+        conflicts: [],
+      },
+    };
+  }
+  const soloPreviews = inputs.map(input => previewAssumptionGain(snapshot, baselineReport, [input]).preview);
+  const resolved = inputs.map(input => {
+    if (!input || typeof input !== 'object' || typeof input.mechanism !== 'string') return undefined;
+    const found = findMechanismInstance(snapshot, {
+      mechanism: input.mechanism,
+      ...(input.character === undefined ? {} : { character: input.character }),
+    });
+    return found.ok ? { instance: found.instance, definition: found.definition } : undefined;
+  });
+  const byInstance = new Map<string, string[]>();
+  const byDefinition = new Map<string, string[]>();
+  for (const item of resolved) {
+    if (!item) continue;
+    const instanceIds = byInstance.get(item.instance.id) ?? [];
+    instanceIds.push(item.instance.id);
+    byInstance.set(item.instance.id, instanceIds);
+    const definitions = byDefinition.get(item.definition.id) ?? [];
+    if (!definitions.includes(item.instance.id)) definitions.push(item.instance.id);
+    byDefinition.set(item.definition.id, definitions);
+  }
+  for (const [instanceId, ids] of byInstance) {
+    if (ids.length < 2) continue;
+    const item = resolved.find(entry => entry?.instance.id === instanceId);
+    addConflict({
+      kind: 'duplicate',
+      instanceIds: [...new Set(ids)],
+      detail: `同一机制 ${item?.definition.name ?? instanceId} 被选择了多次，不能重复计入`,
+      blocking: true,
+    });
+  }
+  for (const [definitionId, instanceIds] of byDefinition) {
+    if (instanceIds.length < 2) continue;
+    addConflict({
+      kind: 'duplicate',
+      instanceIds,
+      detail: `同一规则 ${definitionId} 存在多个实例（${instanceIds.join(', ')}），不能重复计入`,
+      blocking: true,
+    });
+  }
+  const sharedValues = new Map<string, { instanceId: string; parameterId: string; value: number }[]>();
+  for (const [index, input] of inputs.entries()) {
+    const item = resolved[index];
+    if (!item || !input || typeof input !== 'object' || !input.parameters) continue;
+    if (typeof input.parameters !== 'object' || Array.isArray(input.parameters)) continue;
+    for (const [key, value] of Object.entries(input.parameters)) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+      const spec = resolveParameterName(item.definition, key);
+      if (spec?.sharedKey === undefined) continue;
+      const list = sharedValues.get(spec.sharedKey) ?? [];
+      list.push({ instanceId: item.instance.id, parameterId: spec.id, value });
+      sharedValues.set(spec.sharedKey, list);
+    }
+  }
+  for (const [sharedKey, entries] of sharedValues) {
+    const values = [...new Set(entries.map(item => item.value))];
+    if (values.length <= 1) continue;
+    addConflict({
+      kind: 'shared-key',
+      instanceIds: [...new Set(entries.map(item => item.instanceId))],
+      detail: `共享参数 ${sharedKey} 的假设值不一致：${values.join(' / ')}；请统一后再试算`,
+      sharedKey,
+      parameterId: entries[0]?.parameterId ?? '',
+      blocking: true,
+    });
+  }
+  const full = evaluateAssumptionSet(snapshot, baselineReport, inputs);
+  for (const [index, solo] of soloPreviews.entries()) {
+    const instanceId = solo.instanceId || resolved[index]?.instance.id || '';
+    for (const gap of solo.gaps) {
+      if (['mechanism-chain', 'condition-unmet', 'mechanism-candidate', 'mechanism-unsupported'].includes(gap.code)) {
+        addConflict({ kind: 'dependency', instanceIds: [instanceId], detail: gap.detail, blocking: true });
+      } else if (['mechanism-entry-selection', 'mechanism-range'].includes(gap.code)) {
+        addConflict({ kind: 'range', instanceIds: [instanceId], detail: gap.detail, blocking: true });
+      }
+    }
+  }
+  for (const gap of full.gaps) {
+    if (gap.code === 'mechanism-conflict') {
+      addConflict({
+        kind: 'conflict',
+        instanceIds: [...new Set(resolved.flatMap(item => (item ? [item.instance.id] : [])))],
+        detail: gap.detail,
+        blocking: true,
+      });
+    }
+  }
+  const conflicts = [...conflictMap.values()];
+  const conflictBlocking = conflicts.some(item => item.blocking);
+  const comparable = full.comparable && !conflictBlocking;
+  const reason = conflictBlocking ? 'assumption-conflict' : full.reason;
+  const baseTotal = full.comparison.baseline.windowExpected ?? full.comparison.baseline.expected;
+  const fullTotal = full.comparison.alternative.windowExpected ?? full.comparison.alternative.expected;
+  const items = soloPreviews.map((solo, index) => {
+    const fullView = full.views[index];
+    const meta = {
+      instanceId: solo.instanceId,
+      definitionId: solo.definitionId,
+      definitionVersion: solo.definitionVersion,
+      name: solo.name,
+      characterId: solo.characterId,
+      statement: solo.statement,
+      parameters: { ...(fullView?.parameters ?? solo.parameters) },
+      selectedEntryIds: [...(fullView?.selectedEntryIds ?? solo.selectedEntryIds)],
+    };
+    if (!comparable) {
+      return {
+        ...meta,
+        solo,
+        marginal: {
+          baseline: full.comparison.baseline,
+          trial: full.comparison.alternative,
+          comparable: false,
+          conclusion: 'not-comparable' as const,
+          ...(reason === undefined ? {} : { reason }),
+          delta: null,
+          percent: null,
+          affectedEntries: [],
+          gaps: full.gaps,
+        },
+      };
+    }
+    const subsetInputs = inputs.filter((_, position) => position !== index);
+    let subset: AssumptionSetEvaluation;
+    if (subsetInputs.length === 0) {
+      const comparison = compareSettlements(
+        { snapshot, report: baselineReport },
+        { snapshot, report: baselineReport },
+        'saved',
+      );
+      subset = {
+        ok: true,
+        views: [],
+        trialReport: baselineReport,
+        comparison,
+        affectedEntries: [],
+        gaps: [],
+        comparable: comparison.comparable,
+        ...(comparison.reason === undefined ? {} : { reason: comparison.reason }),
+      };
+    } else {
+      subset = evaluateAssumptionSet(snapshot, baselineReport, subsetInputs);
+    }
+    const withoutTotal = subset.comparison.alternative.windowExpected ?? subset.comparison.alternative.expected;
+    const delta = fullTotal - withoutTotal;
+    const percent = withoutTotal !== 0 ? (delta * 100) / withoutTotal : null;
+    const marginalComparable = subset.comparable;
+    const marginalReason = marginalComparable ? undefined : (subset.reason ?? full.reason);
+    return {
+      ...meta,
+      solo,
+      marginal: {
+        baseline: subset.comparison.alternative,
+        trial: full.comparison.alternative,
+        comparable: marginalComparable,
+        conclusion: marginalComparable ? full.comparison.conclusion : ('not-comparable' as const),
+        ...(marginalReason === undefined ? {} : { reason: marginalReason }),
+        delta: marginalComparable ? delta : null,
+        percent: marginalComparable ? percent : null,
+        affectedEntries: marginalComparable ? assumptionDeltas(subset.trialReport, full.trialReport) : [],
+        gaps: subset.gaps,
+      },
+    };
+  });
+  return {
+    ok: full.ok,
+    preview: {
+      items,
+      baseline: full.comparison.baseline,
+      trial: full.comparison.alternative,
+      comparable,
+      conclusion: comparable ? full.comparison.conclusion : 'not-comparable',
+      ...(reason === undefined ? {} : { reason }),
+      delta: comparable ? fullTotal - baseTotal : null,
+      percent: comparable && baseTotal !== 0 ? ((fullTotal - baseTotal) * 100) / baseTotal : null,
+      affectedEntries: comparable ? full.affectedEntries : [],
+      gaps: full.gaps,
+      conflicts,
+    },
+  };
+}
+
+function assumptionDeltas(before: CombatReport, after: CombatReport): AssumptionEntryDelta[] {
+  const excluded = new Map(before.entries.map(entry => [entry.entryId, entry.total?.expected ?? 0]));
+  const deltas: AssumptionEntryDelta[] = [];
+  for (const entry of after.entries) {
+    const left = excluded.get(entry.entryId) ?? 0;
+    const right = entry.total?.expected ?? 0;
+    const delta = right - left;
+    if (Math.abs(delta) <= 1e-9) continue;
+    deltas.push({
+      entryId: entry.entryId,
+      ownerId: entry.ownerId,
+      turnId: entry.turnId,
+      skill: entry.skill,
+      hits: entry.hits,
+      excluded: left,
+      assumed: right,
+      delta,
+    });
+  }
+  return deltas;
+}
+
+function runTrialComparison(
+  snapshot: CombatSnapshot,
+  spec: TrialSpec,
+): Result<{
+  alternative: CombatSnapshot;
+  comparison: CombatComparison;
+  withoutAssumptions: ReturnType<typeof settle>;
+  withAssumptions: ReturnType<typeof settle>;
+  preparedAssumptions?: TrialAssumptionsResult;
+  equipment: boolean;
+}> {
+  const alternative = applyTrial(snapshot, spec);
+  if (!alternative.ok) return alternative;
+  const equipment = spec.weapon !== undefined || spec.echoes !== undefined;
+  const assume = spec.assume ?? [];
+  const preparedAssumptions = assume.length > 0 ? prepareTrialAssumptions(alternative.snapshot, assume) : undefined;
+  if (preparedAssumptions && !preparedAssumptions.ok) return preparedAssumptions;
+  const withoutAssumptions = settle(alternative.snapshot);
+  const withAssumptions = preparedAssumptions?.options
+    ? settle(alternative.snapshot, preparedAssumptions.options)
+    : withoutAssumptions;
+  let left: { snapshot: CombatSnapshot; report: ReturnType<typeof settle> };
+  let right: { snapshot: CombatSnapshot; report: ReturnType<typeof settle> };
+  let basis: CombatComparison['basis'] = equipment ? 'rebuild' : 'saved';
+  if (preparedAssumptions?.ok) {
+    // Counted-versus-excluded delta for the explicit assumption on the same rotation and window.
+    left = { snapshot: alternative.snapshot, report: withoutAssumptions };
+    right = { snapshot: alternative.snapshot, report: withAssumptions };
+    basis = equipment ? 'rebuild' : 'saved';
+  } else {
+    const basisSnapshot = equipment
+      ? asRebuild(snapshot, spec.character as number | string)
+      : { ok: true as const, snapshot };
+    if (!basisSnapshot.ok) return basisSnapshot;
+    left = { snapshot: basisSnapshot.snapshot, report: settle(basisSnapshot.snapshot) };
+    right = { snapshot: alternative.snapshot, report: withoutAssumptions };
+  }
+  const comparison = compareSettlements(left, right, basis);
+  return {
+    ok: true,
+    notices: [],
+    value: {
+      alternative: alternative.snapshot,
+      comparison,
+      withoutAssumptions,
+      withAssumptions,
+      ...(preparedAssumptions === undefined ? {} : { preparedAssumptions }),
+      equipment,
+    },
+  };
+}
+
+function timelineWithEntryCoverage(
+  snapshot: CombatSnapshot,
+  timeline: MechanismTimelineReport,
+): MechanismTimelineReport {
+  const mechanismPlan = snapshot.mechanisms;
+  if (!mechanismPlan || snapshot.plan === undefined) return timeline;
+  const instances = new Map(mechanismPlan.instances.map(instance => [instance.id, instance]));
+  return {
+    ...timeline,
+    entries: timeline.entries.map(entry => {
+      const instance = instances.get(entry.instanceId);
+      if (!instance) return entry;
+      const definition = mechanismPlan.definitions.find(
+        item => item.id === instance.definitionId && item.version === instance.definitionVersion,
+      );
+      if (!definition) return entry;
+      const scoped = mechanismScopeEntryIds(snapshot, definition, instance.characterId, instance);
+      const selected =
+        instance.selectedEntryIds === undefined
+          ? scoped
+          : scoped.filter(entryId => instance.selectedEntryIds?.includes(entryId));
+      const covered = new Set<string>();
+      for (const step of entry.coveredSteps) {
+        for (const hitId of step.hitIds) covered.add(`${step.roundId}::${hitId}`);
+      }
+      return {
+        ...entry,
+        coveredEntryIds: selected.filter(entryId => covered.has(entryId)),
+        uncoveredEntryIds: selected.filter(entryId => !covered.has(entryId)),
+      };
+    }),
+  };
+}
+
 function applyTrial(
   snapshot: CombatSnapshot,
   spec: TrialSpec,
 ): { ok: true; snapshot: CombatSnapshot } | ServiceFailure {
   let next = structuredClone(snapshot);
-  const character = resolveCharacter(next, spec.character);
-  if (!character)
+  const needsCharacter =
+    spec.weapon !== undefined ||
+    spec.echoes !== undefined ||
+    spec.chains !== undefined ||
+    (spec.skillLevels !== undefined && spec.skillLevels.length > 0) ||
+    (spec.statChanges !== undefined && spec.statChanges.length > 0);
+  const character = spec.character === undefined ? undefined : resolveCharacter(next, spec.character);
+  if (spec.character !== undefined && !character)
     return failure('invalid', `character ${String(spec.character)} is not on the plan`, 'trial.character');
+  if (needsCharacter && !character)
+    return failure(
+      'missing-input',
+      'trial.character is required for equipment, chain or skill-level trials',
+      'trial.character',
+    );
   if (spec.weapon !== undefined || spec.echoes !== undefined) {
+    if (!character) return failure('missing-input', 'trial.character is required', 'trial.character');
     if (!character.rebuild) {
       return failure(
         'missing-rebuild',
@@ -1126,12 +2513,22 @@ function applyTrial(
     };
   }
   if (spec.chains !== undefined) {
+    if (!character) return failure('missing-input', 'trial.character is required', 'trial.character');
     if (!Number.isInteger(spec.chains) || spec.chains < 0 || spec.chains > 6) {
       return failure('invalid', 'chains must be an integer from 0 to 6', 'trial.chains');
     }
     next = {
       ...next,
       characters: next.characters.map(item => (item.id === character.id ? { ...item, chains: spec.chains } : item)),
+    };
+  }
+  if (spec.statChanges !== undefined && spec.statChanges.length > 0) {
+    if (!character) return failure('missing-input', 'trial.character is required', 'trial.character');
+    const changed = applyTrialStatChanges(character, spec.statChanges);
+    if (!changed.ok) return changed;
+    next = {
+      ...next,
+      characters: next.characters.map(item => (item.id === character.id ? changed.character : item)),
     };
   }
   if (spec.round) {
@@ -1144,9 +2541,134 @@ function applyTrial(
     if (!edited.ok) return failure('invalid', 'the temporary plan was rejected', 'trial.plan', edited.issues);
     next = edited.snapshot;
   }
+  if (spec.skillLevels !== undefined && spec.skillLevels.length > 0) {
+    if (!character) return failure('missing-input', 'trial.character is required', 'trial.character');
+    if (!next.plan) {
+      return failure('missing-input', 'skill-level trials need a saved rotation plan', 'trial.skillLevels');
+    }
+    const applied = applySkillLevelTrial(next.plan, character.id, spec.skillLevels);
+    if (applied) return applied;
+  }
   const frozen = spec.round || spec.plan ? { ok: true as const, snapshot: next } : freeze(next);
   if (!frozen.ok) return failure('invalid', 'the temporary snapshot was rejected', 'trial', frozen.issues);
   return frozen;
+}
+
+const TRIAL_PERCENT_STATS: Record<string, true> = {
+  critRate: true,
+  critDmg: true,
+  energyRegen: true,
+  healingBonus: true,
+  breakBonus: true,
+  offTuneRate: true,
+  basicDmg: true,
+  heavyDmg: true,
+  skillDmg: true,
+  liberationDmg: true,
+  introDmg: true,
+  outroDmg: true,
+  echoDmg: true,
+  effectDmg: true,
+  tuneDmg: true,
+};
+
+function isTrialPercentStat(stat: string): boolean {
+  if (TRIAL_PERCENT_STATS[stat] === true) return true;
+  if (!stat.startsWith('elementDmg:')) return false;
+  return (ELEMENTS as readonly string[]).includes(stat.slice('elementDmg:'.length));
+}
+
+function applyTrialStatChanges(
+  character: CombatCharacter,
+  changes: NonNullable<TrialSpec['statChanges']>,
+): { ok: true; character: CombatCharacter } | ServiceFailure {
+  const updated = structuredClone(character);
+  for (const [index, change] of changes.entries()) {
+    if (!isTrialPercentStat(change.stat)) {
+      return failure(
+        'invalid',
+        `unsupported final stat ${change.stat}; use a percent final stat such as critRate, skillDmg or elementDmg:热熔`,
+        `trial.statChanges[${index}].stat`,
+      );
+    }
+    if (!Number.isFinite(change.amount)) {
+      return failure('invalid', 'stat change amount must be finite', `trial.statChanges[${index}].amount`);
+    }
+    const previous = updated.build.stats[change.stat] ?? 0;
+    const nextValue = previous + change.amount;
+    if (nextValue < 0) {
+      return failure(
+        'invalid',
+        `stat ${change.stat} cannot become negative (${previous} + ${change.amount})`,
+        `trial.statChanges[${index}].amount`,
+      );
+    }
+    updated.build.stats[change.stat] = nextValue;
+    updated.build.contributions.push({
+      stat: change.stat as ContributionStat,
+      amount: change.amount,
+      unit: 'percent',
+      origin: `trial:stat:${change.stat}`,
+      confidence: 'stated',
+    });
+  }
+  return { ok: true, character: updated };
+}
+
+function applySkillLevelTrial(
+  plan: NonNullable<CombatSnapshot['plan']>,
+  characterId: number,
+  entries: NonNullable<TrialSpec['skillLevels']>,
+): ServiceFailure | undefined {
+  const hits: PlanHit[] = [];
+  for (const line of plan.summary ?? []) hits.push(line.hit);
+  const collect = (steps: PlanStep[] | undefined) => {
+    for (const step of steps ?? []) hits.push(...step.hits);
+  };
+  for (const template of plan.templates) collect(template.steps);
+  for (const round of plan.rounds) {
+    collect(round.steps);
+    collect(round.extraSteps);
+    for (const override of round.overrides ?? []) {
+      if (override.hits !== undefined) hits.push(...override.hits);
+    }
+  }
+  for (const [index, entry] of entries.entries()) {
+    const path = `trial.skillLevels[${index}]`;
+    if (!entry || typeof entry !== 'object') {
+      return failure('invalid', 'skill level trial entry must be an object', path);
+    }
+    const hasType = entry.type !== undefined;
+    const hasName = entry.name !== undefined;
+    if (!hasType && !hasName) {
+      return failure('invalid', 'skill level trial needs a non-empty type or name', path);
+    }
+    if (entry.type !== undefined && (typeof entry.type !== 'string' || entry.type.trim() === '')) {
+      return failure('invalid', 'skill type must be a non-empty string', `${path}.type`);
+    }
+    if (entry.name !== undefined && (typeof entry.name !== 'string' || entry.name.trim() === '')) {
+      return failure('invalid', 'skill name must be a non-empty string', `${path}.name`);
+    }
+    if (!Number.isInteger(entry.level) || entry.level < 1 || entry.level > 20) {
+      return failure('invalid', 'skill level must be an integer from 1 to 20', `${path}.level`);
+    }
+    const type = entry.type?.trim();
+    const name = entry.name?.trim();
+    for (const hit of hits) {
+      if (hit.ownerId !== characterId || hit.multiplier.kind !== 'rate_lv') continue;
+      if (type !== undefined && hit.skill.type !== type) continue;
+      if (name !== undefined && hit.skill.name !== name) continue;
+      if (entry.level > hit.multiplier.values.length) {
+        return failure(
+          'invalid',
+          `skill level ${entry.level} exceeds the frozen rate table length ${hit.multiplier.values.length}`,
+          `${path}.level`,
+        );
+      }
+      hit.multiplier.index = entry.level - 1;
+    }
+  }
+  return undefined;
 }
 
 function weaponInput(input: NonNullable<TrialSpec['weapon']> & object): WeaponBuildInput | ServiceFailure {
@@ -1163,15 +2685,37 @@ function weaponInput(input: NonNullable<TrialSpec['weapon']> & object): WeaponBu
   const passive = input.passive;
   if (
     !passive ||
-    passive.status === 'not-included' ||
-    passive.status === 'missing' ||
-    passive.status === 'unparseable'
+    (passive.status !== 'applied' && passive.status !== 'conditional-only' && passive.status !== 'no-effect')
   ) {
     return failure(
       'missing-input',
       'weapon trial needs a parsed passive; an unknown passive is not zero and is not a confirmed gain',
       'trial.weapon.passive',
     );
+  }
+  if (passive.status === 'applied' && (!Array.isArray(passive.contributions) || !passive.contributions.length)) {
+    return failure('missing-input', 'applied passives need stat contributions', 'trial.weapon.passive.contributions');
+  }
+  if (passive.status !== 'applied' && Array.isArray(passive.contributions) && passive.contributions.length > 0) {
+    return failure(
+      'invalid',
+      'conditional-only or no-effect passives are excluded from a static rebuild; omit their contributions',
+      'trial.weapon.passive.contributions',
+    );
+  }
+  for (const [path, parts] of [
+    ['trial.weapon.secondary', input.secondary],
+    ['trial.weapon.passive.contributions', passive.contributions],
+  ] as const) {
+    if (parts === undefined) continue;
+    if (!Array.isArray(parts)) return failure('invalid', 'expected an array of stat contributions', path);
+    for (const [index, part] of parts.entries()) {
+      const unit = equipmentStatUnit(part?.stat);
+      if (!unit) return failure('invalid', `unknown equipment stat ${part?.stat}`, `${path}[${index}].stat`);
+      if (part.unit !== unit) return failure('invalid', `${part.stat} requires ${unit}`, `${path}[${index}].unit`);
+      if (!Number.isFinite(part.amount))
+        return failure('invalid', 'expected a finite amount', `${path}[${index}].amount`);
+    }
   }
   return {
     id: input.id,
@@ -1214,6 +2758,15 @@ function resolveCharacter(snapshot: CombatSnapshot, query: number | string) {
   return snapshot.characters.find(item => String(item.id) === key || item.name === key);
 }
 
+/** Same skill level the frozen plan will freeze a rate_lv index with. */
+function skillLevelFor(character: CombatCharacter, skill: { type: string; name?: string }): number {
+  if (character.template) return character.template.skillLevel;
+  const entry = character.personalBuild?.skills.find(
+    item => item.type === skill.type || (skill.name !== undefined && item.name === skill.name),
+  );
+  return entry && Number.isInteger(entry.level) && entry.level > 0 ? entry.level : 1;
+}
+
 function issue(code: CombatIssue['code'], path: string, detail: string): CombatIssue {
   return { code, severity: 'error', path, detail };
 }
@@ -1227,20 +2780,41 @@ function roundOutline(
   round: NonNullable<CombatSnapshot['plan']>['rounds'][number],
 ) {
   const template = plan?.templates.find(item => item.id === round.templateId);
-  const steps = round.steps ?? template?.steps ?? [];
+  const steps =
+    plan?.mode === 'summary'
+      ? [
+          {
+            id: 'summary',
+            label: round.label,
+            hits: (plan.summary ?? []).filter(line => line.roundId === round.id).map(line => line.hit),
+          },
+        ]
+      : roundSteps(round, template);
   return {
     id: round.id,
     role: round.role,
     ...(round.templateId === undefined ? {} : { templateId: round.templateId }),
     ...(round.durationSeconds === undefined ? {} : { durationSeconds: round.durationSeconds }),
     effects: (round.effects ?? []).map(effect => `${effect.id}:${effect.kind}:${effect.value}`),
-    steps: [...steps, ...(round.extraSteps ?? [])].map(step => ({
+    steps: steps.map(step => ({
       id: step.id,
+      ...(step.label === undefined ? {} : { label: step.label }),
       hits: step.hits.map(hit => ({
         id: hit.id,
+        ownerId: hit.ownerId,
+        ...(hit.multiplier.kind === 'rate_lv'
+          ? {
+              damageId: hit.multiplier.damageId,
+              multiplierPercent: (hit.multiplier.values[hit.multiplier.index] ?? 0) / 100,
+            }
+          : hit.multiplier.kind === 'manual'
+            ? { multiplierPercent: hit.multiplier.percent }
+            : {}),
         entryId: `${round.id}::${hit.id}`,
         hits: hit.hits,
         skill: hit.skill.name ?? hit.skill.type,
+        ...(hit.label === undefined ? {} : { label: hit.label }),
+        ...(hit.move === undefined ? {} : { move: hit.move }),
       })),
     })),
   };
@@ -1250,10 +2824,14 @@ const EDIT_OPS = new Set([
   'round',
   'set-parameter',
   'select-entries',
+  'set-targets',
+  'set-condition',
   'add-mechanism',
   'remove-mechanism',
   'review',
   'set-conditions',
+  'set-state-model',
+  'set-step-state',
   'set-timing',
   'set-enemy',
 ]);
@@ -1312,6 +2890,57 @@ function parseEdit(
     }
     return { ok: true, edit: { op: 'select-entries', instanceId: edit.instanceId, entryIds: edit.entryIds } };
   }
+  if (edit.op === 'set-targets') {
+    if (
+      typeof edit.instanceId !== 'string' ||
+      !Array.isArray(edit.targetCharacterIds) ||
+      !edit.targetCharacterIds.every((id): id is number => typeof id === 'number' && Number.isInteger(id))
+    ) {
+      return {
+        ok: false,
+        issues: [
+          issue('invalid-value', `${path}.targetCharacterIds`, 'set-targets needs instanceId and character ids'),
+        ],
+      };
+    }
+    return {
+      ok: true,
+      edit: {
+        op: 'set-targets',
+        instanceId: edit.instanceId,
+        targetCharacterIds: edit.targetCharacterIds,
+      },
+    };
+  }
+  if (edit.op === 'set-condition') {
+    if (
+      typeof edit.instanceId !== 'string' ||
+      (edit.status !== 'confirmed' && edit.status !== 'assumed' && edit.status !== 'unknown') ||
+      (edit.basis !== undefined && edit.basis !== 'player' && edit.basis !== 'agent') ||
+      (edit.statement !== undefined && typeof edit.statement !== 'string')
+    ) {
+      return {
+        ok: false,
+        issues: [
+          issue(
+            'invalid-value',
+            path,
+            'set-condition needs instanceId, status (confirmed|assumed|unknown) and optional statement/basis',
+          ),
+        ],
+      };
+    }
+    return {
+      ok: true,
+      edit: {
+        op: 'set-condition',
+        instanceId: edit.instanceId,
+        status: edit.status,
+        ...(typeof edit.statement === 'string' ? { statement: edit.statement } : {}),
+        ...(edit.basis === undefined ? {} : { basis: edit.basis }),
+      },
+    };
+  }
   if (edit.op === 'add-mechanism') {
     if (typeof edit.definitionId !== 'string' || typeof edit.characterId !== 'number') {
       return { ok: false, issues: [issue('invalid-value', path, 'add-mechanism needs definitionId and characterId')] };
@@ -1353,6 +2982,44 @@ function parseEdit(
       return { ok: false, issues: [issue('invalid-value', `${path}.conditions`, 'conditions must be strings')] };
     }
     return { ok: true, edit: { op: 'set-conditions', conditions: edit.conditions } };
+  }
+  if (edit.op === 'set-state-model') {
+    if (edit.state !== null && !asPlain(edit.state)) {
+      return {
+        ok: false,
+        issues: [issue('invalid-value', `${path}.state`, 'set-state-model needs a state object or null')],
+      };
+    }
+    return {
+      ok: true,
+      edit: {
+        op: 'set-state-model',
+        state: edit.state === null ? null : (edit.state as unknown as CombatPlanState),
+      },
+    };
+  }
+  if (edit.op === 'set-step-state') {
+    if (typeof edit.roundId !== 'string' || typeof edit.stepId !== 'string') {
+      return {
+        ok: false,
+        issues: [issue('invalid-value', `${path}.roundId`, 'set-step-state needs roundId and stepId')],
+      };
+    }
+    if (edit.state !== null && !asPlain(edit.state)) {
+      return {
+        ok: false,
+        issues: [issue('invalid-value', `${path}.state`, 'set-step-state needs a step state object or null')],
+      };
+    }
+    return {
+      ok: true,
+      edit: {
+        op: 'set-step-state',
+        roundId: edit.roundId,
+        stepId: edit.stepId,
+        state: edit.state === null ? null : (edit.state as unknown as PlanStepState),
+      },
+    };
   }
   if (edit.op === 'set-timing') {
     if (
@@ -1396,6 +3063,14 @@ function parseRound(
   }
   const patch: Extract<PlanEdit, { op: 'round' }> = { op: 'round', roundId: edit.roundId };
   if (typeof edit.label === 'string') patch.label = edit.label;
+  if (edit.hitCounts !== undefined) {
+    if (!numberRecord(edit.hitCounts))
+      return {
+        ok: false,
+        issues: [issue('invalid-value', `${path}.hitCounts`, 'expected a map of hit IDs to counts')],
+      };
+    patch.hitCounts = edit.hitCounts;
+  }
   if (Array.isArray(edit.steps)) patch.steps = edit.steps as Extract<PlanEdit, { op: 'round' }>['steps'];
   if (typeof edit.durationSeconds === 'number') patch.durationSeconds = edit.durationSeconds;
   if (edit.durationSource === 'stated' || edit.durationSource === 'measured')
@@ -1404,6 +3079,28 @@ function parseRound(
     patch.mechanismOverrides = edit.mechanismOverrides as Extract<PlanEdit, { op: 'round' }>['mechanismOverrides'];
   }
   return { ok: true, edit: patch };
+}
+
+function damageIdsInDetail(data: unknown): Set<string> {
+  const ids = new Set<string>();
+  const collect = (skill: Record<string, unknown> | undefined) => {
+    const damage = skill?.damage;
+    if (Array.isArray(damage)) {
+      for (const item of damage) {
+        const id = asPlain(item)?.id;
+        if (typeof id === 'string' || typeof id === 'number') ids.add(String(id));
+      }
+      return;
+    }
+    for (const id of Object.keys(asPlain(damage) ?? {})) ids.add(id);
+  };
+  const root = asPlain(data);
+  const trees = asPlain(root?.skill_trees);
+  if (trees) {
+    for (const rawNode of Object.values(trees)) collect(asPlain(asPlain(rawNode)?.skill));
+  }
+  if (root?.skill) collect(asPlain(root.skill));
+  return ids;
 }
 
 function asPlain(value: unknown): Record<string, unknown> | undefined {

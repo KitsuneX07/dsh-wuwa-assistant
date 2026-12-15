@@ -21,10 +21,14 @@ import type {
   DataSourceRef,
   EffectScope,
   MechanismAmount,
+  MechanismAuditChange,
   MechanismAuditEntry,
   MechanismCatalogEntry,
+  MechanismCondition,
+  MechanismConditionStatus,
   MechanismDecision,
   MechanismDefinition,
+  MechanismEquipmentBinding,
   MechanismInstance,
   MechanismOperation,
   MechanismParameterSpec,
@@ -32,6 +36,7 @@ import type {
   MechanismPlan,
   MechanismRef,
   MechanismScope,
+  MechanismTiming,
   MechanismVerification,
   PercentContributionStat,
   SupportedEffectKind,
@@ -39,7 +44,9 @@ import type {
 import { effectUnit, isCoefficientFormula, SUPPORTED_EFFECT_KINDS } from '../../shared/combat/contracts.ts';
 import {
   evaluateMechanismAmount,
+  mechanismConditionOf,
   mechanismDefinitionKey,
+  mechanismEquipmentMatchesBuild,
   mechanismRef,
   mechanismScopeMatchesEntry,
   mechanismUnitLabel,
@@ -61,6 +68,41 @@ function issue(
   const result: CombatIssue = { code, severity, path, detail };
   if (entryId !== undefined) result.entryId = entryId;
   return result;
+}
+
+function equipmentMismatch(character: CombatCharacter, definition: MechanismDefinition): string | undefined {
+  const binding = definition.equipment;
+  if (!binding) return undefined;
+  if (character.rebuild && mechanismEquipmentMatchesBuild(character.rebuild, binding)) return undefined;
+  if (!character.rebuild) {
+    return `${definition.name} 需要可重建的装备信息以核对${binding.kind === 'weapon' ? '武器' : '合鸣套装'} ${binding.id}；当前角色没有装备重建数据`;
+  }
+  if (binding.kind === 'weapon') {
+    const current = character.rebuild.weapon?.id;
+    return `${definition.name} 需要装备武器 ${binding.id}，当前武器是 ${current ?? '无'}`;
+  }
+  return `${definition.name} 需要合鸣套装 ${binding.id} 至少 ${binding.pieces ?? 2} 件`;
+}
+
+function applicabilityIssue(
+  character: CombatCharacter,
+  definition: MechanismDefinition,
+  path: string,
+): CombatIssue | undefined {
+  if (definition.characterIds.length > 0) {
+    if (!definition.characterIds.includes(character.id)) {
+      return issue(
+        'unknown-reference',
+        'error',
+        path,
+        `${definition.name} 仅适用于角色 ${definition.characterIds.join(', ')}，不能附加到 ${character.id}`,
+      );
+    }
+  } else if (!definition.equipment) {
+    return issue('unknown-reference', 'error', path, `${definition.name} 未声明适用角色或装备`);
+  }
+  const mismatch = equipmentMismatch(character, definition);
+  return mismatch === undefined ? undefined : issue('mechanism-equipment', 'error', path, mismatch);
 }
 
 export function emptyMechanismPlan(): MechanismPlan {
@@ -93,7 +135,17 @@ function definitionFor(instance: MechanismInstance, plan: MechanismPlan): Mechan
 }
 
 /** Target characters for an instance: the whole party for team stat rules, else the scope/owner. */
-export function mechanismTargets(snapshot: CombatSnapshot, definition: MechanismDefinition, ownerId: number): number[] {
+export function mechanismTargets(
+  snapshot: CombatSnapshot,
+  definition: MechanismDefinition,
+  ownerId: number,
+  instance?: MechanismInstance,
+): number[] {
+  if (definition.scope.selectedTargets) {
+    const declared = instance?.targetCharacterIds ?? [];
+    const available = new Set(snapshot.characters.map(character => character.id));
+    return declared.filter(id => available.has(id));
+  }
   if (definition.scope.team) {
     const declared = definition.scope.characterIds;
     return declared !== undefined && declared.length > 0
@@ -108,6 +160,26 @@ export function mechanismTargets(snapshot: CombatSnapshot, definition: Mechanism
 /* ---------------------------------------------------------------------------------------------
  * Settlement context
  * ------------------------------------------------------------------------------------------- */
+
+export interface MechanismSettlementOverride {
+  parameters?: Record<string, number>;
+  selectedEntryIds?: string[];
+}
+
+/**
+ * Ephemeral settlement options. `assumeActive` and `overrides` are only produced by a temporary
+ * trial; they are never written to a record and never confirm a condition.
+ */
+export interface MechanismSettlementOptions {
+  assumeActive?: ReadonlySet<string>;
+  overrides?: ReadonlyMap<string, MechanismSettlementOverride>;
+  /** Instances already judged unconfirmed or stale on the full snapshot; per-round slices gate them. */
+  inactive?: ReadonlySet<string>;
+  /** Per-round slices skip dependency audits; the top-level plan audits the full snapshot once. */
+  skipAudit?: boolean;
+  /** Per-round slices suppress duplicate condition/stale issues. */
+  quietStatus?: boolean;
+}
 
 export interface MechanismSettlementContext {
   effects: CombatEffect[];
@@ -227,10 +299,16 @@ function selectedEntryCandidates(
   definition: MechanismDefinition,
   instance: MechanismInstance,
 ): DamageEntry[] {
-  const targets = new Set(mechanismTargets(snapshot, definition, instance.characterId));
+  const targets = new Set(mechanismTargets(snapshot, definition, instance.characterId, instance));
   return snapshot.entries.filter(
     entry => targets.has(entry.ownerId) && mechanismScopeMatchesEntry(definition.scope, entry),
   );
+}
+
+function conditionDetail(name: string, condition: MechanismCondition): string {
+  const status = condition.status === 'assumed' ? '推定' : condition.status === 'unknown' ? '未知' : '已确认';
+  const statement = condition.statement === undefined ? '' : `；${condition.statement}`;
+  return `${name} 的触发/覆盖条件为${status}${statement}；新方案默认只计入玩家已确认的增益`;
 }
 
 function prepareInstance(
@@ -238,6 +316,7 @@ function prepareInstance(
   plan: MechanismPlan,
   index: number,
   issues: CombatIssue[],
+  options: MechanismSettlementOptions = {},
 ): PreparedInstance | undefined {
   const instance = plan.instances[index];
   if (!instance || typeof instance !== 'object') {
@@ -310,15 +389,9 @@ function prepareInstance(
     );
     return undefined;
   }
-  if (!definition.characterIds.includes(character.id)) {
-    issues.push(
-      issue(
-        'unknown-reference',
-        'error',
-        `mechanisms.instances[${index}].characterId`,
-        `${definition.name} 仅适用于角色 ${definition.characterIds.join(', ')}，不能附加到 ${character.id}`,
-      ),
-    );
+  const applicability = applicabilityIssue(character, definition, `mechanisms.instances[${index}].characterId`);
+  if (applicability) {
+    issues.push(applicability);
     return undefined;
   }
   if (definition.requiresChain !== undefined) {
@@ -335,12 +408,60 @@ function prepareInstance(
       return undefined;
     }
   }
+  if (definition.scope.selectedTargets) {
+    const selected = instance.targetCharacterIds;
+    if (!Array.isArray(selected) || selected.length === 0) {
+      issues.push(
+        issue(
+          'mechanism-target',
+          'error',
+          `mechanisms.instances[${index}].targetCharacterIds`,
+          `${definition.name} 需要先指定受益角色 targetCharacterIds`,
+        ),
+      );
+      return undefined;
+    }
+    const known = new Set(snapshot.characters.map(character => character.id));
+    if (selected.some(id => !Number.isInteger(id) || !known.has(id)) || new Set(selected).size !== selected.length) {
+      issues.push(
+        issue(
+          'mechanism-target',
+          'error',
+          `mechanisms.instances[${index}].targetCharacterIds`,
+          `${definition.name} 的受益角色必须是快照中不重复的角色 ID：${selected.join(', ')}`,
+        ),
+      );
+      return undefined;
+    }
+  } else if (instance.targetCharacterIds !== undefined && instance.targetCharacterIds.length > 0) {
+    issues.push(
+      issue(
+        'mechanism-target',
+        'error',
+        `mechanisms.instances[${index}].targetCharacterIds`,
+        `${definition.name} 未声明 selectedTargets，不能指定受益角色`,
+      ),
+    );
+    return undefined;
+  }
   if (!checkConditions(snapshot, definition, index, issues)) return undefined;
   const parameters = validateParameters(instance, definition, index, issues);
   if (!parameters) return undefined;
-  const targets = mechanismTargets(snapshot, definition, instance.characterId);
+  const targets = mechanismTargets(snapshot, definition, instance.characterId, instance);
   const scopedEntries = selectedEntryCandidates(snapshot, definition, instance);
   const requestedEntryIds = instance.selectedEntryIds ?? [];
+  if (definition.entrySelection === 'explicit' && requestedEntryIds.length === 0) {
+    if (scopedEntries.length)
+      issues.push(
+        issue(
+          'mechanism-entry-selection',
+          'assumption',
+          `mechanisms.instances[${index}].selectedEntryIds`,
+          `${definition.name} 尚未指定受益分段，未计入。候选条目：${scopedEntries.map(entry => entry.id).join(', ')}`,
+        ),
+      );
+    return undefined;
+  }
   if (requestedEntryIds.length > 0) {
     const allowed = new Set(scopedEntries.map(entry => entry.id));
     const outside = requestedEntryIds.filter(entryId => !allowed.has(entryId));
@@ -390,16 +511,13 @@ function prepareInstance(
       : definition.scope.entryIds !== undefined && definition.scope.entryIds.length > 0
         ? scopedEntries.map(entry => entry.id)
         : [];
-  for (const operation of definition.operations) {
+  for (const [operationIndex, operation] of definition.operations.entries()) {
+    const operationPath = `mechanisms.instances[${index}].operations[${operationIndex}]`;
+    const label = operationLabel(operation, operationIndex);
     const supported = supportedOperation(operation);
     if (!supported.ok) {
       issues.push(
-        issue(
-          'mechanism-unsupported',
-          'error',
-          `mechanisms.instances[${index}].operations.${operation.id}`,
-          `${definition.name} · ${operation.id}：${supported.reason}`,
-        ),
+        issue('mechanism-unsupported', 'error', operationPath, `${definition.name} · ${label}：${supported.reason}`),
       );
       return undefined;
     }
@@ -419,10 +537,44 @@ function prepareInstance(
           issue(
             'mechanism-unsupported',
             'error',
-            `mechanisms.instances[${index}].operations.${operation.id}`,
+            operationPath,
             `${definition.name} 的属性修正/转换目前只能按角色或队伍生效；按技能、伤害类型或条目限定时需要先扩展逐条属性运算`,
           ),
         );
+        return undefined;
+      }
+    }
+  }
+  const assumedActive = options.assumeActive?.has(instance.id) === true;
+  if (!assumedActive && options.inactive?.has(instance.id)) return undefined;
+  if (!assumedActive) {
+    const condition = mechanismConditionOf(instance);
+    if (condition.status !== 'confirmed') {
+      if (!options.quietStatus) {
+        issues.push(
+          issue(
+            'mechanism-condition',
+            'assumption',
+            `mechanisms.instances[${index}].condition`,
+            conditionDetail(definition.name, condition),
+          ),
+        );
+      }
+      return undefined;
+    }
+    if (!options.skipAudit && instance.confirmedDependency !== undefined) {
+      const audit = auditInstance(snapshot, instance, definition);
+      if (audit.needsReconfirmation) {
+        if (!options.quietStatus) {
+          issues.push(
+            issue(
+              'mechanism-stale',
+              'assumption',
+              `mechanisms.instances[${index}].confirmedDependency`,
+              staleDetail(definition.name, audit.changes),
+            ),
+          );
+        }
         return undefined;
       }
     }
@@ -564,7 +716,10 @@ function effectScopes(scope: MechanismScope, targetIds: number[], selectedEntryI
   }
   return targetIds.map(characterId => {
     const skillFilters =
-      (scope.skillTypes?.length ?? 0) > 0 || (scope.skillNames?.length ?? 0) > 0 || (scope.skillIds?.length ?? 0) > 0;
+      (scope.skillTypes?.length ?? 0) > 0 ||
+      (scope.skillNames?.length ?? 0) > 0 ||
+      (scope.skillIds?.length ?? 0) > 0 ||
+      (scope.damageIds?.length ?? 0) > 0;
     if (!skillFilters) return { kind: 'character', characterId };
     const skill: Extract<EffectScope, { kind: 'skill' }> = { kind: 'skill', characterId };
     if (scope.skillTypes !== undefined && scope.skillTypes.length > 0) skill.skillTypes = scope.skillTypes;
@@ -642,22 +797,44 @@ function addDecision(
   });
 }
 
+function effectivePlan(
+  plan: MechanismPlan,
+  overrides?: ReadonlyMap<string, MechanismSettlementOverride>,
+): MechanismPlan {
+  if (!overrides || overrides.size === 0) return plan;
+  return {
+    ...plan,
+    instances: plan.instances.map(instance => {
+      const override = overrides.get(instance.id);
+      if (!override) return instance;
+      const next = structuredClone(instance);
+      if (override.parameters) next.parameters = { ...next.parameters, ...override.parameters };
+      if (override.selectedEntryIds !== undefined) next.selectedEntryIds = [...override.selectedEntryIds];
+      return next;
+    }),
+  };
+}
+
 /** Resolve a snapshot's mechanism plan into effects, effective stats, decisions and issues. */
-export function resolveMechanismPlan(snapshot: CombatSnapshot): MechanismSettlementContext {
+export function resolveMechanismPlan(
+  snapshot: CombatSnapshot,
+  options: MechanismSettlementOptions = {},
+): MechanismSettlementContext {
   const context = emptyContext();
-  const plan = snapshot.mechanisms;
-  if (!plan) return context;
-  if (plan.schema !== MECHANISM_SCHEMA || plan.version !== MECHANISM_SCHEMA_VERSION) {
+  const rawPlan = snapshot.mechanisms;
+  if (!rawPlan) return context;
+  if (rawPlan.schema !== MECHANISM_SCHEMA || rawPlan.version !== MECHANISM_SCHEMA_VERSION) {
     context.issues.push(
       issue(
         'mechanism-version',
         'error',
         'mechanisms',
-        `机制方案版本 ${String(plan.schema)}@${String(plan.version)} 不受支持`,
+        `机制方案版本 ${String(rawPlan.schema)}@${String(rawPlan.version)} 不受支持`,
       ),
     );
     return context;
   }
+  const plan = effectivePlan(rawPlan, options.overrides);
   const sharedConflicts = sharedParameterConflicts(plan);
   const blockedInstanceIds = new Set(sharedConflicts.flatMap(item => item.instanceIds));
   for (const conflict of sharedConflicts) {
@@ -673,7 +850,7 @@ export function resolveMechanismPlan(snapshot: CombatSnapshot): MechanismSettlem
   const prepared: PreparedInstance[] = [];
   for (const index of plan.instances.keys()) {
     if (blockedInstanceIds.has(plan.instances[index]?.id ?? '')) continue;
-    const item = prepareInstance(snapshot, plan, index, context.issues);
+    const item = prepareInstance(snapshot, plan, index, context.issues, options);
     if (item) prepared.push(item);
   }
   const seen = new Set<string>();
@@ -770,19 +947,9 @@ export function resolveMechanismPlan(snapshot: CombatSnapshot): MechanismSettlem
 
   for (const item of prepared) {
     context.effects.push(...synthesizeEffects(item, context.issues));
-    const audit = auditInstance(snapshot, item.instance, item.definition);
-    if (audit.needsReconfirmation) {
-      context.audits.push(audit);
-      context.issues.push(
-        issue(
-          'mechanism-stale',
-          'assumption',
-          `mechanisms.instances[${item.index}].confirmedDependency`,
-          `${item.definition.name} 的已确认条件已变化：${audit.changes
-            .map(change => `${change.field}:${change.label} ${change.before}→${change.after}`)
-            .join('; ')}；请重新确认状态、次数或覆盖条件`,
-        ),
-      );
+    if (!options.skipAudit && !options.assumeActive?.has(item.instance.id)) {
+      const audit = auditInstance(snapshot, item.instance, item.definition);
+      if (audit.needsReconfirmation) context.audits.push(audit);
     }
   }
   return context;
@@ -797,7 +964,7 @@ export function mechanismDecisionsForEntry(
   for (const item of context.instances) {
     if (
       !item.definition.scope.team &&
-      !mechanismTargetsForEntry(item.definition, item.instance.characterId).includes(entry.ownerId)
+      !mechanismTargetsForEntry(item.definition, item.instance.characterId, item.instance).includes(entry.ownerId)
     )
       continue;
     for (const operation of item.definition.operations) {
@@ -819,14 +986,25 @@ export function mechanismDecisionsForEntry(
   return decisions;
 }
 
-function mechanismTargetsForEntry(definition: MechanismDefinition, ownerId: number): number[] {
+function mechanismTargetsForEntry(
+  definition: MechanismDefinition,
+  ownerId: number,
+  instance?: MechanismInstance,
+): number[] {
   if (definition.scope.team) return [];
+  if (definition.scope.selectedTargets) return instance?.targetCharacterIds ?? [];
   return definition.scope.characterIds ?? [ownerId];
 }
 
 /* ---------------------------------------------------------------------------------------------
  * Dependency digest and audit
  * ------------------------------------------------------------------------------------------- */
+
+interface DependencyRoundOverride {
+  roundId: string;
+  parameters?: Record<string, number>;
+  hitIds?: string[];
+}
 
 interface DependencySnapshot {
   config: Record<string, { chains: number; stats: Record<string, number> }>;
@@ -842,6 +1020,35 @@ interface DependencySnapshot {
   state: string[];
   parameters: Record<string, number>;
   selectedEntryIds: string[];
+  /** Present on new digests; older digests without it are compared as an empty list. */
+  roundOverrides?: DependencyRoundOverride[];
+}
+
+function sortedNumbers(values: Record<string, number> | undefined): Record<string, number> {
+  const sorted: Record<string, number> = {};
+  for (const key of Object.keys(values ?? {}).sort()) {
+    const value = values?.[key];
+    if (typeof value === 'number') sorted[key] = value;
+  }
+  return sorted;
+}
+
+function roundOverridesFor(snapshot: CombatSnapshot, instance: MechanismInstance): DependencyRoundOverride[] {
+  const overrides: DependencyRoundOverride[] = [];
+  for (const round of snapshot.plan?.rounds ?? []) {
+    const override = round.mechanismOverrides?.find(item => item.instanceId === instance.id);
+    if (!override) continue;
+    const parameters = override.parameters === undefined ? undefined : sortedNumbers(override.parameters);
+    const hasParameters = parameters !== undefined && Object.keys(parameters).length > 0;
+    const hasHitIds = override.hitIds !== undefined;
+    if (!hasParameters && !hasHitIds) continue;
+    overrides.push({
+      roundId: round.id,
+      ...(hasParameters ? { parameters } : {}),
+      ...(hasHitIds ? { hitIds: [...(override.hitIds ?? [])].sort() } : {}),
+    });
+  }
+  return overrides;
 }
 
 function dependencySnapshot(
@@ -849,7 +1056,7 @@ function dependencySnapshot(
   instance: MechanismInstance,
   definition: MechanismDefinition,
 ): DependencySnapshot {
-  const targets = mechanismTargets(snapshot, definition, instance.characterId);
+  const targets = mechanismTargets(snapshot, definition, instance.characterId, instance);
   const config: DependencySnapshot['config'] = {};
   const targetSet = new Set(targets);
   for (const character of snapshot.characters) {
@@ -879,8 +1086,9 @@ function dependencySnapshot(
     config,
     rotation,
     state: [...snapshot.conditions].sort(),
-    parameters: { ...instance.parameters },
+    parameters: sortedNumbers(instance.parameters),
     selectedEntryIds: [...(instance.selectedEntryIds ?? [])].sort(),
+    roundOverrides: roundOverridesFor(snapshot, instance),
   };
 }
 
@@ -966,7 +1174,53 @@ function auditInstance(
   for (const [key, value] of Object.entries(current.parameters)) {
     push('coverage', `参数 ${key}`, previous.parameters?.[key], value);
   }
+  for (const [key, value] of Object.entries(previous.parameters ?? {})) {
+    push('coverage', `参数 ${key}`, value, current.parameters[key]);
+  }
   push('coverage', '明确选择的伤害条目', previous.selectedEntryIds ?? [], current.selectedEntryIds);
+  const beforeOverrides = new Map((previous.roundOverrides ?? []).map(item => [item.roundId, item]));
+  const afterOverrides = new Map((current.roundOverrides ?? []).map(item => [item.roundId, item]));
+  for (const [roundId, item] of afterOverrides) {
+    const before = beforeOverrides.get(roundId);
+    if (!before) {
+      if (item.parameters !== undefined) {
+        push('coverage', `轮次 ${roundId} 参数覆盖`, '继承', item.parameters);
+      }
+      if (item.hitIds !== undefined) {
+        push('coverage', `轮次 ${roundId} 命中覆盖`, '继承', item.hitIds);
+      }
+      continue;
+    }
+    const beforeParameters = sortedNumbers(before.parameters);
+    const afterParameters = sortedNumbers(item.parameters);
+    if (JSON.stringify(beforeParameters) !== JSON.stringify(afterParameters)) {
+      push(
+        'coverage',
+        `轮次 ${roundId} 参数覆盖`,
+        before.parameters === undefined ? '继承' : beforeParameters,
+        item.parameters === undefined ? '继承' : afterParameters,
+      );
+    }
+    const beforeHitIds = before.hitIds === undefined ? undefined : [...before.hitIds].sort();
+    const afterHitIds = item.hitIds === undefined ? undefined : [...item.hitIds].sort();
+    if (JSON.stringify(beforeHitIds) !== JSON.stringify(afterHitIds)) {
+      push(
+        'coverage',
+        `轮次 ${roundId} 命中覆盖`,
+        beforeHitIds === undefined ? '继承' : beforeHitIds,
+        afterHitIds === undefined ? '继承' : afterHitIds,
+      );
+    }
+  }
+  for (const [roundId, before] of beforeOverrides) {
+    if (afterOverrides.has(roundId)) continue;
+    if (before.parameters !== undefined) {
+      push('coverage', `轮次 ${roundId} 参数覆盖`, sortedNumbers(before.parameters), '继承');
+    }
+    if (before.hitIds !== undefined) {
+      push('coverage', `轮次 ${roundId} 命中覆盖`, [...before.hitIds].sort(), '继承');
+    }
+  }
   audit.needsReconfirmation = audit.changes.length > 0;
   return audit;
 }
@@ -983,30 +1237,194 @@ export function auditMechanismState(snapshot: CombatSnapshot): MechanismAuditEnt
   return audits;
 }
 
-/** Confirm the currently displayed state, stacks, and scoped hit coverage after reviewing an audit. */
-export function confirmMechanismState(
+export interface MechanismConditionStateView {
+  condition: MechanismCondition;
+  active: boolean;
+  needsReconfirmation: boolean;
+  changes: MechanismAuditChange[];
+}
+
+/** Effective trigger/coverage state of one instance, including legacy replay and stale detection. */
+export function mechanismConditionState(
   snapshot: CombatSnapshot,
-  instanceId: string,
-  confirmedAt = new Date().toISOString(),
+  instance: MechanismInstance,
+  definition: MechanismDefinition,
+): MechanismConditionStateView {
+  const condition = mechanismConditionOf(instance);
+  const audit = auditInstance(snapshot, instance, definition);
+  const needsReconfirmation = condition.status === 'confirmed' && audit.needsReconfirmation;
+  const owner = snapshot.characters.find(character => character.id === instance.characterId);
+  const chainReady = definition.requiresChain === undefined || (owner?.chains ?? 0) >= definition.requiresChain;
+  const conditionsReady = (definition.requiresConditions ?? []).every(conditionId =>
+    snapshot.conditions.includes(conditionId),
+  );
+  const targetsReady = definition.scope.selectedTargets !== true || (instance.targetCharacterIds?.length ?? 0) > 0;
+  const selectionReady = !(definition.entrySelection === 'explicit' && (instance.selectedEntryIds?.length ?? 0) === 0);
+  const active =
+    instance.enabled !== false &&
+    instance.verification === 'verified' &&
+    definition.verification === 'verified' &&
+    definition.unsupported === undefined &&
+    chainReady &&
+    conditionsReady &&
+    targetsReady &&
+    selectionReady &&
+    condition.status === 'confirmed' &&
+    !needsReconfirmation;
+  return { condition, active, needsReconfirmation, changes: audit.changes };
+}
+
+function staleDetail(name: string, changes: MechanismAuditChange[]): string {
+  return `${name} 的已确认条件已变化：${changes
+    .map(change => `${change.field}:${change.label} ${change.before}→${change.after}`)
+    .join('; ')}；请重新确认状态、次数或覆盖条件`;
+}
+
+/** Top-level plan audit: emit condition/stale issues once and return instances the per-round slices must skip. */
+export function auditMechanismPlan(
+  snapshot: CombatSnapshot,
+  options: MechanismSettlementOptions,
+  issues: CombatIssue[],
+): Set<string> {
+  const inactive = new Set<string>();
+  const plan = snapshot.mechanisms;
+  if (!plan) return inactive;
+  const effective = effectivePlan(plan, options.overrides);
+  for (const [index, instance] of effective.instances.entries()) {
+    if (instance.enabled === false) continue;
+    const definition = definitionFor(instance, plan);
+    if (!definition) continue;
+    if (definition.verification !== 'verified' || instance.verification !== 'verified' || definition.unsupported) {
+      continue;
+    }
+    if (options.assumeActive?.has(instance.id)) continue;
+    const condition = mechanismConditionOf(instance);
+    if (condition.status !== 'confirmed') {
+      inactive.add(instance.id);
+      issues.push(
+        issue(
+          'mechanism-condition',
+          'assumption',
+          `mechanisms.instances[${index}].condition`,
+          conditionDetail(definition.name, condition),
+        ),
+      );
+      continue;
+    }
+    if (options.skipAudit) continue;
+    const audit = auditInstance(snapshot, instance, definition);
+    if (audit.needsReconfirmation) {
+      inactive.add(instance.id);
+      issues.push(
+        issue(
+          'mechanism-stale',
+          'assumption',
+          `mechanisms.instances[${index}].confirmedDependency`,
+          staleDetail(definition.name, audit.changes),
+        ),
+      );
+    }
+  }
+  return inactive;
+}
+
+export interface SetMechanismConditionRequest {
+  instanceId: string;
+  status: MechanismConditionStatus;
+  statement?: string;
+  basis?: 'player' | 'agent';
+  recordedAt?: string;
+}
+
+/** Record player confirmation, an explicit Agent assumption, or an unknown condition. */
+export function setMechanismCondition(
+  snapshot: CombatSnapshot,
+  request: SetMechanismConditionRequest,
 ): MechanismEditResult {
-  const next = structuredClone(snapshot);
-  const plan = mechanismPlanOf(next);
-  const instance = plan.instances.find(item => item.id === instanceId);
+  const plan = mechanismPlanOf(snapshot);
+  const index = plan.instances.findIndex(item => item.id === request.instanceId);
+  const instance = plan.instances[index];
   if (!instance) {
     return fail(snapshot, [
-      issue('mechanism-unknown', 'error', 'mechanisms.instances', `机制实例 ${instanceId} 不在方案中`),
+      issue('mechanism-unknown', 'error', 'mechanisms.instances', `机制实例 ${request.instanceId} 不在方案中`),
     ]);
   }
   const definition = definitionFor(instance, plan);
   if (!definition) {
     return fail(snapshot, [
-      issue('mechanism-unknown', 'error', 'mechanisms.instances', `实例 ${instanceId} 的定义缺失`),
+      issue('mechanism-unknown', 'error', 'mechanisms.instances', `实例 ${request.instanceId} 的定义缺失`),
     ]);
   }
-  instance.confirmedDependency = mechanismDependencyKey(next, instance, definition);
-  instance.confirmedAt = confirmedAt;
-  next.mechanisms = plan;
+  const recordedAt = request.recordedAt ?? new Date().toISOString();
+  const statement = request.statement?.trim();
+  const path = `mechanisms.instances[${index}].condition`;
+  if (request.status !== 'confirmed' && request.status !== 'assumed' && request.status !== 'unknown') {
+    return fail(snapshot, [
+      issue('invalid-value', 'error', `${path}.status`, `未知的条件状态 ${String(request.status)}`),
+    ]);
+  }
+  if (request.status === 'confirmed' && request.basis !== 'player') {
+    return fail(snapshot, [
+      issue(
+        'mechanism-condition',
+        'error',
+        `${path}.basis`,
+        '只有玩家明确确认的条件才能标记为已确认（basis 必须为 player）',
+      ),
+    ]);
+  }
+  if (request.status === 'assumed' && request.basis !== 'agent' && request.basis !== 'player') {
+    return fail(snapshot, [
+      issue('mechanism-condition', 'error', `${path}.basis`, '推定条件必须标明来源（basis 必须为 player 或 agent）'),
+    ]);
+  }
+  if (request.status !== 'unknown' && (statement === undefined || statement === '')) {
+    return fail(snapshot, [
+      issue('mechanism-condition', 'error', `${path}.statement`, '已确认或推定的条件需要记录具体声明内容'),
+    ]);
+  }
+  if (request.basis !== undefined && request.basis !== 'player' && request.basis !== 'agent') {
+    return fail(snapshot, [issue('invalid-value', 'error', `${path}.basis`, 'basis 只能是 player 或 agent')]);
+  }
+  if (!Number.isFinite(Date.parse(recordedAt))) {
+    return fail(snapshot, [issue('invalid-value', 'error', `${path}.recordedAt`, 'recordedAt 必须是有效时间')]);
+  }
+  const next = structuredClone(snapshot);
+  const nextPlan = mechanismPlanOf(next);
+  const nextInstance = nextPlan.instances[index];
+  if (!nextInstance) return fail(snapshot, [issue('mechanism-unknown', 'error', 'mechanisms.instances', '实例不存在')]);
+  const condition: MechanismCondition = {
+    status: request.status,
+    ...(statement === undefined || statement === '' ? {} : { statement }),
+    ...(request.basis === undefined ? {} : { basis: request.basis }),
+    recordedAt,
+  };
+  nextInstance.condition = condition;
+  if (request.status === 'confirmed') {
+    nextInstance.confirmedDependency = mechanismDependencyKey(next, nextInstance, definition);
+    nextInstance.confirmedAt = recordedAt;
+  } else {
+    delete nextInstance.confirmedDependency;
+    delete nextInstance.confirmedAt;
+  }
+  next.mechanisms = nextPlan;
   return { ok: true, snapshot: next, issues: [] };
+}
+
+/** Confirm the currently displayed state, stacks, and scoped hit coverage after reviewing an audit. */
+export function confirmMechanismState(
+  snapshot: CombatSnapshot,
+  instanceId: string,
+  confirmedAt = new Date().toISOString(),
+  statement = '玩家确认当前状态、次数与覆盖条件',
+): MechanismEditResult {
+  return setMechanismCondition(snapshot, {
+    instanceId,
+    status: 'confirmed',
+    basis: 'player',
+    statement,
+    recordedAt: confirmedAt,
+  });
 }
 
 /* ---------------------------------------------------------------------------------------------
@@ -1109,16 +1527,17 @@ function derivedParameterValue(
   return Math.min(spec.max, Math.min(conversion.cap, surplus * conversion.perPoint));
 }
 
-function affectedEntriesFor(
+/** Entries inside one definition's scope, before any instance entry selection is applied. */
+export function mechanismScopeEntryIds(
   snapshot: CombatSnapshot,
-  instance: MechanismInstance,
   definition: MechanismDefinition,
+  ownerId: number,
+  instance?: MechanismInstance,
 ): string[] {
-  const targets = mechanismTargets(snapshot, definition, instance.characterId);
-  const targetSet = new Set(targets);
+  const targets = new Set(mechanismTargets(snapshot, definition, ownerId, instance));
   const ids: string[] = [];
   for (const entry of snapshot.entries) {
-    if (!targetSet.has(entry.ownerId)) continue;
+    if (!targets.has(entry.ownerId)) continue;
     const operation = definition.operations[0];
     if (operation === undefined) continue;
     if (operation.kind === 'damageEffect') {
@@ -1129,6 +1548,15 @@ function affectedEntriesFor(
       ids.push(entry.id);
     }
   }
+  return ids;
+}
+
+function affectedEntriesFor(
+  snapshot: CombatSnapshot,
+  instance: MechanismInstance,
+  definition: MechanismDefinition,
+): string[] {
+  const ids = mechanismScopeEntryIds(snapshot, definition, instance.characterId, instance);
   return instance.selectedEntryIds === undefined
     ? ids
     : ids.filter(entryId => instance.selectedEntryIds?.includes(entryId));
@@ -1166,7 +1594,7 @@ function instanceMatchesEntry(
   definition: MechanismDefinition,
   entry: DamageEntry,
 ): boolean {
-  const targets = mechanismTargets(snapshot, definition, instance.characterId);
+  const targets = mechanismTargets(snapshot, definition, instance.characterId, instance);
   if (!targets.includes(entry.ownerId)) return false;
   if (
     instance.selectedEntryIds !== undefined &&
@@ -1189,6 +1617,15 @@ export type MechanismLookupResult<T> =
   | { ok: true; value: T; issues: CombatIssue[] }
   | { ok: false; issues: CombatIssue[] };
 
+/** Entries one instance's declared operations can currently reach, before settlement. */
+export function mechanismAffectedEntryIds(
+  snapshot: CombatSnapshot,
+  instance: MechanismInstance,
+  definition: MechanismDefinition,
+): string[] {
+  return affectedEntriesFor(snapshot, instance, definition);
+}
+
 /** From one concrete damage entry back to the mechanisms and player-facing parameters it uses. */
 export function inspectDamageParameters(
   snapshot: CombatSnapshot,
@@ -1209,6 +1646,7 @@ export function inspectDamageParameters(
     const definition = definitionFor(instance, plan);
     if (!definition) continue;
     if (!instanceMatchesEntry(snapshot, instance, definition, entry)) continue;
+    const state = mechanismConditionState(snapshot, instance, definition);
     mechanisms.push({
       instanceId: instance.id,
       definitionId: definition.id,
@@ -1219,9 +1657,13 @@ export function inspectDamageParameters(
       source: instance.source,
       selectedEntryIds: instance.selectedEntryIds ?? [],
       selectionRequired:
-        definition.entrySelection === 'single-when-ambiguous' &&
         (instance.selectedEntryIds?.length ?? 0) === 0 &&
-        affectedEntriesFor(snapshot, instance, definition).length > 1,
+        (definition.entrySelection === 'explicit' ||
+          (definition.entrySelection === 'single-when-ambiguous' &&
+            affectedEntriesFor(snapshot, instance, definition).length > 1)),
+      condition: state.condition,
+      active: state.active,
+      needsReconfirmation: state.needsReconfirmation,
       parameters: parameterViews(snapshot, context, instance, definition),
     });
   }
@@ -1261,6 +1703,70 @@ function characterByQuery(snapshot: CombatSnapshot, query: number | string): Com
 
 function instanceMatchesMechanismQuery(definition: MechanismDefinition, query: string): boolean {
   return textMatches([definition.id, definition.name, ...definition.aliases], query);
+}
+
+export interface MechanismInstanceLookupRequest {
+  mechanism: string;
+  character?: number | string;
+}
+
+/** Resolve one mechanism instance by id, name, alias or definition id, optionally scoped to a character. */
+export function findMechanismInstance(
+  snapshot: CombatSnapshot,
+  request: MechanismInstanceLookupRequest,
+):
+  | { ok: true; instance: MechanismInstance; definition: MechanismDefinition; index: number }
+  | { ok: false; issues: CombatIssue[] } {
+  const plan = mechanismPlanOf(snapshot);
+  const byId = plan.instances.findIndex(item => item.id === request.mechanism);
+  let characterId: number | undefined;
+  if (request.character !== undefined) {
+    const character = characterByQuery(snapshot, request.character);
+    if (!character) {
+      return {
+        ok: false,
+        issues: [issue('unknown-reference', 'error', 'characters', `找不到角色 ${String(request.character)}`)],
+      };
+    }
+    characterId = character.id;
+  }
+  const candidates = plan.instances
+    .map((instance, index) => ({ instance, index, definition: definitionFor(instance, plan) }))
+    .filter(
+      item =>
+        item.definition !== undefined &&
+        (item.instance.id === request.mechanism || instanceMatchesMechanismQuery(item.definition, request.mechanism)) &&
+        (byId < 0 || item.index === byId) &&
+        (characterId === undefined || item.instance.characterId === characterId),
+    );
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      issues: [
+        issue(
+          'mechanism-unknown',
+          'error',
+          'mechanisms',
+          `没有找到机制实例或规则 "${request.mechanism}"${characterId === undefined ? '' : `（角色 ${characterId}）`}`,
+        ),
+      ],
+    };
+  }
+  if (candidates.length > 1) {
+    return {
+      ok: false,
+      issues: [
+        issue(
+          'mechanism-conflict',
+          'error',
+          'mechanisms',
+          `机制 "${request.mechanism}" 有多个实例（${candidates.map(item => item.instance.id).join(', ')}），请补充角色或实例 id`,
+        ),
+      ],
+    };
+  }
+  const target = candidates[0] as { instance: MechanismInstance; definition: MechanismDefinition; index: number };
+  return { ok: true, instance: target.instance, definition: target.definition, index: target.index };
 }
 
 export interface SetMechanismParameterRequest {
@@ -1396,8 +1902,7 @@ export function setMechanismParameter(
       if (siblingSpec !== undefined) sibling.parameters[siblingSpec.id] = request.value;
     }
   }
-  nextInstance.confirmedDependency = mechanismDependencyKey(next, nextInstance, target.definition);
-  nextInstance.confirmedAt = new Date().toISOString();
+  // Editing a parameter never confirms a condition or refreshes a previous confirmation digest.
   return { ok: true, snapshot: next, issues };
 }
 
@@ -1485,16 +1990,8 @@ export function addMechanism(snapshot: CombatSnapshot, request: AddMechanismRequ
       issue('unknown-reference', 'error', 'mechanisms.instances', `角色 ${request.characterId} 不在快照中`),
     ]);
   }
-  if (!definition.characterIds.includes(character.id)) {
-    return fail(snapshot, [
-      issue(
-        'unknown-reference',
-        'error',
-        'mechanisms.instances',
-        `${definition.name} 仅适用于角色 ${definition.characterIds.join(', ')}`,
-      ),
-    ]);
-  }
+  const applicability = applicabilityIssue(character, definition, 'mechanisms.instances');
+  if (applicability) return fail(snapshot, [applicability]);
   if (definition.requiresChain !== undefined && (character.chains ?? 0) < definition.requiresChain) {
     return fail(snapshot, [
       issue(
@@ -1573,9 +2070,8 @@ export function addMechanism(snapshot: CombatSnapshot, request: AddMechanismRequ
     enabled: true,
     source: structuredClone(definition.source),
     assumptions: [...definition.assumptions],
+    condition: { status: 'unknown', basis: 'agent', recordedAt: new Date().toISOString() },
   };
-  instance.confirmedDependency = mechanismDependencyKey(next, instance, definition);
-  instance.confirmedAt = new Date().toISOString();
   nextPlan.instances.push(instance);
   next.mechanisms = nextPlan;
   return { ok: true, snapshot: next, issues };
@@ -1614,7 +2110,7 @@ export function selectMechanismEntries(
       ),
     ]);
   }
-  const targets = new Set(mechanismTargets(snapshot, definition, instance.characterId));
+  const targets = new Set(mechanismTargets(snapshot, definition, instance.characterId, instance));
   const allowed = new Set(
     snapshot.entries
       .filter(entry => targets.has(entry.ownerId) && mechanismScopeMatchesEntry(definition.scope, entry))
@@ -1650,8 +2146,74 @@ export function selectMechanismEntries(
   if (!nextInstance) return fail(snapshot, [issue('mechanism-unknown', 'error', 'mechanisms.instances', '实例不存在')]);
   if (request.entryIds.length === 0) delete nextInstance.selectedEntryIds;
   else nextInstance.selectedEntryIds = [...request.entryIds];
-  nextInstance.confirmedDependency = mechanismDependencyKey(next, nextInstance, definition);
-  nextInstance.confirmedAt = new Date().toISOString();
+  // Selecting segments is an Agent/player edit, not confirmation of the trigger/coverage condition.
+  next.mechanisms = nextPlan;
+  return { ok: true, snapshot: next, issues: [] };
+}
+
+export interface SetMechanismTargetsRequest {
+  instanceId: string;
+  targetCharacterIds: number[];
+}
+
+/** Choose the explicit beneficiary characters for a rule with `scope.selectedTargets`. */
+export function setMechanismTargets(
+  snapshot: CombatSnapshot,
+  request: SetMechanismTargetsRequest,
+): MechanismEditResult {
+  const plan = mechanismPlanOf(snapshot);
+  const instance = plan.instances.find(item => item.id === request.instanceId);
+  if (!instance) {
+    return fail(snapshot, [
+      issue('mechanism-unknown', 'error', 'mechanisms.instances', `机制实例 ${request.instanceId} 不在方案中`),
+    ]);
+  }
+  const definition = definitionFor(instance, plan);
+  if (!definition) {
+    return fail(snapshot, [
+      issue('mechanism-unknown', 'error', `mechanisms.instances.${request.instanceId}.definitionId`, '实例定义缺失'),
+    ]);
+  }
+  if (!definition.scope.selectedTargets) {
+    return fail(snapshot, [
+      issue(
+        'mechanism-target',
+        'error',
+        `mechanisms.instances.${request.instanceId}.targetCharacterIds`,
+        `${definition.name} 不接受显式受益角色选择`,
+      ),
+    ]);
+  }
+  if (!Array.isArray(request.targetCharacterIds) || request.targetCharacterIds.length === 0) {
+    return fail(snapshot, [
+      issue(
+        'mechanism-target',
+        'error',
+        `mechanisms.instances.${request.instanceId}.targetCharacterIds`,
+        '需要至少指定一个受益角色',
+      ),
+    ]);
+  }
+  const known = new Set(snapshot.characters.map(character => character.id));
+  const unique = new Set(request.targetCharacterIds);
+  if (
+    request.targetCharacterIds.some(id => !Number.isInteger(id) || !known.has(id)) ||
+    unique.size !== request.targetCharacterIds.length
+  ) {
+    return fail(snapshot, [
+      issue(
+        'mechanism-target',
+        'error',
+        `mechanisms.instances.${request.instanceId}.targetCharacterIds`,
+        '受益角色必须是快照中不重复的角色 ID',
+      ),
+    ]);
+  }
+  const next = structuredClone(snapshot);
+  const nextPlan = mechanismPlanOf(next);
+  const nextInstance = nextPlan.instances.find(item => item.id === request.instanceId);
+  if (!nextInstance) return fail(snapshot, [issue('mechanism-unknown', 'error', 'mechanisms.instances', '实例不存在')]);
+  nextInstance.targetCharacterIds = [...request.targetCharacterIds].sort((left, right) => left - right);
   next.mechanisms = nextPlan;
   return { ok: true, snapshot: next, issues: [] };
 }
@@ -1680,6 +2242,8 @@ export interface CandidateInput {
     characterIds: number[];
     characterNames?: string[];
     requiresChain?: number;
+    equipment?: MechanismEquipmentBinding;
+    timing?: MechanismTiming;
     requiresConditions?: string[];
     scope: MechanismScope;
     entrySelection?: MechanismDefinition['entrySelection'];
@@ -1700,6 +2264,25 @@ export interface CandidateInput {
   };
 }
 
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function finiteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function nonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function operationLabel(value: unknown, index: number): string {
+  const id = asRecord(value)?.id;
+  return nonEmptyString(id) ? id : `operations[${index}]`;
+}
+
 function numbersIn(value: unknown, out: Set<number> = new Set()): Set<number> {
   if (typeof value === 'number' && Number.isFinite(value)) out.add(Math.abs(value));
   else if (typeof value === 'string') {
@@ -1712,16 +2295,153 @@ function numbersIn(value: unknown, out: Set<number> = new Set()): Set<number> {
   return out;
 }
 
-function operationNumbers(operation: MechanismOperation): number[] {
-  if (operation.kind === 'attributeConversion') {
-    return [operation.threshold, operation.perPoint, operation.cap];
+function operationNumbers(operation: unknown): number[] {
+  const op = asRecord(operation);
+  if (!op) return [];
+  if (op.kind === 'attributeConversion') {
+    return [op.threshold, op.perPoint, op.cap].filter(finiteNumber);
   }
-  const amount = operation.amount;
-  if (amount.formula === 'constant') return [amount.value];
-  if (amount.formula === 'perStack') return [amount.perStack];
-  if (amount.formula === 'product') return [amount.coefficient];
-  if (amount.formula === 'linearCap') return [amount.offset, amount.perUnit, amount.cap];
-  return [amount.base, amount.perStack];
+  const amount = asRecord(op.amount);
+  if (!amount) return [];
+  const values =
+    amount.formula === 'constant'
+      ? [amount.value]
+      : amount.formula === 'perStack'
+        ? [amount.perStack]
+        : amount.formula === 'product'
+          ? [amount.coefficient]
+          : amount.formula === 'linearCap'
+            ? [amount.offset, amount.perUnit, amount.cap]
+            : amount.formula === 'constantPlusPerStack'
+              ? [amount.base, amount.perStack]
+              : [];
+  return values.filter(finiteNumber);
+}
+
+function validateCandidateAmount(value: unknown, path: string, issues: CombatIssue[]): boolean {
+  const amount = asRecord(value);
+  if (!amount) {
+    issues.push(issue('missing-field', 'error', path, 'operation amount 必须是对象，含 formula 与对应字段'));
+    return false;
+  }
+  let ok = true;
+  const missing = (field: string, detail: string) => {
+    ok = false;
+    issues.push(issue('missing-field', 'error', `${path}.${field}`, detail));
+  };
+  const invalid = (field: string, detail: string) => {
+    ok = false;
+    issues.push(issue('invalid-value', 'error', `${path}.${field}`, detail));
+  };
+  if (!nonEmptyString(amount.formula)) {
+    missing('formula', 'amount 需要字符串 formula');
+    return false;
+  }
+  if (amount.formula === 'constant') {
+    if (!finiteNumber(amount.value)) missing('value', 'constant amount 需要有限数字 value');
+  } else if (amount.formula === 'perStack') {
+    if (!finiteNumber(amount.perStack)) missing('perStack', 'perStack amount 需要有限数字 perStack');
+    if (!nonEmptyString(amount.parameter)) missing('parameter', 'perStack amount 需要非空字符串 parameter');
+  } else if (amount.formula === 'constantPlusPerStack') {
+    if (!finiteNumber(amount.base)) missing('base', 'constantPlusPerStack amount 需要有限数字 base');
+    if (!finiteNumber(amount.perStack)) missing('perStack', 'constantPlusPerStack amount 需要有限数字 perStack');
+    if (!nonEmptyString(amount.parameter)) missing('parameter', 'constantPlusPerStack amount 需要非空字符串 parameter');
+  } else if (amount.formula === 'product') {
+    if (!finiteNumber(amount.coefficient)) missing('coefficient', 'product amount 需要有限数字 coefficient');
+    if (!Array.isArray(amount.parameters) || amount.parameters.some(item => !nonEmptyString(item))) {
+      missing('parameters', 'product amount 需要非空字符串数组 parameters');
+    }
+  } else if (amount.formula === 'linearCap') {
+    for (const key of ['offset', 'perUnit', 'cap']) {
+      if (!finiteNumber(amount[key])) missing(key, `linearCap amount 需要有限数字 ${key}`);
+    }
+    if (!nonEmptyString(amount.parameter)) missing('parameter', 'linearCap amount 需要非空字符串 parameter');
+  } else {
+    invalid(
+      'formula',
+      `未知的 amount formula "${amount.formula}"；可用 constant/perStack/constantPlusPerStack/product/linearCap`,
+    );
+  }
+  return ok;
+}
+
+function inspectCandidateOperation(
+  value: unknown,
+  index: number,
+  path: string,
+  issues: CombatIssue[],
+): { label: string; operation?: MechanismOperation; unsupportedReason?: string } {
+  const label = operationLabel(value, index);
+  const record = asRecord(value);
+  if (!record) {
+    issues.push(issue('invalid-value', 'error', path, '机制运算必须是对象'));
+    return { label };
+  }
+  let ok = true;
+  const missing = (field: string, detail: string) => {
+    ok = false;
+    issues.push(issue('missing-field', 'error', `${path}.${field}`, detail));
+  };
+  if (!nonEmptyString(record.id)) missing('id', '机制运算需要稳定 id');
+  if (!nonEmptyString(record.kind)) {
+    missing('kind', '机制运算需要字符串 kind（damageEffect/statModifier/attributeConversion）');
+    return { label };
+  }
+  const kind = record.kind;
+  if (kind === 'damageEffect' || kind === 'statModifier') {
+    if (kind === 'damageEffect') {
+      if (!nonEmptyString(record.effectKind)) {
+        missing('effectKind', 'damageEffect 需要字符串 effectKind，例如 damageBonus、multiplierBoost');
+      }
+    } else if (!nonEmptyString(record.stat)) {
+      missing('stat', 'statModifier 需要字符串 stat，例如 atkPct、critRate、elementDmg:气动');
+    }
+    if (!validateCandidateAmount(record.amount, `${path}.amount`, issues)) ok = false;
+  } else if (kind === 'attributeConversion') {
+    if (!nonEmptyString(record.fromStat)) missing('fromStat', 'attributeConversion 需要字符串 fromStat');
+    if (!nonEmptyString(record.toStat)) missing('toStat', 'attributeConversion 需要字符串 toStat');
+    for (const key of ['threshold', 'perPoint', 'cap']) {
+      if (!finiteNumber(record[key])) missing(key, `attributeConversion 需要有限数字 ${key}`);
+    }
+  } else {
+    const reason = `未定义的机制运算 "${kind}"；伤害类请使用 kind:"damageEffect"、effectKind 与 amount:{formula,...}`;
+    issues.push(issue('mechanism-unsupported', 'error', path, `${label}: ${reason}`));
+    return { label, unsupportedReason: reason };
+  }
+  if (!ok) return { label };
+  return { label, operation: record as unknown as MechanismOperation };
+}
+
+function validateCandidateParameters(value: unknown, issues: CombatIssue[]): void {
+  if (value === undefined) return;
+  if (!Array.isArray(value)) {
+    issues.push(issue('invalid-value', 'error', 'declaration.parameters', 'declaration.parameters 必须是数组'));
+    return;
+  }
+  for (const [index, raw] of value.entries()) {
+    const path = `declaration.parameters[${index}]`;
+    const spec = asRecord(raw);
+    if (!spec) {
+      issues.push(issue('invalid-value', 'error', path, '参数定义必须是对象'));
+      continue;
+    }
+    for (const key of ['id', 'name', 'description'] as const) {
+      if (!nonEmptyString(spec[key])) {
+        issues.push(issue('missing-field', 'error', `${path}.${key}`, `参数定义需要非空字符串 ${key}`));
+      }
+    }
+    if (!nonEmptyString(spec.unit)) {
+      issues.push(issue('missing-field', 'error', `${path}.unit`, '参数定义需要字符串 unit（percent/points/count）'));
+    }
+    for (const key of ['min', 'max', 'default'] as const) {
+      if (!finiteNumber(spec[key])) {
+        issues.push(issue('missing-field', 'error', `${path}.${key}`, `参数定义需要有限数字 ${key}`));
+      }
+    }
+    if (spec.source !== 'player' && spec.source !== 'derived') {
+      issues.push(issue('missing-field', 'error', `${path}.source`, '参数定义 source 只能是 player 或 derived'));
+    }
+  }
 }
 
 /**
@@ -1734,79 +2454,199 @@ export function createMechanismCandidate(input: CandidateInput): {
   issues: CombatIssue[];
 } {
   const issues: CombatIssue[] = [];
-  const quote = input.nanoka.quote.trim();
+  const declarationRecord = asRecord(input?.declaration);
+  const nanokaRecord = asRecord(input?.nanoka);
+  if (!declarationRecord) issues.push(issue('missing-field', 'error', 'declaration', '候选规则需要 declaration 对象'));
+  if (!nanokaRecord) issues.push(issue('missing-field', 'error', 'nanoka', '候选规则需要 nanoka 对象'));
+  const declaration = (declarationRecord ?? {}) as unknown as CandidateInput['declaration'];
+  const nanoka = (nanokaRecord ?? {}) as unknown as CandidateInput['nanoka'];
+  const prefix = typeof declaration?.id === 'string' && declaration.id !== '' ? declaration.id : 'candidate';
+  if (typeof declaration?.id !== 'string' || declaration.id.trim() === '') {
+    issues.push(issue('missing-field', 'error', 'declaration.id', '候选规则需要稳定的 id'));
+  }
+  if (typeof declaration?.version !== 'string' || declaration.version.trim() === '') {
+    issues.push(issue('missing-field', 'error', 'declaration.version', '候选规则需要语义版本 version'));
+  }
+  if (typeof declaration?.name !== 'string' || declaration.name.trim() === '') {
+    issues.push(issue('missing-field', 'error', 'declaration.name', '候选规则需要可读名称 name'));
+  }
+  if (
+    (!Array.isArray(declaration?.characterIds) || declaration.characterIds.length === 0) &&
+    declaration?.equipment === undefined
+  ) {
+    issues.push(issue('missing-field', 'error', 'declaration.characterIds', '候选规则需要至少一个角色 ID 或装备绑定'));
+  }
+  if (!declaration?.scope || typeof declaration.scope !== 'object' || Array.isArray(declaration.scope)) {
+    issues.push(issue('missing-field', 'error', 'declaration.scope', '候选规则需要作用域 scope 对象'));
+  }
+  let timing: MechanismTiming | undefined;
+  if (declaration?.timing !== undefined) {
+    const raw = asRecord(declaration.timing);
+    if (!raw) {
+      issues.push(issue('schema', 'error', 'declaration.timing', '机制持续时间必须是对象'));
+    } else {
+      const durationSeconds = raw.durationSeconds;
+      const trigger = raw.trigger;
+      if (typeof durationSeconds !== 'number' || !Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+        issues.push(issue('schema', 'error', 'declaration.timing.durationSeconds', '持续时间必须是正数秒数'));
+      }
+      if (trigger !== undefined && (typeof trigger !== 'string' || trigger.trim() === '')) {
+        issues.push(issue('schema', 'error', 'declaration.timing.trigger', '触发 ID 必须是非空字符串'));
+      }
+      if (
+        typeof durationSeconds === 'number' &&
+        Number.isFinite(durationSeconds) &&
+        durationSeconds > 0 &&
+        (trigger === undefined || (typeof trigger === 'string' && trigger.trim() !== ''))
+      ) {
+        timing = {
+          durationSeconds,
+          ...(typeof trigger === 'string' ? { trigger: trigger.trim() } : {}),
+        };
+      }
+    }
+  }
+  let equipment: MechanismEquipmentBinding | undefined;
+  if (declaration?.equipment !== undefined) {
+    const raw = asRecord(declaration.equipment);
+    if (!raw) {
+      issues.push(issue('schema', 'error', 'declaration.equipment', '装备绑定必须是对象'));
+    } else {
+      const kind = raw.kind;
+      const id = raw.id;
+      const pieces = raw.pieces;
+      if (kind !== 'weapon' && kind !== 'sonata') {
+        issues.push(issue('schema', 'error', 'declaration.equipment.kind', '装备绑定 kind 必须是 weapon 或 sonata'));
+      }
+      if (!finiteNumber(id) || !Number.isInteger(id) || id <= 0) {
+        issues.push(issue('schema', 'error', 'declaration.equipment.id', '装备绑定需要正整数 id'));
+      }
+      if (kind === 'sonata' && (!finiteNumber(pieces) || !Number.isInteger(pieces) || pieces <= 0)) {
+        issues.push(issue('schema', 'error', 'declaration.equipment.pieces', '合鸣套装绑定需要正整数 pieces'));
+      }
+      if (kind === 'weapon' && pieces !== undefined) {
+        issues.push(issue('schema', 'error', 'declaration.equipment.pieces', '武器绑定不应声明 pieces'));
+      }
+      if (
+        (kind === 'weapon' || kind === 'sonata') &&
+        finiteNumber(id) &&
+        Math.floor(id) === id &&
+        id > 0 &&
+        (kind === 'weapon' ? pieces === undefined : finiteNumber(pieces) && Math.floor(pieces) === pieces && pieces > 0)
+      ) {
+        equipment = kind === 'weapon' ? { kind, id } : { kind, id, pieces: pieces as number };
+      }
+    }
+  }
+  if (typeof nanoka?.version !== 'string' || nanoka.version.trim() === '') {
+    issues.push(issue('missing-field', 'error', 'nanoka.version', '候选规则需要 Nanoka 版本'));
+  }
+  if (typeof nanoka?.lang !== 'string' || nanoka.lang.trim() === '') {
+    issues.push(issue('missing-field', 'error', 'nanoka.lang', '候选规则需要 Nanoka 语言'));
+  }
+  if (typeof nanoka?.ref !== 'string' || nanoka.ref.trim() === '') {
+    issues.push(issue('missing-field', 'error', 'nanoka.ref', '候选规则需要 Nanoka 来源引用 ref'));
+  }
+  const quote = typeof nanoka?.quote === 'string' ? nanoka.quote.trim() : '';
   if (quote === '') {
-    issues.push(
-      issue('mechanism-evidence', 'error', `${input.declaration.id}.quote`, '候选规则必须保存 Nanoka 原文引用'),
-    );
+    issues.push(issue('mechanism-evidence', 'error', `${prefix}.quote`, '候选规则必须保存 Nanoka 原文引用'));
   }
+  const rawOperations = Array.isArray(declaration?.operations) ? declaration.operations : [];
+  if (!Array.isArray(declaration?.operations) || rawOperations.length === 0) {
+    issues.push(issue('missing-field', 'error', 'declaration.operations', '候选规则至少需要一个受支持的运算'));
+  }
+  const operations: MechanismOperation[] = [];
+  const operationNumbersList: { path: string; numbers: number[] }[] = [];
   const operationIssues: string[] = [];
-  for (const operation of input.declaration.operations) {
-    const supported = supportedOperation(operation);
-    if (!supported.ok) operationIssues.push(`${operation.id}: ${supported.reason}`);
+  for (const [index, raw] of rawOperations.entries()) {
+    const path = `declaration.operations[${index}]`;
+    const checked = inspectCandidateOperation(raw, index, path, issues);
+    if (checked.unsupportedReason !== undefined) {
+      operationIssues.push(`${checked.label}: ${checked.unsupportedReason}`);
+      continue;
+    }
+    if (!checked.operation) continue;
+    const supported = supportedOperation(checked.operation);
+    if (!supported.ok) {
+      const detail = `${checked.label}: ${supported.reason}`;
+      operationIssues.push(detail);
+      issues.push(issue('mechanism-unsupported', 'error', path, detail));
+    }
+    operations.push(checked.operation);
+    operationNumbersList.push({ path, numbers: operationNumbers(checked.operation) });
   }
-  if (operationIssues.length > 0) {
-    issues.push(
-      issue(
-        'mechanism-unsupported',
-        'error',
-        `${input.declaration.id}.operations`,
-        `当前内核无法表达：${operationIssues.join('；')}`,
-      ),
-    );
-  }
+  validateCandidateParameters(declaration?.parameters, issues);
   const evidenceNumbers = numbersIn(quote);
-  for (const value of numbersIn(input.nanoka.param)) evidenceNumbers.add(value);
-  for (const operation of input.declaration.operations) {
-    for (const value of operationNumbers(operation)) {
+  for (const value of numbersIn(nanoka?.param)) evidenceNumbers.add(value);
+  for (const entry of operationNumbersList) {
+    for (const value of entry.numbers) {
       if (!evidenceNumbers.has(Math.abs(value))) {
         issues.push(
           issue(
             'mechanism-evidence',
             'error',
-            `${input.declaration.id}.operations.${operation.id}`,
+            entry.path,
             `数值 ${value} 没有出现在原文或 param 中；候选规则必须有依据`,
           ),
         );
       }
     }
   }
-  if (input.declaration.operations.some(operation => operation.kind === 'damageEffect')) {
-    if ((input.nanoka.damageIds ?? []).length === 0) {
-      issues.push(
-        issue('mechanism-evidence', 'error', `${input.declaration.id}.damageIds`, '伤害类候选规则必须给出对应伤害 ID'),
-      );
-    }
+  const damageIds = Array.isArray(nanoka?.damageIds) ? nanoka.damageIds : [];
+  if (damageIds.some(id => typeof id !== 'string' || id.trim() === '')) {
+    issues.push(issue('mechanism-evidence', 'error', `${prefix}.damageIds`, '伤害 ID 必须是非空字符串'));
+  }
+  if (new Set(damageIds).size !== damageIds.length) {
+    issues.push(issue('mechanism-evidence', 'error', `${prefix}.damageIds`, '伤害 ID 不得重复'));
+  }
+  const damageEffect = operations.some(operation => operation.kind === 'damageEffect');
+  if (damageEffect && damageIds.length === 0) {
+    issues.push(issue('mechanism-evidence', 'error', `${prefix}.damageIds`, '伤害类候选规则必须给出对应伤害 ID'));
+  }
+  const scopeDamageIds = Array.isArray(declaration?.scope?.damageIds)
+    ? declaration.scope.damageIds.filter(id => typeof id === 'string')
+    : [];
+  if (damageEffect && scopeDamageIds.some(id => !damageIds.includes(id))) {
+    issues.push(
+      issue(
+        'mechanism-evidence',
+        'error',
+        `${prefix}.scope.damageIds`,
+        'scope.damageIds 必须全部列入 nanoka.damageIds 证据引用',
+      ),
+    );
   }
   const rejected = issues.some(item => item.code === 'mechanism-unsupported');
   const definition: MechanismDefinition = {
-    id: input.declaration.id,
-    version: input.declaration.version,
-    name: input.declaration.name,
-    aliases: input.declaration.aliases ?? [],
-    kind: input.declaration.kind,
-    characterIds: input.declaration.characterIds,
-    characterNames: input.declaration.characterNames ?? [],
-    scope: input.declaration.scope,
-    ...(input.declaration.entrySelection === undefined ? {} : { entrySelection: input.declaration.entrySelection }),
-    parameters: input.declaration.parameters ?? [],
-    operations: input.declaration.operations,
-    family: input.declaration.family,
+    id: declaration.id,
+    version: declaration.version,
+    name: declaration.name,
+    aliases: Array.isArray(declaration.aliases) ? declaration.aliases : [],
+    kind: declaration.kind,
+    characterIds: Array.isArray(declaration.characterIds) ? declaration.characterIds : [],
+    characterNames: Array.isArray(declaration.characterNames) ? declaration.characterNames : [],
+    ...(equipment === undefined ? {} : { equipment }),
+    ...(timing === undefined ? {} : { timing }),
+    scope: declaration.scope,
+    ...(declaration.entrySelection === undefined ? {} : { entrySelection: declaration.entrySelection }),
+    parameters: Array.isArray(declaration.parameters) ? declaration.parameters : [],
+    operations,
+    family: declaration.family,
     source: {
       kind: 'nanoka',
-      version: input.nanoka.version,
-      lang: input.nanoka.lang,
-      ...(input.nanoka.fetchedAt === undefined ? {} : { fetchedAt: input.nanoka.fetchedAt }),
-      ref: input.nanoka.ref,
+      version: nanoka.version,
+      lang: nanoka.lang,
+      ...(nanoka.fetchedAt === undefined ? {} : { fetchedAt: nanoka.fetchedAt }),
+      ref: nanoka.ref,
     },
     evidence: {
       quote,
-      refs: [input.nanoka.ref, ...(input.nanoka.damageIds ?? []).map(id => `skill.damage/${id}`)],
-      version: input.nanoka.version,
-      lang: input.nanoka.lang,
-      ...(input.nanoka.fetchedAt === undefined ? {} : { fetchedAt: input.nanoka.fetchedAt }),
+      refs: [nanoka.ref, ...damageIds.map(id => `skill.damage/${id}`)],
+      version: nanoka.version,
+      lang: nanoka.lang,
+      ...(nanoka.fetchedAt === undefined ? {} : { fetchedAt: nanoka.fetchedAt }),
     },
-    assumptions: input.declaration.assumptions ?? [],
+    assumptions: declaration.assumptions ?? [],
     verification: rejected ? 'rejected' : 'candidate',
     ...(rejected
       ? {
@@ -1816,7 +2656,7 @@ export function createMechanismCandidate(input: CandidateInput): {
           },
         }
       : {}),
-    ...(input.declaration.notes === undefined ? {} : { notes: input.declaration.notes }),
+    ...(declaration.notes === undefined ? {} : { notes: declaration.notes }),
   };
   if (input.declaration.requiresChain !== undefined) definition.requiresChain = input.declaration.requiresChain;
   if (input.declaration.requiresConditions !== undefined) {
@@ -1864,16 +2704,19 @@ export function addMechanismCandidate(snapshot: CombatSnapshot, request: AddCand
   if (plan.instances.some(item => item.id === id)) {
     return fail(snapshot, [issue('mechanism-duplicate', 'error', 'mechanisms.instances', `机制实例 id ${id} 已存在`)]);
   }
-  if (!definition.characterIds.includes(request.characterId)) {
+  const character = snapshot.characters.find(item => item.id === request.characterId);
+  if (!character) {
     return fail(snapshot, [
       issue(
         'unknown-reference',
         'error',
         `mechanisms.instances.${id}.characterId`,
-        `${definition.name} 仅适用于角色 ${definition.characterIds.join(', ')}`,
+        `角色 ${request.characterId} 不在快照中`,
       ),
     ]);
   }
+  const applicability = applicabilityIssue(character, definition, `mechanisms.instances.${id}.characterId`);
+  if (applicability) return fail(snapshot, [applicability]);
   const parameters: Record<string, number> = {};
   for (const spec of definition.parameters) {
     const value = request.parameters?.[spec.id] ?? spec.default;
@@ -1904,10 +2747,9 @@ export function addMechanismCandidate(snapshot: CombatSnapshot, request: AddCand
     enabled: true,
     source: structuredClone(definition.source),
     assumptions: [...definition.assumptions],
+    condition: { status: 'unknown', basis: 'agent', recordedAt: new Date().toISOString() },
   };
   if (definition.evidence !== undefined) instance.evidence = structuredClone(definition.evidence);
-  instance.confirmedDependency = mechanismDependencyKey(next, instance, definition);
-  instance.confirmedAt = new Date().toISOString();
   plan.instances.push(instance);
   next.mechanisms = plan;
   return { ok: true, snapshot: next, issues };
@@ -1972,15 +2814,15 @@ export function reviewMechanismCandidate(
       issue('mechanism-evidence', 'error', `mechanisms.definitions.${definition.id}`, '候选规则缺少原文引用'),
     );
   }
-  for (const operation of definition.operations) {
+  for (const [operationIndex, operation] of definition.operations.entries()) {
     const supported = supportedOperation(operation);
     if (!supported.ok) {
       issues.push(
         issue(
           'mechanism-unsupported',
           'error',
-          `mechanisms.definitions.${definition.id}.operations.${operation.id}`,
-          supported.reason,
+          `mechanisms.definitions.${definition.id}.operations[${operationIndex}]`,
+          `${operationLabel(operation, operationIndex)}：${supported.reason}`,
         ),
       );
     }
@@ -2013,8 +2855,7 @@ export function reviewMechanismCandidate(
   stored.review = review;
   instance.verification = 'verified';
   instance.review = review;
-  instance.confirmedDependency = mechanismDependencyKey(next, instance, stored);
-  instance.confirmedAt = review.reviewedAt;
+  // Reviewing the rule definition does not confirm the plan's trigger/coverage condition.
   next.mechanisms = plan;
   return { ok: true, snapshot: next, issues };
 }
@@ -2140,10 +2981,17 @@ export function validateMechanismPlan(
       if (definition.evidence.quote.trim() === '') {
         issues.push(issue('mechanism-evidence', 'error', `${path}.evidence.quote`, '已验证规则必须有原文引用'));
       }
-      for (const operation of definition.operations) {
+      for (const [operationIndex, operation] of definition.operations.entries()) {
         const supported = supportedOperation(operation);
         if (!supported.ok) {
-          issues.push(issue('mechanism-unsupported', 'error', `${path}.operations.${operation.id}`, supported.reason));
+          issues.push(
+            issue(
+              'mechanism-unsupported',
+              'error',
+              `${path}.operations[${operationIndex}]`,
+              `${operationLabel(operation, operationIndex)}：${supported.reason}`,
+            ),
+          );
         }
       }
     }
@@ -2213,6 +3061,41 @@ export function validateMechanismPlan(
         ),
       );
     }
+    if (instance.condition !== undefined) {
+      const condition = instance.condition as Partial<MechanismCondition>;
+      if (condition.status !== 'confirmed' && condition.status !== 'assumed' && condition.status !== 'unknown') {
+        issues.push(
+          issue(
+            'mechanism-condition',
+            'error',
+            `${path}.condition.status`,
+            `未知的条件状态 ${String(condition.status)}`,
+          ),
+        );
+      }
+      if (condition.status === 'confirmed' && condition.basis !== undefined && condition.basis !== 'player') {
+        issues.push(issue('mechanism-condition', 'error', `${path}.condition.basis`, '已确认条件必须由玩家确认'));
+      }
+      if (
+        condition.status === 'assumed' &&
+        condition.basis !== undefined &&
+        condition.basis !== 'agent' &&
+        condition.basis !== 'player'
+      ) {
+        issues.push(
+          issue('mechanism-condition', 'error', `${path}.condition.basis`, '推定条件的来源只能是玩家或 Agent'),
+        );
+      }
+      if (
+        condition.status === 'confirmed' &&
+        condition.basis === 'player' &&
+        (condition.statement === undefined || condition.statement.trim() === '')
+      ) {
+        issues.push(
+          issue('mechanism-condition', 'error', `${path}.condition.statement`, '已确认条件需要记录玩家声明内容'),
+        );
+      }
+    }
   }
   return issues;
 }
@@ -2271,6 +3154,43 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
       if (definition.requiresChain !== undefined && typeof definition.requiresChain !== 'number') {
         bad('schema', 'requiresChain 必须是数字', `${at}.requiresChain`);
       }
+      if (definition.timing !== undefined) {
+        const timing = definition.timing;
+        if (!record(timing)) {
+          bad('schema', '机制持续时间必须是对象', `${at}.timing`);
+        } else {
+          if (
+            typeof timing.durationSeconds !== 'number' ||
+            !Number.isFinite(timing.durationSeconds) ||
+            timing.durationSeconds <= 0
+          ) {
+            bad('schema', '持续时间必须是正数秒数', `${at}.timing.durationSeconds`);
+          }
+          if (timing.trigger !== undefined && (typeof timing.trigger !== 'string' || timing.trigger.trim() === '')) {
+            bad('schema', '触发 ID 必须是非空字符串', `${at}.timing.trigger`);
+          }
+        }
+      }
+      if (definition.equipment !== undefined) {
+        const equipment = definition.equipment;
+        if (!record(equipment)) {
+          bad('schema', '装备绑定必须是对象', `${at}.equipment`);
+        } else {
+          if (equipment.kind !== 'weapon' && equipment.kind !== 'sonata') {
+            bad('schema', '装备绑定 kind 必须是 weapon 或 sonata', `${at}.equipment.kind`);
+          }
+          if (typeof equipment.id !== 'number' || !Number.isInteger(equipment.id) || equipment.id <= 0) {
+            bad('schema', '装备绑定需要正整数 id', `${at}.equipment.id`);
+          }
+          if (equipment.kind === 'sonata') {
+            if (typeof equipment.pieces !== 'number' || !Number.isInteger(equipment.pieces) || equipment.pieces <= 0) {
+              bad('schema', '合鸣套装绑定需要正整数 pieces', `${at}.equipment.pieces`);
+            }
+          } else if (equipment.pieces !== undefined) {
+            bad('schema', '武器绑定不应声明 pieces', `${at}.equipment.pieces`);
+          }
+        }
+      }
       if (!record(definition.scope)) {
         bad('schema', '机制定义 scope 必须是对象', `${at}.scope`);
       } else {
@@ -2294,8 +3214,14 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
         }
         if (scope.team !== undefined && typeof scope.team !== 'boolean')
           bad('schema', 'team 必须是布尔值', `${at}.scope.team`);
+        if (scope.selectedTargets !== undefined && typeof scope.selectedTargets !== 'boolean')
+          bad('schema', 'selectedTargets 必须是布尔值', `${at}.scope.selectedTargets`);
       }
-      if (definition.entrySelection !== undefined && definition.entrySelection !== 'single-when-ambiguous') {
+      if (
+        definition.entrySelection !== undefined &&
+        definition.entrySelection !== 'single-when-ambiguous' &&
+        definition.entrySelection !== 'explicit'
+      ) {
         bad('schema', '未知的 entrySelection 策略', `${at}.entrySelection`);
       }
       if (definition.source === undefined || !record(definition.source) || typeof definition.source.kind !== 'string') {
@@ -2418,6 +3344,14 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
         if (typeof instance[key] !== 'string') bad('missing-field', `实例 ${key} 必须是字符串`, `${at}.${key}`);
       }
       if (typeof instance.characterId !== 'number') bad('missing-field', '实例需要 characterId', `${at}.characterId`);
+      if (instance.targetCharacterIds !== undefined) {
+        if (
+          !Array.isArray(instance.targetCharacterIds) ||
+          instance.targetCharacterIds.some(id => typeof id !== 'number')
+        ) {
+          bad('schema', 'targetCharacterIds 必须是数字数组', `${at}.targetCharacterIds`);
+        }
+      }
       if (instance.parameters === undefined || !record(instance.parameters)) {
         bad('missing-field', '机制实例 parameters 必须是对象', `${at}.parameters`);
       }
@@ -2430,6 +3364,32 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
         bad('schema', '实例 assumptions 必须是字符串数组', `${at}.assumptions`);
       }
       if (instance.selectedEntryIds !== undefined) stringArray(instance.selectedEntryIds, `${at}.selectedEntryIds`);
+      if (instance.condition !== undefined) {
+        const conditionPath = `${at}.condition`;
+        if (!record(instance.condition)) {
+          bad('schema', '实例 condition 必须是对象', conditionPath);
+        } else {
+          const condition = instance.condition;
+          if (typeof condition.status !== 'string') {
+            bad('missing-field', 'condition.status 必须是字符串', `${conditionPath}.status`);
+          } else if (
+            condition.status !== 'confirmed' &&
+            condition.status !== 'assumed' &&
+            condition.status !== 'unknown'
+          ) {
+            bad('schema', `未知的条件状态 ${condition.status}`, `${conditionPath}.status`);
+          }
+          if (condition.statement !== undefined && typeof condition.statement !== 'string') {
+            bad('schema', 'condition.statement 必须是字符串', `${conditionPath}.statement`);
+          }
+          if (condition.basis !== undefined && condition.basis !== 'player' && condition.basis !== 'agent') {
+            bad('schema', 'condition.basis 只能是 player 或 agent', `${conditionPath}.basis`);
+          }
+          if (condition.recordedAt !== undefined && typeof condition.recordedAt !== 'string') {
+            bad('schema', 'condition.recordedAt 必须是字符串', `${conditionPath}.recordedAt`);
+          }
+        }
+      }
     });
   }
   return issues;

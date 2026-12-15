@@ -1,14 +1,19 @@
 import type * as React from 'react';
+import { planAssumptions } from '../../shared/combat/plan.ts';
 import type { CombatDraft, EditorRequest, EditorState, Library } from '../../shared/combat/editor.ts';
+import type { MechanismAssumptionInput, PendingMechanismView } from '../../shared/combat/service.ts';
 import type { ConnectionStore } from '../connection.ts';
 import { portraitUrl, type PortraitIndexStore } from '../portrait-index.ts';
 import { cachedImage } from '../image-cache.ts';
 import type { PaneProps } from '../pane.tsx';
 import { CHARACTERS_TAB_KIND } from '../characters.ts';
-import { format, issueDetail, issueText, pages, request, startDraft, term } from './model.ts';
+import { fill, format, issueDetail, issueText, pages, request, startDraft, term } from './model.ts';
 import { createRotation } from './rotation.tsx';
 import { createSetup } from './setup.tsx';
 import { createAnalysis } from './analysis.tsx';
+import { createLoopState } from './state.tsx';
+import { createPendingBuffs, type PendingAssumptionState } from './pending.tsx';
+import { createCandidateReview } from './candidates.tsx';
 import controls from '../controls.css';
 import style from './panel.css';
 
@@ -17,7 +22,10 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
   const { useState, useEffect, useSyncExternalStore, useRef } = React;
   const Rotation = createRotation(React),
     Setup = createSetup(React),
-    Analysis = createAnalysis(React);
+    LoopState = createLoopState(React),
+    Analysis = createAnalysis(React),
+    Pending = createPendingBuffs(React),
+    Candidates = createCandidateReview(React);
   function Portrait({ id, name }: { id: number; name: string }) {
     const { catalog, version } = useSyncExternalStore(portraits.subscribe, portraits.getSnapshot);
     const [url, setUrl] = useState<string>();
@@ -54,7 +62,17 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
       [memberIndex, setMember] = useState(0);
     const [compare, setCompare] = useState('');
     const [trial, setTrial] = useState<CombatDraft>();
+    const [assumptions, setAssumptionsState] = useState<PendingAssumptionState[]>([]);
     const current = useRef(0);
+    const assumptionKey = JSON.stringify(assumptions);
+    function setAssumptions(next: PendingAssumptionState[]) {
+      setAssumptionsState(next);
+      setState(old =>
+        old?.gainPreview || old?.combinationPreview
+          ? { ...old, gainPreview: undefined, combinationPreview: undefined }
+          : old,
+      );
+    }
     const previous = useRef<CombatDraft | undefined>(undefined);
     const roleKey = library?.roleKey;
     const refresh = React.useCallback(async () => {
@@ -69,6 +87,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
           setTeam([0, 0, 0]);
           setPersonalIds([]);
           setTrial(undefined);
+          setAssumptionsState([]);
           setDirty(false);
           setEditingTeam(false);
           setBusy(false);
@@ -82,6 +101,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
         setDraft(undefined);
         setState(undefined);
         setTrial(undefined);
+        setAssumptionsState([]);
         setDirty(false);
         setTeam([0, 0, 0]);
         setPersonalIds([]);
@@ -107,6 +127,12 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
       setBusy(true);
       setError('');
       setPending(false);
+      setAssumptionsState([]);
+      setState(old =>
+        old?.gainPreview || old?.combinationPreview
+          ? { ...old, gainPreview: undefined, combinationPreview: undefined }
+          : old,
+      );
       try {
         const result = await request<EditorState>(input, roleKey);
         if (token !== current.current) return;
@@ -151,8 +177,12 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
     }
     useEffect(() => {
       if (!draft || busy || editingTeam) return;
-      if (!dirty && !compare) {
-        setState(old => (old?.comparison ? { ...old, comparison: undefined } : old));
+      if (!dirty && !compare && assumptions.length === 0) {
+        setState(old =>
+          old?.comparison || old?.gainPreview || old?.combinationPreview
+            ? { ...old, comparison: undefined, gainPreview: undefined, combinationPreview: undefined }
+            : old,
+        );
         setPending(false);
         return;
       }
@@ -161,13 +191,50 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
       setPending(true);
       const timer = window.setTimeout(async () => {
         try {
+          function assumptionInput(active: PendingAssumptionState): MechanismAssumptionInput | undefined {
+            const item = state?.pending?.find(entry => entry.instanceId === active.instanceId);
+            const optionalEmpty =
+              active.selectable && active.selectedEntryIds.length === 0 && item?.entrySelection === undefined;
+            if (optionalEmpty) return undefined;
+            return {
+              mechanism: active.instanceId,
+              ...(item ? { character: item.characterId } : {}),
+              statement: fill(t('cbPendingPreviewStatement'), {
+                name: item?.name ?? active.instanceId,
+              }),
+              parameters: { ...active.parameters },
+              ...(active.selectable ? { selectedEntryIds: [...active.selectedEntryIds] } : {}),
+            };
+          }
+          let assume: MechanismAssumptionInput[] | undefined;
+          let combination: MechanismAssumptionInput[] | undefined;
+          if (assumptions.length === 1) {
+            const input = assumptionInput(assumptions[0] as PendingAssumptionState);
+            if (input) assume = [input];
+          } else if (assumptions.length > 1) {
+            combination = assumptions
+              .map(assumptionInput)
+              .filter((input): input is MechanismAssumptionInput => input !== undefined);
+            if (combination.length === 0) combination = undefined;
+          }
           const next = await request<EditorState>(
-            { action: 'preview', draft, compare: compare || undefined },
+            {
+              action: 'preview',
+              draft,
+              compare: compare || undefined,
+              ...(assume ? { assume } : {}),
+              ...(combination ? { combination } : {}),
+            },
             roleKey,
             controller.signal,
           );
           if (token !== current.current) return;
-          setState(prev => ({ ...prev, ...next }));
+          setState(prev => {
+            const merged = { ...prev, ...next };
+            if (!assume) delete merged.gainPreview;
+            if (!combination) delete merged.combinationPreview;
+            return merged;
+          });
           setError('');
         } catch (e) {
           if (token === current.current && !controller.signal.aborted) {
@@ -182,9 +249,15 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
         window.clearTimeout(timer);
         controller.abort();
       };
-    }, [draft, dirty, compare, busy, editingTeam, roleKey, t, refresh]);
+    }, [draft, dirty, compare, busy, editingTeam, roleKey, t, refresh, assumptionKey]);
     function change(edit: (next: CombatDraft) => void) {
       if (!draft) return;
+      setAssumptionsState([]);
+      setState(old =>
+        old?.gainPreview || old?.combinationPreview
+          ? { ...old, gainPreview: undefined, combinationPreview: undefined }
+          : old,
+      );
       previous.current = draft;
       const next = structuredClone(draft);
       edit(next);
@@ -203,6 +276,85 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
     }
     function leave() {
       return !dirty || window.confirm(t('cbDiscardPrompt'));
+    }
+    function applyPending(
+      items: PendingMechanismView[],
+      actives: PendingAssumptionState[],
+      mode: 'confirmed' | 'assumed' | 'unknown',
+    ) {
+      if (!draft) return;
+      change(d => {
+        for (const [index, item] of items.entries()) {
+          const active = actives.find(entry => entry.instanceId === item.instanceId) ?? actives[index];
+          if (!active) continue;
+          if (mode !== 'unknown') {
+            for (const parameter of item.parameters) {
+              if (parameter.source !== 'player') continue;
+              const value = active.parameters[parameter.id] ?? parameter.current;
+              d.edits.push({
+                op: 'set-parameter',
+                mechanism: item.definitionId,
+                character: item.characterId,
+                parameter: parameter.id,
+                value,
+              });
+            }
+            const covered = item.selectable
+              ? item.entries.filter(entry => active.selectedEntryIds.includes(entry.entryId))
+              : item.entries.filter(entry => entry.covered);
+            const current = item.selectedEntryIds;
+            const next = active.selectedEntryIds;
+            const allScope =
+              next.length === item.scopeEntryIds.length &&
+              next.every((id, position) => id === item.scopeEntryIds[position]);
+            const changedSelection =
+              item.entrySelection === undefined && current.length === 0 && allScope
+                ? false
+                : current.length !== next.length || current.some((id, position) => id !== next[position]);
+            if (item.selectable && changedSelection) {
+              d.edits.push({ op: 'select-entries', instanceId: item.instanceId, entryIds: [...next] });
+            } else if (!item.selectable && current.length > 0) {
+              d.edits.push({ op: 'select-entries', instanceId: item.instanceId, entryIds: [] });
+            }
+            const paramsText = item.parameters
+              .filter(parameter => parameter.source === 'player')
+              .map(parameter => {
+                const value = active.parameters[parameter.id] ?? parameter.current;
+                const suffix = parameter.unit === 'percent' ? '%' : '';
+                return `${parameter.name}=${value}${suffix}`;
+              })
+              .join(', ');
+            const rounds = new Set(covered.map(entry => entry.roundId)).size;
+            const statement =
+              mode === 'confirmed'
+                ? fill(t('cbPendingConfirmedStatement'), {
+                    name: item.name,
+                    params: paramsText || '—',
+                    entries: covered.length,
+                    rounds,
+                  })
+                : fill(t('cbPendingAssumedStatement'), {
+                    name: item.name,
+                    params: paramsText || '—',
+                    entries: covered.length,
+                    rounds,
+                  });
+            d.edits.push({
+              op: 'set-condition',
+              instanceId: item.instanceId,
+              status: mode === 'confirmed' ? 'confirmed' : 'assumed',
+              basis: 'player',
+              statement,
+            });
+          } else {
+            d.edits.push({
+              op: 'set-condition',
+              instanceId: item.instanceId,
+              status: 'unknown',
+            });
+          }
+        }
+      });
     }
     const round = draft?.plan.rounds[Math.min(roundIndex, draft.plan.rounds.length - 1)];
     const member = draft?.team[memberIndex] ?? draft?.team[0];
@@ -245,6 +397,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                 setState(undefined);
                 setEditingTeam(false);
                 setTrial(undefined);
+                setAssumptionsState([]);
                 setCompare('');
                 setTeam([0, 0, 0]);
                 setPersonalIds([]);
@@ -416,6 +569,38 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                 {pending ? t('loading') : !report.entries.length ? t('cbEmpty') : term(t, report.completeness)}
               </small>
             </header>
+            {state.pending && state.pending.length > 0 && (
+              <Pending
+                t={t}
+                pending={state.pending}
+                baseline={rotation?.included?.expected ?? report.totals.expected}
+                assumptions={assumptions}
+                preview={assumptions.length === 1 ? state.gainPreview : undefined}
+                combination={assumptions.length > 1 ? state.combinationPreview : undefined}
+                loading={busy || pending}
+                disabled={busy}
+                onAssumptions={next => setAssumptions(next)}
+                onApply={applyPending}
+              />
+            )}
+            {state.candidates && state.candidates.length > 0 && (
+              <Candidates
+                t={t}
+                candidates={state.candidates}
+                disabled={busy}
+                onReview={(instanceId, accept, notes) =>
+                  change(d => {
+                    d.edits.push({
+                      op: 'review',
+                      instanceId,
+                      reviewer: t('cbCandidateReviewerPlayer'),
+                      accept,
+                      ...(notes.trim() ? { notes: notes.trim() } : {}),
+                    });
+                  })
+                }
+              />
+            )}
             {stale && (
               <p className="wc-warning">
                 {t('cbConflict')}{' '}
@@ -480,7 +665,7 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                 {t('cbSource')} · {state.snapshot.provenance.personal?.fetchedAt ?? '—'} · Nanoka{' '}
                 {state.snapshot.provenance.gameData.version}
               </small>
-              {draft.plan.assumptions.map(a => (
+              {planAssumptions(draft.plan, t('cbDeclaredTiming')).map(a => (
                 <p key={a.id}>{a.text}</p>
               ))}
               {state.history.map(h => (
@@ -542,6 +727,8 @@ export function createCombatPanel(React: Runtime, portraits: PortraitIndexStore,
                     <Rotation {...{ t, draft, state, round, member, change, setRound }} />
                   ) : page === 'cbSetup' ? (
                     <Setup {...{ t, draft, state, round, member, change }} />
+                  ) : page === 'cbLoop' ? (
+                    <LoopState {...{ t, draft, state, round, member, change }} />
                   ) : (
                     <Analysis
                       {...{ t, draft, state, round, member, change, library, compare, setCompare }}

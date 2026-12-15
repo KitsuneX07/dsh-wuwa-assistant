@@ -28,7 +28,8 @@
 .wuwa-combat input:not([type=checkbox]) { color: inherit; background: var(--wc-bg); border: 1px solid var(--wc-line); border-radius: var(--dsw-radius-sm); padding: 6px 8px; font: inherit; min-height: 32px; max-width: 100%; }
 .wuwa-combat input[type=number] { width: 76px; }
 .wuwa-combat :is(input,summary):focus-visible { outline: 2px solid var(--wc-accent); outline-offset: 2px; }
-.wuwa-combat :is(nav,.wc-team,.wc-pair) { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.wuwa-combat :is(.wc-team,.wc-pair) { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.wuwa-combat nav { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 6px; }
 .wuwa-combat .wc-team button { display: grid; place-items: center; gap: 3px; padding: 7px 3px; border-radius: var(--dsw-radius-md); }
 .wuwa-combat .wc-team :is(img,strong) { height: 44px; width: 44px; border-radius: 50%; object-fit: cover; object-position: center 18%; background: var(--wc-bg); font-size: 20px; line-height: 44px; }
 .wuwa-combat header,.wuwa-combat footer { position: sticky; z-index: 1; background: var(--wc-bg); padding: 10px 12px; border-radius: var(--dsw-radius-md); }
@@ -42,3 +43,37 @@
 .wuwa-combat button.wc-primary { background: var(--wc-accent); color: var(--dsw-alias-bg-module-platform); font-weight: 600; flex-grow: 1; }
 .wuwa-combat .wc-rounds { display: grid; grid-template-columns: repeat(auto-fit,minmax(68px,1fr)); gap: 4px; }
 .wuwa-combat .wc-rounds button { font-size: 12px; padding: 4px; }
+.wuwa-combat input[type=range] { padding: 0; border: 0; min-height: 0; width: 100%; background: transparent; accent-color: var(--wc-accent); }
+.wuwa-combat .wc-pending { gap: 8px; }
+.wuwa-combat .wc-pending-head { display: grid; gap: 2px; }
+.wuwa-combat .wc-pending-head h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.wuwa-combat .wc-pending-list { display: grid; gap: 6px; }
+.wuwa-combat .wc-pending-item { padding: 8px; border: 1px solid var(--wc-line); border-radius: var(--dsw-radius-sm); background: transparent; }
+.wuwa-combat .wc-pending-item.wc-pending-active { border-color: var(--wc-accent); }
+.wuwa-combat .wc-pending-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.wuwa-combat .wc-pending-status { padding: 1px 6px; border: 1px solid currentColor; border-radius: 999px; font-size: 11px; }
+.wuwa-combat .wc-status-unknown { color: var(--wc-sub); }
+.wuwa-combat .wc-status-assumed { color: var(--wc-accent); }
+.wuwa-combat .wc-status-stale { color: var(--dsw-alias-state-error-primary); }
+.wuwa-combat .wc-status-candidate { color: var(--dsw-alias-state-business-primary); }
+.wuwa-combat .wc-status-rejected { color: var(--dsw-alias-state-error-primary); }
+.wuwa-combat .wc-pending-body { display: grid; gap: 8px; }
+.wuwa-combat .wc-pending-block { display: grid; gap: 6px; }
+.wuwa-combat .wc-pending-param { display: grid; gap: 4px; }
+.wuwa-combat .wc-pending-param label { align-items: flex-start; }
+.wuwa-combat .wc-pending-param label > span { flex: 1 1 120px; }
+.wuwa-combat .wc-pending-round { display: grid; gap: 6px; padding-left: 6px; border-left: 1px solid var(--wc-line); }
+.wuwa-combat .wc-pending-check { display: flex; align-items: center; gap: 8px; }
+.wuwa-combat .wc-pending-move { display: grid; gap: 4px; padding-left: 8px; }
+.wuwa-combat .wc-pending-segment { justify-content: flex-start; align-items: flex-start; gap: 6px; }
+.wuwa-combat .wc-pending-segment > span { display: grid; gap: 2px; font-weight: 400; }
+.wuwa-combat .wc-pending-coverage { display: grid; gap: 4px; }
+.wuwa-combat .wc-pending-gaps { display: grid; gap: 4px; }
+.wuwa-combat .wc-pending-preview { display: grid; gap: 8px; border-top: 1px solid var(--wc-line); padding-top: 8px; }
+.wuwa-combat .wc-pending-combo { gap: 8px; }
+.wuwa-combat .wc-pending-combo-item { display: grid; gap: 2px; padding: 6px 0; border-top: 1px solid var(--wc-line); }
+.wuwa-combat .wc-pending-rest { border: 0; padding: 0; background: transparent; }
+.wuwa-combat .wc-state-list { display: grid; gap: 8px; }
+.wuwa-combat .wc-state-char { display: grid; gap: 2px; }
+.wuwa-combat .wc-state-suggestion { justify-content: flex-start; align-items: flex-start; gap: 8px; }
+.wuwa-combat .wc-state-suggestion > span { display: grid; gap: 2px; }

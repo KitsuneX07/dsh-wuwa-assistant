@@ -64,6 +64,13 @@ const PERCENT_PANEL_KEYS = new Set([
   'echoDmg',
 ]);
 
+export function equipmentStatUnit(stat: string): StatContribution['unit'] | undefined {
+  if (stat === 'breakBonus' || /^(hp|atk|def)Flat$/.test(stat)) return 'points';
+  if (PERCENT_PANEL_KEYS.has(stat) || /^(hp|atk|def)Pct$/.test(stat)) return 'percent';
+  if (ELEMENTS.some(element => stat === `elementDmg:${element}`)) return 'percent';
+  return undefined;
+}
+
 function isPercentStat(stat: string): boolean {
   return PERCENT_PANEL_KEYS.has(stat) || stat.startsWith('elementDmg:');
 }
@@ -73,11 +80,11 @@ function isElementStat(stat: string): stat is `elementDmg:${Element}` {
 }
 
 function unknownGap(stat: string | undefined, origin: string, reason: string): BuildGap {
-  return { stat, origin, certainty: 'unknown', reason };
+  return { ...(stat === undefined ? {} : { stat }), origin, certainty: 'unknown', reason };
 }
 
 function assumptionGap(stat: string | undefined, origin: string, reason: string): BuildGap {
-  return { stat, origin, certainty: 'assumption', reason };
+  return { ...(stat === undefined ? {} : { stat }), origin, certainty: 'assumption', reason };
 }
 
 /** Attribute-node positions KuroBBS records in `skillBreakList`; resolved states only. */
@@ -335,9 +342,11 @@ export function buildFromRebuild(input: RebuildInput): CharacterBuild {
       contributions.push(part);
       accumulate(part, pct, flat, percent, points, gaps);
     }
-    for (const part of weapon.passive.contributions) {
-      contributions.push(part);
-      accumulate(part, pct, flat, percent, points, gaps);
+    if (weapon.passive.status === 'applied') {
+      for (const part of weapon.passive.contributions) {
+        contributions.push(part);
+        accumulate(part, pct, flat, percent, points, gaps);
+      }
     }
   }
 

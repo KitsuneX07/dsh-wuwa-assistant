@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { assemblePlan } from '../src/host/combat/assemble.ts';
 import {
   addMechanism,
   addMechanismCandidate,
@@ -15,9 +16,17 @@ import {
   reviewMechanismCandidate,
   selectMechanismEntries,
   setMechanismParameter,
+  setMechanismTargets,
 } from '../src/host/combat/index.ts';
-import type { CombatSnapshot, MechanismDefinition, MechanismInstance } from '../src/shared/combat/contracts.ts';
-import { buildFromManual, characterFromBuild } from '../src/host/combat/build.ts';
+import type {
+  CombatSnapshot,
+  MechanismDefinition,
+  MechanismInstance,
+  RebuildInput,
+} from '../src/shared/combat/contracts.ts';
+import type { Element } from '../src/shared/combat/units.ts';
+import { buildFromManual, buildFromRebuild, characterFromBuild } from '../src/host/combat/build.ts';
+import { templateCharacter, templates } from '../src/host/combat/templates.ts';
 import { createSnapshot, deserializeSnapshot, serializeSnapshot } from '../src/host/combat/snapshot.ts';
 import { settle } from '../src/host/combat/index.ts';
 import { draft, entry, enemy90, sanhuaCharacter } from './combat-fixtures.ts';
@@ -73,14 +82,23 @@ function sanhua(entries = true) {
 }
 
 function add(snapshot: CombatSnapshot, id: string, instanceId?: string): CombatSnapshot {
+  const characterId = Number(id.startsWith('sanhua') ? 1102 : 1306);
   const result = addMechanism(snapshot, {
     definitionId: id,
-    characterId: Number(id.startsWith('sanhua') ? 1102 : 1306),
+    characterId,
     ...(instanceId === undefined ? {} : { instanceId }),
   });
   assert.equal(result.ok, true, result.issues.map(issue => issue.detail).join('; '));
   if (!result.ok) throw new Error('mechanism add failed');
-  return result.snapshot;
+  const confirmed = confirmMechanismState(
+    result.snapshot,
+    instanceId ?? `${id}:${characterId}`,
+    '2026-12-14T00:00:00.000Z',
+    '测试用例：玩家确认当前条件',
+  );
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(issue => issue.detail).join('; '));
+  if (!confirmed.ok) throw new Error('mechanism player confirmation failed');
+  return confirmed.snapshot;
 }
 
 function result(snapshot: CombatSnapshot, id: string) {
@@ -197,7 +215,10 @@ test('full Augusta chain-2 stack and conversion combine with Sanhua post-half sk
 test('mechanism discovery and player-facing parameter edits preserve invalid input atomically', () => {
   const characterInput = sanhuaCharacter();
   characterInput.name = '散华';
-  let snapshot = withSnapshot({ characters: [Object.assign(characterInput, { chains: 6 })] });
+  let snapshot = withSnapshot({
+    characters: [Object.assign(characterInput, { chains: 6 })],
+    conditions: ['sanhua:ice-detonated'],
+  });
   snapshot = add(snapshot, 'sanhua.chain6.team-atk');
   const found = catalogMechanisms({ character: '散华', mechanism: '曙色天光' }, snapshot.mechanisms);
   assert.equal(found.length, 1);
@@ -223,10 +244,24 @@ test('mechanism discovery and player-facing parameter edits preserve invalid inp
   assert.equal(valid.ok, true);
   if (!valid.ok) throw new Error('valid edit rejected');
   assert.equal(valid.snapshot.mechanisms?.instances[0]?.parameters.stacks, 1);
-  assert.notEqual(
+  // Editing a parameter never confirms or refreshes the player-confirmation digest.
+  assert.equal(
     valid.snapshot.mechanisms?.instances[0]?.confirmedDependency,
     snapshot.mechanisms?.instances[0]?.confirmedDependency,
   );
+  assert.ok(settle(valid.snapshot).issues.some(issue => issue.code === 'mechanism-stale'));
+  const reconfirmed = confirmMechanismState(valid.snapshot, 'sanhua.chain6.team-atk:1102', '2026-12-14T00:01:00.000Z');
+  assert.equal(reconfirmed.ok, true);
+  if (reconfirmed.ok) {
+    assert.notEqual(
+      reconfirmed.snapshot.mechanisms?.instances[0]?.confirmedDependency,
+      snapshot.mechanisms?.instances[0]?.confirmedDependency,
+    );
+    assert.equal(
+      settle(reconfirmed.snapshot).issues.some(issue => issue.code === 'mechanism-stale'),
+      false,
+    );
+  }
 });
 
 test('chain thresholds, candidate review, verified reuse, no overwrite, and unsupported rules are explicit', () => {
@@ -672,8 +707,21 @@ test('Calcharo chain 2 can select one covered hit; attribution, reverse lookup, 
   });
   assert.equal(selected.ok, true);
   if (!selected.ok) throw new Error('Calcharo hit selection failed');
-  const afterReport = settle(selected.snapshot);
-  const restoredSelection = deserializeSnapshot(serializeSnapshot(selected.snapshot));
+  // Selecting a covered hit is not player confirmation; the unconfirmed rule still does not count.
+  assert.equal(
+    settle(selected.snapshot).entries.find(item => item.entryId === 'after-intro')?.total?.expected,
+    baseAfter,
+  );
+  const confirmed = confirmMechanismState(
+    selected.snapshot,
+    'calcharo.chain2.resonance-skill-bonus:1301',
+    '2026-12-14T00:00:00.000Z',
+    '测试用例：玩家确认变奏后覆盖此共鸣技能',
+  );
+  assert.equal(confirmed.ok, true);
+  if (!confirmed.ok) throw new Error('Calcharo condition confirmation failed');
+  const afterReport = settle(confirmed.snapshot);
+  const restoredSelection = deserializeSnapshot(serializeSnapshot(confirmed.snapshot));
   assert.equal(restoredSelection.ok, true);
   if (!restoredSelection.ok) throw new Error('selected mechanism snapshot rejected');
   assert.deepEqual(settle(restoredSelection.snapshot).entries, afterReport.entries);
@@ -695,13 +743,13 @@ test('Calcharo chain 2 can select one covered hit; attribution, reverse lookup, 
     triggeredResult?.effects.some(effect => effect.applied && effect.value === 30),
     false,
   );
-  const beforeLookup = inspectDamageParameters(selected.snapshot, 'before-intro');
-  const afterLookup = inspectDamageParameters(selected.snapshot, 'after-intro');
+  const beforeLookup = inspectDamageParameters(confirmed.snapshot, 'before-intro');
+  const afterLookup = inspectDamageParameters(confirmed.snapshot, 'after-intro');
   assert.equal(beforeLookup.ok && beforeLookup.value.mechanisms.length, 0);
   assert.equal(afterLookup.ok && afterLookup.value.mechanisms[0]?.selectedEntryIds[0], 'after-intro');
   assert.equal(afterLookup.ok && afterLookup.value.mechanisms[0]?.selectionRequired, false);
 
-  const changedSelection = structuredClone(selected.snapshot);
+  const changedSelection = structuredClone(confirmed.snapshot);
   const instance = changedSelection.mechanisms?.instances.find(
     item => item.id === 'calcharo.chain2.resonance-skill-bonus:1301',
   );
@@ -711,10 +759,24 @@ test('Calcharo chain 2 can select one covered hit; attribution, reverse lookup, 
   const audit = auditMechanismState(changedSelection);
   assert.ok(audit[0]?.changes.some(change => change.field === 'coverage' && change.label === '明确选择的伤害条目'));
   const changedReport = settle(changedSelection);
-  assert.ok(
-    (changedReport.entries.find(item => item.entryId === 'before-intro')?.total?.expected ?? 0) > (baseBefore ?? 0),
-  );
+  assert.ok(changedReport.issues.some(issue => issue.code === 'mechanism-stale'));
+  assert.equal(changedReport.entries.find(item => item.entryId === 'before-intro')?.total?.expected, baseBefore);
   assert.equal(changedReport.entries.find(item => item.entryId === 'after-intro')?.total?.expected, baseAfter);
+  const reconfirmed = confirmMechanismState(
+    changedSelection,
+    instance.id,
+    '2026-12-14T00:02:00.000Z',
+    '测试用例：玩家重新确认改选后的命中',
+  );
+  assert.equal(reconfirmed.ok, true);
+  if (reconfirmed.ok) {
+    const reconfirmedReport = settle(reconfirmed.snapshot);
+    assert.ok(
+      (reconfirmedReport.entries.find(item => item.entryId === 'before-intro')?.total?.expected ?? 0) >
+        (baseBefore ?? 0),
+    );
+    assert.equal(reconfirmedReport.entries.find(item => item.entryId === 'after-intro')?.total?.expected, baseAfter);
+  }
 });
 
 void enemy90;
@@ -750,57 +812,372 @@ function qingxiaoSnapshot(entries = true) {
   return withSnapshot({ characters: [character], entries: rows });
 }
 
-test('清宵心识锁定只加深列举技能，并按前七层额外加成', () => {
-  const base = settle(qingxiaoSnapshot());
-  let snapshot = qingxiaoSnapshot();
-  const added = addMechanism(snapshot, { definitionId: 'qingxiao.heart-lock.deepen', characterId: 1413 });
+const QINGXIAO_HEART_LOCK_IN_SCOPE = [
+  '1413070010', // 重击·弦剑
+  '1413080010', // 普攻·昙体仙身第一段
+  '1413081010', // 普攻·昙体仙身第二段
+  '1413082010', // 普攻·昙体仙身第三段
+  '1413083010', // 普攻·昙体仙身第四段
+  '14130120040', // 闪避反击·昙体仙身
+  '14130100010', // 重击·天钧荡煞·昙体仙身
+  '1413014001', // 共鸣解放·天光云影沧澜兴
+];
+
+/** 未被两条清宵规则覆盖的相邻招式与已放大变体，均须保持原伤。 */
+const QINGXIAO_NEAR_MISS = [
+  '1413010010', // 普攻·弦剑第一段
+  '1413050010', // 浮声一刹·行罚
+  '14130150010', // 变奏技能·改韵易调
+  '1413011001', // 空中下落攻击
+  '1413080011', // 普攻·昙体仙身第一段的 2 倍变体
+  '1413070012', // 重击·弦剑的 1.4 倍变体
+];
+
+function qingxiaoAssembly(damageIds: string[]): CombatSnapshot {
+  const built = assemblePlan({
+    characters: [1413, 1211, 1209],
+    rows: [],
+    rotation: {
+      cycle: {
+        repeat: 1,
+        durationSeconds: 25,
+        hits: damageIds.map((damageId, i) => ({ id: `h${i}`, step: 's', ownerId: 1413, damageId, hits: 1 })),
+      },
+    },
+  }).result;
+  if (!built.ok) throw Error(JSON.stringify(built.issues));
+  return built.snapshot;
+}
+
+function qingxiaoRatio(base: ReturnType<typeof settle>, report: ReturnType<typeof settle>, index: number): number {
+  const entryId = `round-1::cycle-h${index}`;
+  const before = base.entries.find(item => item.entryId === entryId)?.perHit?.nonCrit ?? 0;
+  const after = report.entries.find(item => item.entryId === entryId)?.perHit?.nonCrit ?? 0;
+  return after / before;
+}
+
+test('清宵心识锁定只加深列举技能，前七层额外加成由层数换算而不另设参数', () => {
+  const damageIds = [...QINGXIAO_HEART_LOCK_IN_SCOPE, ...QINGXIAO_NEAR_MISS];
+  const base = settle(qingxiaoAssembly(damageIds));
+  const added = addMechanism(qingxiaoAssembly(damageIds), {
+    definitionId: 'qingxiao.heart-lock.deepen',
+    characterId: 1413,
+  });
   assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
   if (!added.ok) return;
-  snapshot = added.snapshot;
-  const layers = setMechanismParameter(snapshot, {
+  const view = inspectDamageParameters(added.snapshot, 'round-1::cycle-h1');
+  assert.equal(view.ok, true);
+  if (!view.ok) return;
+  const rule = view.value.mechanisms[0];
+  assert.equal(rule?.definitionVersion, '2.0.0');
+  assert.deepEqual(
+    rule?.parameters.map(item => item.name),
+    ['心识锁定层数'],
+  );
+  assert.equal(rule?.parameters[0]?.allowed.max, 15);
+  assert.equal(rule?.parameters[0]?.affectedEntries.length, QINGXIAO_HEART_LOCK_IN_SCOPE.length);
+
+  const outOfRange = setMechanismParameter(added.snapshot, {
+    mechanism: '心识锁定伤害加深',
+    parameter: '心识锁定层数',
+    value: 16,
+  });
+  assert.equal(outOfRange.ok, false);
+  assert.match(outOfRange.issues[0]?.detail ?? '', /0–15/);
+  assert.equal(JSON.stringify(outOfRange.snapshot), JSON.stringify(added.snapshot));
+
+  const threeUnconfirmed = setMechanismParameter(added.snapshot, {
     mechanism: '心识锁定伤害加深',
     parameter: '心识锁定层数',
     value: 3,
   });
-  assert.equal(layers.ok, true, layers.ok ? '' : layers.issues.map(item => item.detail).join('; '));
-  if (!layers.ok) return;
-  const firstSeven = setMechanismParameter(layers.snapshot, {
+  assert.equal(threeUnconfirmed.ok, true);
+  if (!threeUnconfirmed.ok) return;
+  // Filling the layers parameter does not confirm the condition; unknown stays uncounted.
+  const unconfirmedReport = settle(threeUnconfirmed.snapshot);
+  assert.equal(unconfirmedReport.totals.expected, base.totals.expected);
+  assert.ok(unconfirmedReport.issues.some(issue => issue.code === 'mechanism-condition'));
+  const threeConfirmed = confirmMechanismState(
+    threeUnconfirmed.snapshot,
+    'qingxiao.heart-lock.deepen:1413',
+    '2026-12-14T00:00:00.000Z',
+    '玩家明确：目标当前有3层心识锁定',
+  );
+  assert.equal(threeConfirmed.ok, true);
+  if (!threeConfirmed.ok) return;
+  const three = { snapshot: threeConfirmed.snapshot };
+  const report = settle(three.snapshot);
+  // 3 层 × 2% + 前 3 层 × 5% = 21% 加深。
+  for (const index of QINGXIAO_HEART_LOCK_IN_SCOPE.keys()) {
+    assert.ok(Math.abs(qingxiaoRatio(base, report, index) - 1.21) < 0.02, `h${index}`);
+  }
+  for (const index of QINGXIAO_NEAR_MISS.keys()) {
+    const offset = QINGXIAO_HEART_LOCK_IN_SCOPE.length + index;
+    assert.ok(Math.abs(qingxiaoRatio(base, report, offset) - 1) < 1e-9, `h${offset}`);
+  }
+  // 两条运算（每层 2% 与前七层 5%）都归因到同一条规则，不覆盖也不重复实例。
+  const attributed = report.entries[0]?.effects.filter(
+    effect => effect.applied && effect.rule?.definitionId === 'qingxiao.heart-lock.deepen',
+  );
+  assert.deepEqual(
+    attributed?.map(effect => effect.kind),
+    ['damageAmplify', 'damageAmplify'],
+  );
+  const saved = deserializeSnapshot(serializeSnapshot(three.snapshot));
+  assert.equal(saved.ok, true);
+  if (!saved.ok) return;
+  const resettled = settle(saved.snapshot);
+  assert.deepEqual(
+    resettled.entries.map(item => item.perHit?.nonCrit),
+    report.entries.map(item => item.perHit?.nonCrit),
+  );
+
+  const tenUnconfirmed = setMechanismParameter(three.snapshot, {
     mechanism: '心识锁定伤害加深',
-    parameter: '前七层层数',
-    value: 3,
+    parameter: '心识锁定层数',
+    value: 10,
   });
-  assert.equal(firstSeven.ok, true, firstSeven.ok ? '' : firstSeven.issues.map(item => item.detail).join('; '));
-  if (!firstSeven.ok) return;
-  const report = settle(firstSeven.snapshot);
+  assert.equal(tenUnconfirmed.ok, true);
+  if (!tenUnconfirmed.ok) return;
+  assert.ok(settle(tenUnconfirmed.snapshot).issues.some(issue => issue.code === 'mechanism-stale'));
+  const tenConfirmed = confirmMechanismState(
+    tenUnconfirmed.snapshot,
+    'qingxiao.heart-lock.deepen:1413',
+    '2026-12-14T00:01:00.000Z',
+    '玩家重新确认：目标当前有10层心识锁定',
+  );
+  assert.equal(tenConfirmed.ok, true);
+  if (!tenConfirmed.ok) return;
+  // 10 层 × 2% + 前 7 层（封顶）× 5% = 55%，不能按 10 层算 70%。
+  const capped = settle(tenConfirmed.snapshot);
+  assert.ok(Math.abs(qingxiaoRatio(base, capped, 0) - 1.55) < 0.02, String(qingxiaoRatio(base, capped, 0)));
+});
+
+test('清宵昙体普攻倍率提升只作用于基础分段，需显式声明受益分段且不预设全程覆盖', () => {
+  const damageIds = [
+    '1413080010',
+    '1413081010',
+    '1413082010',
+    '1413083010',
+    '14130120040',
+    '14130100010',
+    '1413080011',
+  ];
+  const base = settle(qingxiaoAssembly(damageIds));
+  const added = addMechanism(qingxiaoAssembly(damageIds), {
+    definitionId: 'qingxiao.illusion-basic.multiplier',
+    characterId: 1413,
+  });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  const instanceId = 'qingxiao.illusion-basic.multiplier:1413';
+  const pending = settle(added.snapshot);
+  assert.equal(pending.totals.expected, base.totals.expected);
+  assert.ok(
+    pending.issues.some(
+      item =>
+        item.code === 'mechanism-entry-selection' && item.severity === 'assumption' && /受益分段/.test(item.detail),
+    ),
+  );
+
+  const outside = selectMechanismEntries(added.snapshot, { instanceId, entryIds: ['round-1::cycle-h4'] });
+  assert.equal(outside.ok, false);
+  assert.match(outside.issues[0]?.detail ?? '', /范围外/);
+
+  const selected = selectMechanismEntries(added.snapshot, {
+    instanceId,
+    entryIds: ['round-1::cycle-h0', 'round-1::cycle-h2'],
+  });
+  assert.equal(selected.ok, true, selected.ok ? '' : selected.issues.map(item => item.detail).join('; '));
+  if (!selected.ok) return;
+  // Selecting only some segments does not confirm the trigger/coverage condition by itself.
+  const selectedUnconfirmed = settle(selected.snapshot);
+  assert.equal(selectedUnconfirmed.totals.expected, base.totals.expected);
+  assert.ok(selectedUnconfirmed.issues.some(item => item.code === 'mechanism-condition'));
+  const confirmed = confirmMechanismState(
+    selected.snapshot,
+    instanceId,
+    '2026-12-14T00:00:00.000Z',
+    '玩家明确：仅第一轮昙体普攻第一段与第三段享受解锁前倍率提升',
+  );
+  assert.equal(confirmed.ok, true);
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
+  // 只有声明的两段翻倍；同技能未选分段、闪避反击、天钧与 2 倍变体都保持原伤。
+  assert.ok(Math.abs(qingxiaoRatio(base, report, 0) - 2) < 0.02);
+  assert.ok(Math.abs(qingxiaoRatio(base, report, 2) - 2) < 0.02);
+  for (const index of [1, 3, 4, 5, 6]) {
+    assert.ok(Math.abs(qingxiaoRatio(base, report, index) - 1) < 0.02, `h${index}`);
+  }
+  assert.equal(
+    report.entries[0]?.effects.find(effect => effect.applied && effect.kind === 'multiplierBoost')?.rule?.definitionId,
+    'qingxiao.illusion-basic.multiplier',
+  );
+  const restored = deserializeSnapshot(serializeSnapshot(confirmed.snapshot));
+  assert.equal(restored.ok, true);
+  if (restored.ok) {
+    assert.deepEqual(
+      settle(restored.snapshot).entries.map(item => item.perHit?.nonCrit),
+      report.entries.map(item => item.perHit?.nonCrit),
+    );
+  }
+});
+
+test('清宵天钧按无相心剑的确切基础分段强化，不重复加成或泄漏至下次施放', () => {
+  const result = assemblePlan({
+    characters: [1413, 1211, 1209],
+    rows: [],
+    rotation: {
+      cycle: {
+        repeat: 2,
+        durationSeconds: 25,
+        hits: ['14130100010', '14130100030', '14130100020', '14130100031', '1413080010'].map((damageId, i) => ({
+          id: `h${i}`,
+          step: i < 2 ? '强化天钧' : '其他',
+          ownerId: 1413,
+          damageId,
+          hits: i === 0 ? 9 : 1,
+        })),
+      },
+    },
+  }).result;
+  if (!result.ok) throw Error(JSON.stringify(result.issues));
+  const base = settle(result.snapshot);
+  const definitionId = 'qingxiao.tianjun.empowered';
+  const added = addMechanism(result.snapshot, { definitionId, characterId: 1413 });
+  if (!added.ok) throw Error(JSON.stringify(added.issues));
+  const entryIds = ['round-1::cycle-h0', 'round-1::cycle-h1', 'round-2::cycle-h2'];
+  const view = inspectDamageParameters(added.snapshot, entryIds[0]);
+  assert.equal(view.ok && view.value.mechanisms[0]?.selectionRequired, true);
+  assert.equal(settle(added.snapshot).totals.expected, base.totals.expected);
+  const instanceId = `${definitionId}:1413`;
+  assert.equal(selectMechanismEntries(added.snapshot, { instanceId, entryIds: ['round-1::cycle-h3'] }).ok, false);
+  const selected = selectMechanismEntries(added.snapshot, { instanceId, entryIds });
+  if (!selected.ok) throw Error(JSON.stringify(selected.issues));
+  assert.equal(settle(selected.snapshot).totals.expected, base.totals.expected);
+  const confirmed = confirmMechanismState(
+    selected.snapshot,
+    instanceId,
+    '2026-12-14T00:00:00.000Z',
+    '玩家明确：每次弦剑后未切人的下一次天钧为基础分段受益',
+  );
+  if (!confirmed.ok) throw Error(JSON.stringify(confirmed.issues));
+  const saved = deserializeSnapshot(serializeSnapshot(confirmed.snapshot));
+  if (!saved.ok) throw Error(JSON.stringify(saved.issues));
+  const report = settle(saved.snapshot);
+  assert.equal(report.entries.length, 10);
+  for (const [i, hit] of report.entries.entries()) {
+    const before = base.entries[i].perHit?.nonCrit ?? 0;
+    assert.ok(before > 0);
+    const ratio = (hit.perHit?.nonCrit ?? 0) / before;
+    assert.ok(Math.abs(ratio - (entryIds.includes(hit.entryId) ? 2 : 1)) < 0.01, hit.entryId);
+  }
+});
+
+test('清宵昙体闪避反击按显式分段获得 100% 倍率提升，不误伤相邻招式', () => {
+  const damageIds = ['14130120040', '14130120050', '14130120060', '1413080010', '1413010010'];
+  const base = settle(qingxiaoAssembly(damageIds));
+  const added = addMechanism(qingxiaoAssembly(damageIds), {
+    definitionId: 'qingxiao.illusion-dodge.multiplier',
+    characterId: 1413,
+  });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  const instanceId = 'qingxiao.illusion-dodge.multiplier:1413';
+  assert.equal(settle(added.snapshot).totals.expected, base.totals.expected);
+  const outside = selectMechanismEntries(added.snapshot, { instanceId, entryIds: ['round-1::cycle-h3'] });
+  assert.equal(outside.ok, false);
+  const selected = selectMechanismEntries(added.snapshot, {
+    instanceId,
+    entryIds: ['round-1::cycle-h0', 'round-1::cycle-h2'],
+  });
+  assert.equal(selected.ok, true, selected.ok ? '' : selected.issues.map(item => item.detail).join('; '));
+  if (!selected.ok) return;
+  const confirmed = confirmMechanismState(
+    selected.snapshot,
+    instanceId,
+    '2026-12-15T00:00:00.000Z',
+    '玩家明确：仅选择的昙体闪避反击分段享受解锁前倍率提升',
+  );
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
+  for (const [index, expected] of [
+    [0, 2],
+    [1, 1],
+    [2, 2],
+    [3, 1],
+    [4, 1],
+  ] as const) {
+    assert.ok(Math.abs(qingxiaoRatio(base, report, index) - expected) < 0.02, `h${index}`);
+  }
+});
+
+test('莫宁延奏递归对全队提供 25% 全伤害加深，未确认时不计入', () => {
+  const moning = sanhuaCharacter();
+  moning.id = 1209;
+  moning.name = '莫宁';
+  moning.element = '热熔';
+  const entries = [qingxiaoEntry('illusion-a1', '普攻·昙体仙身'), qingxiaoEntry('tianjun', '重击·天钧荡煞·昙体仙身')];
+  const snapshot = withSnapshot({ characters: [moning, qingxiaoCharacter()], entries });
+  const base = settle(snapshot);
+  const added = addMechanism(snapshot, { definitionId: 'moning.outro.all-damage', characterId: 1209 });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  assert.equal(settle(added.snapshot).totals.expected, base.totals.expected);
+  const confirmed = confirmMechanismState(
+    added.snapshot,
+    'moning.outro.all-damage:1209',
+    '2026-12-15T00:00:00.000Z',
+    '玩家明确：受益角色处于莫宁延奏持续时间内',
+  );
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
+  for (const id of ['illusion-a1', 'tianjun']) {
+    const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+    const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+    assert.ok(Math.abs(after / before - 1.25) < 0.01, String(after / before));
+  }
+});
+
+test('达妮娅熵变强化攻击提升只作用于自身', () => {
+  const built = assemblePlan({
+    characters: [1211, 1413, 1209],
+    rows: [],
+    rotation: {
+      cycle: {
+        repeat: 1,
+        durationSeconds: 25,
+        hits: [
+          { id: 'd', step: 'd', ownerId: 1211, damageId: '1211009001', hits: 1 },
+          { id: 'q', step: 'q', ownerId: 1413, damageId: '1413080010', hits: 1 },
+        ],
+      },
+    },
+  }).result;
+  if (!built.ok) throw Error(JSON.stringify(built.issues));
+  const base = settle(built.snapshot);
+  const added = addMechanism(built.snapshot, { definitionId: 'daniya.entropy-form.attack', characterId: 1211 });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  assert.equal(settle(added.snapshot).totals.expected, base.totals.expected);
+  const confirmed = confirmMechanismState(
+    added.snapshot,
+    'daniya.entropy-form.attack:1211',
+    '2026-12-15T00:00:00.000Z',
+    '玩家明确：达妮娅处于熵变强化·幻灭之形',
+  );
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
   const ratio = (id: string) => {
     const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
     const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
     return after / before;
   };
-  // 3 层 × 2% + 前 3 层 × 5% = 21% 加深。
-  assert.ok(Math.abs(ratio('illusion-a1') - 1.21) < 0.01, String(ratio('illusion-a1')));
-  assert.ok(Math.abs(ratio('tianjun') - 1.21) < 0.01, String(ratio('tianjun')));
-  assert.ok(Math.abs(ratio('sword-a1') - 1) < 1e-9, String(ratio('sword-a1')));
-});
-
-test('清宵昙体普攻与天钧荡煞各自的倍率提升为 100%', () => {
-  const base = settle(qingxiaoSnapshot());
-  let snapshot = qingxiaoSnapshot();
-  for (const id of ['qingxiao.illusion-basic.multiplier', 'qingxiao.tianjun.empowered']) {
-    const added = addMechanism(snapshot, { definitionId: id, characterId: 1413 });
-    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
-    if (!added.ok) return;
-    snapshot = added.snapshot;
-  }
-  const report = settle(snapshot);
-  for (const id of ['illusion-a1', 'tianjun']) {
-    const before = base.entries.find(item => item.entryId === id)?.perHit?.nonCrit ?? 0;
-    const after = report.entries.find(item => item.entryId === id)?.perHit?.nonCrit ?? 0;
-    assert.ok(Math.abs(after / before - 2) < 0.01, `${id} ${after / before}`);
-  }
-  const sword = report.entries.find(item => item.entryId === 'sword-a1');
-  const swordBefore = base.entries.find(item => item.entryId === 'sword-a1');
-  assert.equal(sword?.perHit?.nonCrit, swordBefore?.perHit?.nonCrit);
+  assert.ok(ratio('round-1::cycle-d') > 1.1 && ratio('round-1::cycle-d') < 1.4, String(ratio('round-1::cycle-d')));
+  assert.ok(Math.abs(ratio('round-1::cycle-q') - 1) < 1e-9, String(ratio('round-1::cycle-q')));
 });
 
 test('达妮娅延奏对受益角色提供 15% 或 40% 全伤害加深', () => {
@@ -831,7 +1208,15 @@ test('达妮娅延奏对受益角色提供 15% 或 40% 全伤害加深', () => {
   });
   assert.equal(enhanced.ok, true, enhanced.ok ? '' : enhanced.issues.map(item => item.detail).join('; '));
   if (!enhanced.ok) return;
-  const report = settle(enhanced.snapshot);
+  const confirmed = confirmMechanismState(
+    enhanced.snapshot,
+    'daniya-outro',
+    '2026-12-14T00:00:00.000Z',
+    '玩家明确：受益角色在持续时间内附加偏移并处于延奏覆盖',
+  );
+  assert.equal(confirmed.ok, true);
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
   const ratio = (id: string) => {
     const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
     const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
@@ -860,11 +1245,65 @@ test('干涉响应按层数与增幅点数相乘提升最终伤害', () => {
     if (!set.ok) return;
     snapshot = set.snapshot;
   }
-  const report = settle(snapshot);
+  const confirmed = confirmMechanismState(
+    snapshot,
+    'qingxiao.tune-response.final-damage:1413',
+    '2026-12-14T00:00:00.000Z',
+    '玩家明确：目标有2层干涉，清宵有10点谐度破坏增幅',
+  );
+  assert.equal(confirmed.ok, true);
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
   const before = base.entries.find(item => item.entryId === 'illusion-a1')?.perHit?.expected ?? 0;
   const after = report.entries.find(item => item.entryId === 'illusion-a1')?.perHit?.expected ?? 0;
   // 0.12% × 2 层 × 10 点 = 2.4%
   assert.ok(Math.abs(after / before - 1.024) < 0.002, String(after / before));
+});
+
+test('旧机制快照缺少条件字段时仍按原确认行为离线复算', () => {
+  const character = qingxiaoCharacter();
+  character.name = '清宵';
+  const base = withSnapshot({
+    characters: [character],
+    entries: [
+      entry({
+        id: 'legacy-hit',
+        ownerId: 1413,
+        damageType: 0,
+        canCrit: false,
+        skill: { type: '共鸣回路', name: '无相心剑' },
+        multiplier: { kind: 'rate_lv', values: [1000], index: 0, damageId: '1413080010' },
+      }),
+    ],
+  });
+  const baseExpected = settle(base).totals.expected;
+  const added = addMechanism(base, { definitionId: 'qingxiao.heart-lock.deepen', characterId: 1413 });
+  assert.equal(added.ok, true);
+  if (!added.ok) return;
+  const set = setMechanismParameter(added.snapshot, {
+    mechanism: '心识锁定伤害加深',
+    parameter: '心识锁定层数',
+    value: 3,
+  });
+  assert.equal(set.ok, true);
+  if (!set.ok) return;
+  const confirmed = confirmMechanismState(
+    set.snapshot,
+    'qingxiao.heart-lock.deepen:1413',
+    '2026-12-14T00:00:00.000Z',
+    '玩家明确：目标当前有3层心识锁定',
+  );
+  assert.equal(confirmed.ok, true);
+  if (!confirmed.ok) return;
+  const currentExpected = settle(confirmed.snapshot).totals.expected;
+  assert.ok(currentExpected > baseExpected);
+  const legacy = structuredClone(confirmed.snapshot);
+  delete legacy.mechanisms?.instances[0]?.condition;
+  const restored = deserializeSnapshot(serializeSnapshot(legacy));
+  assert.equal(restored.ok, true, restored.ok ? '' : restored.issues.map(item => item.detail).join('; '));
+  if (!restored.ok) return;
+  assert.equal(restored.snapshot.mechanisms?.instances[0]?.condition, undefined);
+  assert.ok(Math.abs(settle(restored.snapshot).totals.expected - currentExpected) < 1e-6);
 });
 
 test('莫宁干涉标记按共鸣效率线性提升并封顶 40%', () => {
@@ -891,11 +1330,1328 @@ test('莫宁干涉标记按共鸣效率线性提升并封顶 40%', () => {
     });
     assert.equal(set.ok, true, set.ok ? '' : set.issues.map(item => item.detail).join('; '));
     if (!set.ok) return 0;
-    const report = settle(set.snapshot);
+    const confirmed = confirmMechanismState(
+      set.snapshot,
+      'moning.interference-mark.team-damage:1209',
+      '2026-12-14T00:00:00.000Z',
+      `玩家明确：目标处于干涉且莫宁共鸣效率为 ${value}%`,
+    );
+    assert.equal(confirmed.ok, true);
+    if (!confirmed.ok) return 0;
+    const report = settle(confirmed.snapshot);
     const after = report.entries.find(item => item.entryId === 'illusion-a1')?.zones?.damageBonus ?? 0;
     return after - before;
   };
   // 200% 共鸣效率：(200-100)×0.25% = 25%；300%：(300-100)×0.25% = 50%，封顶 40%。
   assert.ok(Math.abs(bonusGain(200) - 0.25) < 0.002, String(bonusGain(200)));
   assert.ok(Math.abs(bonusGain(300) - 0.4) < 0.002, String(bonusGain(300)));
+});
+
+test('9.2 verified chain multiplier rules only affect their scoped damage ids', () => {
+  const rules: {
+    definitionId: string;
+    charId: number;
+    chain: number;
+    damageId: string;
+    boost: number;
+    damageType?: number;
+    offDamageType?: number;
+  }[] = [
+    { definitionId: 'feixue.chain2.kagami-multiplier', charId: 1108, chain: 2, damageId: '11081220010', boost: 125 },
+    { definitionId: 'luosela.chain3.duansheli-multiplier', charId: 1109, chain: 3, damageId: '1109014011', boost: 100 },
+    { definitionId: 'luosela.chain5.yiwang-multiplier', charId: 1109, chain: 5, damageId: '1109010021', boost: 50 },
+    { definitionId: 'yinlin.chain3.judgment-multiplier', charId: 1302, chain: 3, damageId: '1302020041', boost: 55 },
+    { definitionId: 'jinhsi.chain5.yisui-multiplier', charId: 1304, chain: 5, damageId: '1304300001', boost: 120 },
+    { definitionId: 'brant.chain3.flame-multiplier', charId: 1206, chain: 3, damageId: '1206203001', boost: 42 },
+    { definitionId: 'lupa.chain4.wolf-multiplier', charId: 1207, chain: 4, damageId: '120751301', boost: 125 },
+    { definitionId: 'anke.chain3.goat-multiplier', charId: 1203, chain: 3, damageId: '1203110002', boost: 40 },
+    { definitionId: 'anke.chain5.skill-bonus', charId: 1203, chain: 5, damageId: '1203001986', boost: 35 },
+    {
+      definitionId: 'jiabeilina.chain3.liberation-multiplier',
+      charId: 1208,
+      chain: 3,
+      damageId: '12083020020',
+      boost: 130,
+    },
+    { definitionId: 'jiabeilina.chain5.skill-multiplier', charId: 1208, chain: 5, damageId: '12080070010', boost: 150 },
+    {
+      definitionId: 'rover.electro.chain3.overload-multiplier',
+      charId: 1310,
+      chain: 3,
+      damageId: '13091110200',
+      boost: 20,
+    },
+    {
+      definitionId: 'rover.electro.chain4.final-strategy-multiplier',
+      charId: 1310,
+      chain: 4,
+      damageId: '13092000100',
+      boost: 20,
+    },
+    { definitionId: 'suoming.chain5.prison-multiplier', charId: 1312, chain: 5, damageId: '1312050001', boost: 40 },
+    { definitionId: 'qiushui.chain4.mist-bullet-bonus', charId: 1403, chain: 4, damageId: '1403030030', boost: 30 },
+    {
+      definitionId: 'younuo.chain6.perfection-multiplier',
+      charId: 1410,
+      chain: 6,
+      damageId: '1410205002',
+      boost: 1600,
+    },
+    { definitionId: 'qianxiao.chain5.jike-bonus', charId: 1508, chain: 5, damageId: '1508500001', boost: 100 },
+    { definitionId: 'linnai.chain5.spray-multiplier', charId: 1509, chain: 5, damageId: '15090050010', boost: 70 },
+    { definitionId: 'chun.chain2.yirihua-multiplier', charId: 1603, chain: 2, damageId: '1603014001', boost: 120 },
+    { definitionId: 'yangyang.chain3.skill-bonus', charId: 1402, chain: 3, damageId: '1402105004', boost: 40 },
+    { definitionId: 'yangyang.chain4.aerial-bonus', charId: 1402, chain: 4, damageId: '1402006001', boost: 95 },
+    { definitionId: 'yangyang.chain5.liberation-bonus', charId: 1402, chain: 5, damageId: '1402301001', boost: 85 },
+    { definitionId: 'xiakong.chain5.liberation-bonus', charId: 1407, chain: 5, damageId: '1407200070', boost: 40 },
+    { definitionId: 'younuo.chain5.liberation-bonus', charId: 1410, chain: 5, damageId: '1410300001', boost: 20 },
+    { definitionId: 'dengdeng.chain3.liberation-bonus', charId: 1504, chain: 3, damageId: '1504050000', boost: 30 },
+    { definitionId: 'feixue.chain5.skill-multiplier', charId: 1108, chain: 5, damageId: '11080110010', boost: 80 },
+    {
+      definitionId: 'suisui.chain5.basic-heavy-multiplier',
+      charId: 1110,
+      chain: 5,
+      damageId: '11100060010',
+      boost: 100,
+    },
+    { definitionId: 'canteleila.chain1.skill-multiplier', charId: 1607, chain: 1, damageId: '1607201001', boost: 50 },
+    {
+      definitionId: 'canteleila.chain2.awakening-multiplier',
+      charId: 1607,
+      chain: 2,
+      damageId: '1607210002',
+      boost: 245,
+    },
+    {
+      definitionId: 'canteleila.chain3.drowning-multiplier',
+      charId: 1607,
+      chain: 3,
+      damageId: '1607301001',
+      boost: 370,
+    },
+    { definitionId: 'fuluoluo.chain1.multiplier', charId: 1608, chain: 1, damageId: '1608004013', boost: 80 },
+    { definitionId: 'lingyang.inherent.intro-bonus', charId: 1104, chain: 0, damageId: '1104091001', boost: 50 },
+    { definitionId: 'jinhsi.inherent.intro-multiplier', charId: 1304, chain: 0, damageId: '1304402001', boost: 50 },
+    { definitionId: 'xiakong.inherent.heavy-bonus', charId: 1407, chain: 0, damageId: '1407103010', boost: 30 },
+    {
+      definitionId: 'yuanwu.inherent.lift-thunder-multiplier',
+      charId: 1303,
+      chain: 0,
+      damageId: '1303904005',
+      boost: 40,
+    },
+    { definitionId: 'jianxin.inherent.liberation-bonus', charId: 1405, chain: 0, damageId: '1405041001', boost: 20 },
+    {
+      definitionId: 'rover.spectro.inherent.echo-bonus',
+      charId: 1501,
+      chain: 0,
+      damageId: '1502005001',
+      boost: 60,
+    },
+    {
+      definitionId: 'rover.spectro.inherent.echo-bonus',
+      charId: 1502,
+      chain: 0,
+      damageId: '1502005002',
+      boost: 60,
+    },
+    { definitionId: 'feixue.chain3.heavy-multiplier', charId: 1108, chain: 3, damageId: '11080050030', boost: 160 },
+    { definitionId: 'yinlin.chain1.skill-bonus', charId: 1302, chain: 1, damageId: '1302020001', boost: 70 },
+    {
+      definitionId: 'rover.electro.chain6.skill-multiplier',
+      charId: 1310,
+      chain: 6,
+      damageId: '13091250010',
+      boost: 20,
+    },
+    {
+      definitionId: 'rover.aero.chain5.liberation-multiplier',
+      charId: 1406,
+      chain: 5,
+      damageId: '1406301001',
+      boost: 20,
+    },
+    {
+      definitionId: 'rover.aero.chain6.skill-multiplier',
+      charId: 1408,
+      chain: 6,
+      damageId: '1406202001',
+      boost: 30,
+    },
+    {
+      definitionId: 'luhesi.chain2.liberation-multiplier',
+      charId: 1510,
+      chain: 2,
+      damageId: '1510801010',
+      boost: 60,
+    },
+    {
+      definitionId: 'calcharo.chain5.intro-damage',
+      charId: 1301,
+      chain: 5,
+      damageId: '1301000001',
+      boost: 50,
+      damageType: 3,
+      offDamageType: 4,
+    },
+    {
+      definitionId: 'rover.spectro.chain5.liberation-bonus',
+      charId: 1502,
+      chain: 5,
+      damageId: '1502000001',
+      boost: 40,
+      damageType: 2,
+      offDamageType: 4,
+    },
+    {
+      definitionId: 'dengdeng.chain4.basic-bonus',
+      charId: 1504,
+      chain: 4,
+      damageId: '1504000001',
+      boost: 30,
+      damageType: 0,
+      offDamageType: 1,
+    },
+    {
+      definitionId: 'danjin.chain3.liberation-bonus',
+      charId: 1602,
+      chain: 3,
+      damageId: '1602000001',
+      boost: 30,
+      damageType: 2,
+      offDamageType: 4,
+    },
+    {
+      definitionId: 'rover.havoc.chain1.skill-bonus',
+      charId: 1604,
+      chain: 1,
+      damageId: '1604000001',
+      boost: 30,
+      damageType: 4,
+      offDamageType: 0,
+    },
+  ];
+  for (const rule of rules) {
+    const character = characterFromBuild(
+      { id: rule.charId, name: `测试${rule.charId}`, level: 90, element: '冷凝' },
+      buildFromManual({ stats: { atk: 2000, hp: 20000, def: 2000, critRate: 0, critDmg: 150 } }),
+    );
+    character.chains = rule.chain;
+    const makeEntry = (id: string, damageId: string, damageType: number) =>
+      entry({
+        id,
+        ownerId: rule.charId,
+        damageType,
+        canCrit: false,
+        skill: { type: '共鸣技能', name: '测试技能' },
+        multiplier: { kind: 'rate_lv', values: [10000], index: 0, damageId },
+      });
+    const snapshot = withSnapshot({
+      characters: [character],
+      entries: [
+        makeEntry('hit', rule.damageId, rule.damageType ?? 0),
+        makeEntry('other', '9999999999', rule.offDamageType ?? rule.damageType ?? 0),
+      ],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: rule.charId });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    assert.equal(settle(added.snapshot).totals.expected, base.totals.expected);
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:${rule.charId}`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：已解锁该共鸣链并覆盖该招式',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const ratio = (id: string) => {
+      const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      return after / before;
+    };
+    assert.ok(Math.abs(ratio('hit') - (1 + rule.boost / 100)) < 0.02, `${rule.definitionId} ${ratio('hit')}`);
+    assert.ok(Math.abs(ratio('other') - 1) < 1e-9, `${rule.definitionId} neighbor ${ratio('other')}`);
+    assert.ok(
+      report.entries
+        .find(item => item.entryId === 'hit')
+        ?.effects.some(effect => effect.applied && effect.rule?.definitionId === rule.definitionId),
+      rule.definitionId,
+    );
+  }
+});
+
+test('9.2 verified inherent stat rules affect only their owner and matching scope', () => {
+  const rules: {
+    definitionId: string;
+    charId: number;
+    element: Element;
+    hitElement: number;
+    damageType: number;
+    offElement: number;
+    offDamageType: number;
+    statKey: string;
+    expected: number;
+  }[] = [
+    {
+      definitionId: 'brant.inherent.pyro-bonus',
+      charId: 1206,
+      element: '热熔',
+      hitElement: 2,
+      damageType: 0,
+      offElement: 3,
+      offDamageType: 0,
+      statKey: 'elementDmg:热熔',
+      expected: 1.15,
+    },
+    {
+      definitionId: 'jinhsi.inherent.spectro-bonus',
+      charId: 1304,
+      element: '衍射',
+      hitElement: 5,
+      damageType: 0,
+      offElement: 1,
+      offDamageType: 0,
+      statKey: 'elementDmg:衍射',
+      expected: 1.2,
+    },
+    {
+      definitionId: 'chun.inherent.basic-bonus',
+      charId: 1603,
+      element: '冷凝',
+      hitElement: 1,
+      damageType: 0,
+      offElement: 1,
+      offDamageType: 1,
+      statKey: 'basicDmg',
+      expected: 1.15,
+    },
+  ];
+  for (const rule of rules) {
+    const stats = { atk: 2000, hp: 20000, def: 2000, critRate: 0, critDmg: 150, [rule.statKey]: 0 };
+    const owner = characterFromBuild(
+      { id: rule.charId, name: `测试${rule.charId}`, level: 90, element: rule.element },
+      buildFromManual({ stats }),
+    );
+    const otherId = rule.charId === 1206 ? 1304 : 1206;
+    const other = characterFromBuild(
+      { id: otherId, name: `测试${otherId}`, level: 90, element: rule.element },
+      buildFromManual({ stats }),
+    );
+    const makeEntry = (id: string, ownerId: number, element: number, damageType: number) =>
+      entry({
+        id,
+        ownerId,
+        element,
+        damageType,
+        canCrit: false,
+        skill: { type: '共鸣技能', name: '测试技能' },
+        multiplier: { kind: 'manual', percent: 1000 },
+      });
+    const snapshot = withSnapshot({
+      characters: [owner, other],
+      entries: [
+        makeEntry('hit', rule.charId, rule.hitElement, rule.damageType),
+        makeEntry('off-scope', rule.charId, rule.offElement, rule.offDamageType),
+        makeEntry('other-owner', otherId, rule.hitElement, rule.damageType),
+      ],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: rule.charId });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:${rule.charId}`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：固有技能生效',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const ratio = (id: string) => {
+      const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      return after / before;
+    };
+    assert.ok(Math.abs(ratio('hit') - rule.expected) < 0.002, `${rule.definitionId} hit ${ratio('hit')}`);
+    assert.ok(Math.abs(ratio('off-scope') - 1) < 1e-9, `${rule.definitionId} off-scope ${ratio('off-scope')}`);
+    assert.ok(Math.abs(ratio('other-owner') - 1) < 1e-9, `${rule.definitionId} other ${ratio('other-owner')}`);
+  }
+});
+
+test('9.2 verified chain element stat rules affect only their owner and matching element', () => {
+  const rules: {
+    definitionId: string;
+    charId: number;
+    chain: number;
+    element: Element;
+    hitElement: number;
+    offElement: number;
+    damageType: number;
+    offDamageType: number;
+    statKey: string;
+    expected: number;
+  }[] = [
+    {
+      definitionId: 'rover.aero.chain3.aero-bonus',
+      charId: 1408,
+      chain: 3,
+      element: '气动',
+      hitElement: 4,
+      offElement: 3,
+      damageType: 0,
+      offDamageType: 0,
+      statKey: 'elementDmg:气动',
+      expected: 1.15,
+    },
+    {
+      definitionId: 'rover.spectro.chain2.spectro-bonus',
+      charId: 1501,
+      chain: 2,
+      element: '衍射',
+      hitElement: 5,
+      offElement: 1,
+      damageType: 0,
+      offDamageType: 0,
+      statKey: 'elementDmg:衍射',
+      expected: 1.2,
+    },
+  ];
+  for (const rule of rules) {
+    const stats = { atk: 2000, hp: 20000, def: 2000, critRate: 0, critDmg: 150, [rule.statKey]: 0 };
+    const owner = characterFromBuild(
+      { id: rule.charId, name: `测试${rule.charId}`, level: 90, element: rule.element },
+      buildFromManual({ stats }),
+    );
+    owner.chains = rule.chain;
+    const otherId = 1299;
+    const other = characterFromBuild(
+      { id: otherId, name: '测试其他', level: 90, element: rule.element },
+      buildFromManual({ stats }),
+    );
+    const makeEntry = (id: string, ownerId: number, element: number, damageType: number) =>
+      entry({
+        id,
+        ownerId,
+        element,
+        damageType,
+        canCrit: false,
+        skill: { type: '共鸣技能', name: '测试技能' },
+        multiplier: { kind: 'manual', percent: 1000 },
+      });
+    const snapshot = withSnapshot({
+      characters: [owner, other],
+      entries: [
+        makeEntry('hit', rule.charId, rule.hitElement, rule.damageType),
+        makeEntry('off-scope', rule.charId, rule.offElement, rule.offDamageType),
+        makeEntry('other-owner', otherId, rule.hitElement, rule.damageType),
+      ],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: rule.charId });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:${rule.charId}`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：该共鸣链生效',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const ratio = (id: string) => {
+      const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      return after / before;
+    };
+    assert.ok(Math.abs(ratio('hit') - rule.expected) < 0.002, `${rule.definitionId} hit ${ratio('hit')}`);
+    assert.ok(Math.abs(ratio('off-scope') - 1) < 1e-9, `${rule.definitionId} off-scope ${ratio('off-scope')}`);
+    assert.ok(Math.abs(ratio('other-owner') - 1) < 1e-9, `${rule.definitionId} other ${ratio('other-owner')}`);
+  }
+});
+
+test('9.2 verified chain stat rules affect only their owner', () => {
+  const attackRules = [
+    { definitionId: 'youhu.chain3.attack', charId: 1106, chain: 3, damageId: '1106001001' },
+    { definitionId: 'suoming.chain4.attack', charId: 1312, chain: 4, damageId: '1312001001' },
+    { definitionId: 'qiuyuan.chain4.attack', charId: 1411, chain: 4, damageId: '1411001001' },
+    { definitionId: 'linnai.chain4.attack', charId: 1509, chain: 4, damageId: '1509001001' },
+  ];
+  for (const rule of attackRules) {
+    const built = assemblePlan({
+      characters: [rule.charId, 1211, 1209],
+      rows: [],
+      rotation: {
+        cycle: {
+          repeat: 1,
+          durationSeconds: 25,
+          hits: [
+            { id: 'self', step: 's', ownerId: rule.charId, damageId: rule.damageId, hits: 1 },
+            { id: 'other', step: 'o', ownerId: 1211, damageId: '1211000001', hits: 1 },
+          ],
+        },
+      },
+    }).result;
+    if (!built.ok) throw Error(JSON.stringify(built.issues));
+    const owner = built.snapshot.characters.find(character => character.id === rule.charId);
+    if (!owner) throw Error('owner missing');
+    owner.chains = rule.chain;
+    const base = settle(built.snapshot);
+    const added = addMechanism(built.snapshot, { definitionId: rule.definitionId, characterId: rule.charId });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:${rule.charId}`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：攻击提升生效',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const ratio = (id: string) => {
+      const before = base.entries.find(item => item.entryId === `round-1::cycle-${id}`)?.perHit?.expected ?? 0;
+      const after = report.entries.find(item => item.entryId === `round-1::cycle-${id}`)?.perHit?.expected ?? 0;
+      return after / before;
+    };
+    assert.ok(ratio('self') > 1.05, `${rule.definitionId} ${ratio('self')}`);
+    assert.ok(Math.abs(ratio('other') - 1) < 1e-9, `${rule.definitionId} other ${ratio('other')}`);
+  }
+
+  const qiuyuan = characterFromBuild(
+    { id: 1411, name: '仇远', level: 90, element: '导电' },
+    buildFromManual({ stats: { atk: 2000, hp: 20000, def: 2000, critRate: 50, critDmg: 150 } }),
+  );
+  qiuyuan.chains = 1;
+  const hit = entry({
+    id: 'crit-hit',
+    ownerId: 1411,
+    damageType: 0,
+    canCrit: true,
+    skill: { type: '共鸣技能', name: '测试技能' },
+    multiplier: { kind: 'manual', percent: 1000 },
+  });
+  const snapshot = withSnapshot({ characters: [qiuyuan], entries: [hit] });
+  const base = settle(snapshot);
+  const added = addMechanism(snapshot, { definitionId: 'qiuyuan.chain1.crit-rate', characterId: 1411 });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  const confirmed = confirmMechanismState(
+    added.snapshot,
+    'qiuyuan.chain1.crit-rate:1411',
+    '2026-12-15T00:00:00.000Z',
+    '玩家明确：暴击率提升生效',
+  );
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
+  const before = base.entries[0]?.perHit?.expected ?? 0;
+  const after = report.entries[0]?.perHit?.expected ?? 0;
+  assert.ok(after / before > 1.05 && after / before < 1.2, String(after / before));
+});
+
+function equipmentCharacter(
+  id: number,
+  name: string,
+  element: Element,
+  weaponId: number,
+  sonata?: { id: number; pieces: number },
+) {
+  const rebuild: RebuildInput = {
+    base: { hp: 10000, atk: 1000, def: 1000 },
+    element,
+    nodes: [],
+    nodeState: 'complete',
+    weapon: {
+      id: weaponId,
+      attack: 500,
+      secondary: [],
+      passive: { status: 'applied', contributions: [], affectedStats: [] },
+    },
+    echoes: [],
+    sonataTiers: sonata
+      ? [{ setId: sonata.id, pieces: sonata.pieces, decision: 'conditional', contributions: [] }]
+      : [],
+  };
+  return characterFromBuild({ id, name, level: 90, element }, buildFromRebuild(rebuild), rebuild);
+}
+
+test('9.2 equipment rules require matching weapon/sonata rebuilds and apply their static and conditional effects', () => {
+  const conditions = [
+    'weapon:21020106:offset-active',
+    'weapon:21020106:max-stack-active',
+    'weapon:21050076:self-buff-active',
+    'weapon:21010066:heal-triggered',
+    'sonata:34:offset-applied',
+    'sonata:28:burst-applied',
+    'sonata:25:heal-triggered',
+  ];
+  const qingxiao = equipmentCharacter(1413, '清宵', '气动', 21020106, { id: 34, pieces: 5 });
+  const daniya = equipmentCharacter(1211, '达妮娅', '热熔', 21050076, { id: 28, pieces: 5 });
+  const moning = equipmentCharacter(1209, '莫宁', '热熔', 21010066, { id: 25, pieces: 5 });
+  const makeEntry = (id: string, ownerId: number, element: number, damageType: number, canCrit = false) =>
+    entry({
+      id,
+      ownerId,
+      element,
+      damageType,
+      canCrit,
+      skill: { type: '共鸣技能', name: '测试技能' },
+      multiplier: { kind: 'manual', percent: 1000 },
+    });
+  const entries = [
+    makeEntry('q-aero', 1413, 4, 0),
+    makeEntry('q-other', 1413, 2, 0),
+    makeEntry('q-crit', 1413, 4, 0, true),
+    makeEntry('d-lib', 1211, 2, 2),
+    makeEntry('d-skill', 1211, 2, 4),
+  ];
+  const baseSnapshot = withSnapshot({ characters: [qingxiao, daniya, moning], entries, conditions });
+  const base = settle(baseSnapshot);
+
+  const wrongWeapon = addMechanism(baseSnapshot, {
+    definitionId: 'weapon.21020106.offset-stack-bonus',
+    characterId: 1211,
+  });
+  assert.equal(wrongWeapon.ok, false);
+  assert.ok(wrongWeapon.issues.some(item => item.code === 'mechanism-equipment'));
+  const wrongSonata = addMechanism(baseSnapshot, {
+    definitionId: 'sonata.34.piece5',
+    characterId: 1211,
+  });
+  assert.equal(wrongSonata.ok, false);
+  assert.ok(wrongSonata.issues.some(item => item.code === 'mechanism-equipment'));
+  const manualOnly = withSnapshot({
+    characters: [qingxiaoCharacter()],
+    entries: [makeEntry('manual-aero', 1413, 4, 0)],
+  });
+  const noRebuild = addMechanism(manualOnly, {
+    definitionId: 'weapon.21020106.offset-stack-bonus',
+    characterId: 1413,
+  });
+  assert.equal(noRebuild.ok, false);
+  assert.ok(noRebuild.issues.some(item => item.code === 'mechanism-equipment'));
+
+  const templateRecipe = templates.get(1413);
+  assert.ok(templateRecipe);
+  const templateSnapshot = withSnapshot({
+    characters: [templateCharacter(templateRecipe)],
+    entries: [makeEntry('template-aero', 1413, 4, 0)],
+    conditions: ['weapon:21020106:offset-active'],
+  });
+  assert.equal(
+    addMechanism(templateSnapshot, {
+      definitionId: 'weapon.21020106.offset-stack-bonus',
+      characterId: 1413,
+    }).ok,
+    true,
+  );
+
+  const applyRule = (definitionId: string, characterId: number) => {
+    const added = addMechanism(baseSnapshot, { definitionId, characterId });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) throw new Error('equipment mechanism add failed');
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${definitionId}:${characterId}`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：装备触发条件与覆盖已确认',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) throw new Error('equipment mechanism confirmation failed');
+    return { snapshot: confirmed.snapshot, report: settle(confirmed.snapshot) };
+  };
+  const zone = (report: ReturnType<typeof settle>, id: string) =>
+    report.entries.find(item => item.entryId === id)?.zones?.damageBonus ?? 0;
+  const expected = (report: ReturnType<typeof settle>, id: string) =>
+    report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+  const critDamage = (report: ReturnType<typeof settle>, id: string) =>
+    report.entries.find(item => item.entryId === id)?.trace.find(step => step.step === 'crit-damage')?.value ?? 0;
+
+  const yunlang = applyRule('weapon.21020106.offset-stack-bonus', 1413);
+  assert.ok(Math.abs(zone(yunlang.report, 'q-aero') - zone(base, 'q-aero') - 0.56) < 1e-6);
+  assert.ok(Math.abs(zone(yunlang.report, 'q-other') - zone(base, 'q-other')) < 1e-9);
+  const roundTrip = deserializeSnapshot(serializeSnapshot(yunlang.snapshot));
+  assert.equal(roundTrip.ok, true);
+  if (roundTrip.ok) assert.deepEqual(settle(roundTrip.snapshot).entries, yunlang.report.entries);
+
+  const defense = applyRule('weapon.21020106.max-stack-defense-ignore', 1413);
+  assert.ok(expected(defense.report, 'q-aero') > expected(base, 'q-aero'));
+  assert.equal(expected(defense.report, 'q-other'), expected(base, 'q-other'));
+
+  const fakedStar = applyRule('weapon.21050076.liberation-bonus', 1211);
+  assert.ok(Math.abs(zone(fakedStar.report, 'd-lib') - zone(base, 'd-lib') - 0.36) < 1e-6);
+  assert.ok(Math.abs(zone(fakedStar.report, 'd-skill') - zone(base, 'd-skill')) < 1e-9);
+
+  const orrery = applyRule('weapon.21010066.heal-crit-damage', 1209);
+  assert.ok(Math.abs(critDamage(orrery.report, 'q-crit') - critDamage(base, 'q-crit') - 20) < 1e-9);
+
+  const clearHeart = applyRule('sonata.34.piece5', 1413);
+  assert.ok(Math.abs(zone(clearHeart.report, 'q-aero') - zone(base, 'q-aero') - 0.3) < 1e-6);
+  assert.ok(Math.abs(zone(clearHeart.report, 'q-other') - zone(base, 'q-other')) < 1e-9);
+  assert.ok(Math.abs(critDamage(clearHeart.report, 'q-crit') - critDamage(base, 'q-crit') - 20) < 1e-9);
+
+  const motley = applyRule('sonata.28.piece5.self', 1211);
+  assert.ok(Math.abs(zone(motley.report, 'd-skill') - zone(base, 'd-skill') - 0.1) < 1e-6);
+
+  const starOrbit = applyRule('sonata.25.piece5', 1209);
+  assert.ok(Math.abs(expected(starOrbit.report, 'q-aero') / expected(base, 'q-aero') - 1.2) < 0.005);
+
+  const created = createMechanismCandidate({
+    declaration: {
+      id: 'test.equipment.weapon-bound',
+      version: '1.0.0',
+      name: '装备候选',
+      kind: 'weapon',
+      characterIds: [],
+      equipment: { kind: 'weapon', id: 21020106 },
+      scope: {},
+      operations: [
+        {
+          id: 'bonus',
+          kind: 'statModifier',
+          stat: 'atkPct',
+          amount: { formula: 'constant', value: 12 },
+        },
+      ],
+      family: 'test.equipment',
+    },
+    nanoka: {
+      version: '3.8',
+      lang: 'zh',
+      ref: 'weapon/21020106',
+      quote: '攻击提升{0}。',
+      param: ['12%'],
+    },
+  });
+  assert.equal(created.ok, true, created.ok ? '' : created.issues.map(item => item.detail).join('; '));
+  if (created.ok) assert.deepEqual(created.definition.equipment, { kind: 'weapon', id: 21020106 });
+});
+
+test('9.2 sonata five-piece batch rules apply expected stat effects', () => {
+  const rules: {
+    definitionId: string;
+    setId: number;
+    condition: string;
+    hitElement: number;
+    bonus: number;
+    critRateDelta?: number;
+  }[] = [
+    { definitionId: 'sonata.2.piece5', setId: 2, condition: 'sonata:2:skill-cast', hitElement: 2, bonus: 0.3 },
+    { definitionId: 'sonata.4.piece5', setId: 4, condition: 'sonata:4:intro-cast', hitElement: 4, bonus: 0.3 },
+    { definitionId: 'sonata.5.piece5', setId: 5, condition: 'sonata:5:intro-cast', hitElement: 5, bonus: 0.3 },
+    {
+      definitionId: 'sonata.14.piece5.energy-250',
+      setId: 14,
+      condition: 'sonata:14:energy-250',
+      hitElement: 1,
+      bonus: 0.3,
+    },
+    {
+      definitionId: 'sonata.17.piece5',
+      setId: 17,
+      condition: 'sonata:17:wind-eroded-hit',
+      hitElement: 4,
+      bonus: 0.3,
+      critRateDelta: 10,
+    },
+    {
+      definitionId: 'sonata.27.piece5',
+      setId: 27,
+      condition: 'sonata:27:fusion-or-offset-applied',
+      hitElement: 2,
+      bonus: 0.2,
+      critRateDelta: 20,
+    },
+    {
+      definitionId: 'sonata.36.piece5',
+      setId: 36,
+      condition: 'sonata:36:electromagnetic-or-resonance',
+      hitElement: 3,
+      bonus: 0.225,
+      critRateDelta: 15,
+    },
+  ];
+  for (const rule of rules) {
+    const character = equipmentCharacter(1413, '测试角色', '热熔', 21020106, { id: rule.setId, pieces: 5 });
+    const snapshot = withSnapshot({
+      characters: [character],
+      entries: [
+        entry({
+          id: 'hit',
+          ownerId: 1413,
+          element: rule.hitElement,
+          damageType: 0,
+          canCrit: true,
+          skill: { type: '共鸣技能', name: '测试技能' },
+          multiplier: { kind: 'manual', percent: 1000 },
+        }),
+      ],
+      conditions: [rule.condition],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: 1413 });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:1413`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：套装触发条件与覆盖已确认',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const hit = report.entries.find(item => item.entryId === 'hit');
+    assert.equal(
+      hit?.mechanisms?.some(item => item.definitionId === rule.definitionId && item.applied),
+      true,
+    );
+    const beforeZone = base.entries[0]?.zones?.damageBonus ?? 0;
+    const afterZone = hit?.zones?.damageBonus ?? 0;
+    assert.ok(Math.abs(afterZone - beforeZone - rule.bonus) < 1e-6, `${rule.definitionId} bonus`);
+    if (rule.critRateDelta !== undefined) {
+      const beforeRate = base.entries[0]?.trace.find(step => step.step === 'crit-rate')?.value ?? 0;
+      const afterRate = hit?.trace.find(step => step.step === 'crit-rate')?.value ?? 0;
+      assert.ok(Math.abs(afterRate - beforeRate - rule.critRateDelta) < 1e-9, `${rule.definitionId} crit-rate`);
+    }
+  }
+
+  const teamRules: {
+    definitionId: string;
+    setId: number;
+    condition?: string;
+    wearerId: number;
+    entryOwnerId: number;
+  }[] = [
+    {
+      definitionId: 'sonata.7.piece5',
+      setId: 7,
+      condition: 'sonata:7:heal-ally',
+      wearerId: 1209,
+      entryOwnerId: 1413,
+    },
+    { definitionId: 'sonata.14.piece5.attack', setId: 14, wearerId: 1413, entryOwnerId: 1413 },
+    {
+      definitionId: 'sonata.31.piece5',
+      setId: 31,
+      condition: 'sonata:31:offset-applied',
+      wearerId: 1209,
+      entryOwnerId: 1413,
+    },
+  ];
+  for (const rule of teamRules) {
+    const wearer = equipmentCharacter(rule.wearerId, '佩戴者', '热熔', 21010066, { id: rule.setId, pieces: 5 });
+    const teammate = equipmentCharacter(1413, '队友', '气动', 21020106);
+    const snapshot = withSnapshot({
+      characters: rule.wearerId === 1413 ? [wearer] : [wearer, teammate],
+      entries: [
+        entry({
+          id: 'hit',
+          ownerId: rule.entryOwnerId,
+          element: 4,
+          damageType: 0,
+          canCrit: false,
+          skill: { type: '共鸣技能', name: '测试技能' },
+          multiplier: { kind: 'manual', percent: 1000 },
+        }),
+      ],
+      ...(rule.condition === undefined ? {} : { conditions: [rule.condition] }),
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: rule.wearerId });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:${rule.wearerId}`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：套装触发条件与覆盖已确认',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const hit = report.entries.find(item => item.entryId === 'hit');
+    if (rule.definitionId === 'sonata.31.piece5') {
+      assert.ok(report.issues.every(issue => issue.severity !== 'error'));
+    } else {
+      assert.equal(
+        hit?.mechanisms?.some(item => item.definitionId === rule.definitionId && item.applied),
+        true,
+      );
+      const before = base.entries[0]?.perHit?.expected ?? 0;
+      const after = hit?.perHit?.expected ?? 0;
+      assert.ok(Math.abs(after / before - 1.15) < 0.005, `${rule.definitionId} ratio ${after / before}`);
+    }
+  }
+});
+
+test('9.2 additional sonata five-piece rules apply expected scoped effects', () => {
+  const rules: {
+    definitionId: string;
+    setId: number;
+    condition: string;
+    hitElement: number;
+    damageType: number;
+    bonus: number;
+    critRateDelta?: number;
+  }[] = [
+    {
+      definitionId: 'sonata.1.piece5',
+      setId: 1,
+      condition: 'sonata:1:basic-or-heavy',
+      hitElement: 1,
+      damageType: 0,
+      bonus: 0.3,
+    },
+    {
+      definitionId: 'sonata.3.piece5',
+      setId: 3,
+      condition: 'sonata:3:heavy-or-skill',
+      hitElement: 3,
+      damageType: 0,
+      bonus: 0.3,
+    },
+    {
+      definitionId: 'sonata.10.piece5.cryo',
+      setId: 10,
+      condition: 'sonata:10:skill-cast',
+      hitElement: 1,
+      damageType: 0,
+      bonus: 0.225,
+    },
+    {
+      definitionId: 'sonata.10.piece5.skill',
+      setId: 10,
+      condition: 'sonata:10:liberation-cast',
+      hitElement: 1,
+      damageType: 4,
+      bonus: 0.36,
+    },
+    {
+      definitionId: 'sonata.11.piece5.crit',
+      setId: 11,
+      condition: 'sonata:11:light-noise-applied',
+      hitElement: 1,
+      damageType: 0,
+      bonus: 0,
+      critRateDelta: 20,
+    },
+    {
+      definitionId: 'sonata.11.piece5.spectro',
+      setId: 11,
+      condition: 'sonata:11:light-noise-10-hit',
+      hitElement: 5,
+      damageType: 0,
+      bonus: 0.15,
+    },
+    {
+      definitionId: 'sonata.18.piece5.self-liberation',
+      setId: 18,
+      condition: 'sonata:18:liberation-cast',
+      hitElement: 2,
+      damageType: 2,
+      bonus: 0.2,
+    },
+    {
+      definitionId: 'sonata.33.piece5.purge',
+      setId: 33,
+      condition: 'sonata:33:void-applied',
+      hitElement: 1,
+      damageType: 1,
+      bonus: 0.35,
+      critRateDelta: 20,
+    },
+    {
+      definitionId: 'sonata.37.piece5.self',
+      setId: 37,
+      condition: 'sonata:37:electromagnetic-applied',
+      hitElement: 3,
+      damageType: 0,
+      bonus: 0.1,
+    },
+  ];
+  for (const rule of rules) {
+    const character = equipmentCharacter(1413, '测试角色', '热熔', 21020106, { id: rule.setId, pieces: 5 });
+    const snapshot = withSnapshot({
+      characters: [character],
+      entries: [
+        entry({
+          id: 'hit',
+          ownerId: 1413,
+          element: rule.hitElement,
+          damageType: rule.damageType,
+          canCrit: true,
+          skill: { type: '共鸣技能', name: '测试技能' },
+          multiplier: { kind: 'manual', percent: 1000 },
+        }),
+      ],
+      conditions: [rule.condition],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: 1413 });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:1413`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：套装触发条件与覆盖已确认',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const hit = report.entries.find(item => item.entryId === 'hit');
+    const attributed =
+      hit?.mechanisms?.some(item => item.definitionId === rule.definitionId && item.applied) ||
+      hit?.effects?.some(effect => effect.applied && effect.rule?.definitionId === rule.definitionId);
+    assert.equal(attributed, true, rule.definitionId);
+    const beforeZone = base.entries[0]?.zones?.damageBonus ?? 0;
+    const afterZone = hit?.zones?.damageBonus ?? 0;
+    assert.ok(Math.abs(afterZone - beforeZone - rule.bonus) < 1e-6, `${rule.definitionId} bonus`);
+    if (rule.critRateDelta !== undefined) {
+      const beforeRate = base.entries[0]?.trace.find(step => step.step === 'crit-rate')?.value ?? 0;
+      const afterRate = hit?.trace.find(step => step.step === 'crit-rate')?.value ?? 0;
+      assert.ok(Math.abs(afterRate - beforeRate - rule.critRateDelta) < 1e-9, `${rule.definitionId} crit-rate`);
+    }
+  }
+
+  const teamRules: {
+    definitionId: string;
+    setId: number;
+    condition: string;
+    expectedRatio: number;
+    element: number;
+  }[] = [
+    {
+      definitionId: 'sonata.18.piece5.team',
+      setId: 18,
+      condition: 'sonata:18:liberation-cast',
+      expectedRatio: 1.15,
+      element: 2,
+    },
+    {
+      definitionId: 'sonata.33.piece5.frost',
+      setId: 33,
+      condition: 'sonata:33:frost-applied',
+      expectedRatio: 1.1,
+      element: 1,
+    },
+  ];
+  for (const rule of teamRules) {
+    const wearer = equipmentCharacter(1209, '佩戴者', '热熔', 21010066, { id: rule.setId, pieces: 5 });
+    const teammate = equipmentCharacter(1413, '队友', '气动', 21020106);
+    const snapshot = withSnapshot({
+      characters: [wearer, teammate],
+      entries: [
+        entry({
+          id: 'hit',
+          ownerId: 1413,
+          element: rule.element,
+          damageType: 0,
+          canCrit: false,
+          skill: { type: '共鸣技能', name: '测试技能' },
+          multiplier: { kind: 'manual', percent: 1000 },
+        }),
+      ],
+      conditions: [rule.condition],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: 1209 });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:1209`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：套装触发条件与覆盖已确认',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const before = base.entries[0]?.perHit?.expected ?? 0;
+    const after = report.entries.find(item => item.entryId === 'hit')?.perHit?.expected ?? 0;
+    assert.ok(Math.abs(after / before - rule.expectedRatio) < 0.005, `${rule.definitionId} ratio ${after / before}`);
+  }
+
+  const targeted: {
+    definitionId: string;
+    setId: number;
+    condition: string;
+    element: number;
+    expectedRatio?: number;
+    expectedBonus?: number;
+  }[] = [
+    {
+      definitionId: 'sonata.24.piece5',
+      setId: 24,
+      condition: 'sonata:24:outro-next-active',
+      element: 1,
+      expectedRatio: 1.18,
+    },
+    {
+      definitionId: 'sonata.37.piece5.outro',
+      setId: 37,
+      condition: 'sonata:37:outro-next-active',
+      element: 3,
+      expectedBonus: 0.25,
+    },
+  ];
+  for (const rule of targeted) {
+    const wearer = equipmentCharacter(1209, '佩戴者', '热熔', 21010066, { id: rule.setId, pieces: 5 });
+    const target = equipmentCharacter(1413, '目标', '气动', 21020106);
+    const snapshot = withSnapshot({
+      characters: [wearer, target],
+      entries: [
+        entry({
+          id: 'hit',
+          ownerId: 1413,
+          element: rule.element,
+          damageType: 0,
+          canCrit: false,
+          skill: { type: '共鸣技能', name: '测试技能' },
+          multiplier: { kind: 'manual', percent: 1000 },
+        }),
+      ],
+      conditions: [rule.condition],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: 1209 });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const targetedSnapshot = setMechanismTargets(added.snapshot, {
+      instanceId: `${rule.definitionId}:1209`,
+      targetCharacterIds: [1413],
+    });
+    assert.equal(targetedSnapshot.ok, true);
+    if (!targetedSnapshot.ok) continue;
+    const confirmed = confirmMechanismState(
+      targetedSnapshot.snapshot,
+      `${rule.definitionId}:1209`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：清宵为下一个登场角色',
+    );
+    assert.equal(confirmed.ok, true);
+    if (!confirmed.ok) continue;
+    const hit = settle(confirmed.snapshot).entries.find(item => item.entryId === 'hit');
+    if (rule.expectedRatio !== undefined) {
+      const after = hit?.perHit?.expected ?? 0;
+      const before = base.entries[0]?.perHit?.expected ?? 0;
+      assert.ok(Math.abs(after / before - rule.expectedRatio) < 0.005, `${rule.definitionId} ratio ${after / before}`);
+    }
+    if (rule.expectedBonus !== undefined) {
+      const afterZone = hit?.zones?.damageBonus ?? 0;
+      const beforeZone = base.entries[0]?.zones?.damageBonus ?? 0;
+      assert.ok(Math.abs(afterZone - beforeZone - rule.expectedBonus) < 1e-6, `${rule.definitionId} bonus`);
+    }
+  }
+});
+
+test('9.2 selected target rules require an explicit beneficiary and stay scoped to it', () => {
+  const wearer = equipmentCharacter(1211, '佩戴者', '热熔', 21050076, { id: 28, pieces: 5 });
+  const target = equipmentCharacter(1413, '目标', '气动', 21020106);
+  const other = equipmentCharacter(1209, '其他', '热熔', 21010066);
+  const makeEntry = (id: string, ownerId: number) =>
+    entry({
+      id,
+      ownerId,
+      element: 2,
+      damageType: 0,
+      canCrit: false,
+      skill: { type: '共鸣技能', name: '测试技能' },
+      multiplier: { kind: 'manual', percent: 1000 },
+    });
+  const snapshot = withSnapshot({
+    characters: [wearer, target, other],
+    entries: [makeEntry('target-hit', 1413), makeEntry('wearer-hit', 1211), makeEntry('other-hit', 1209)],
+    conditions: ['weapon:21050076:ally-proc-active', 'sonata:8:outro-next-active'],
+  });
+  const base = settle(snapshot);
+  const added = addMechanism(snapshot, { definitionId: 'weapon.21050076.team-attack', characterId: 1211 });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  assert.ok(settle(added.snapshot).issues.some(item => item.code === 'mechanism-target'));
+  const invalid = setMechanismTargets(added.snapshot, {
+    instanceId: 'weapon.21050076.team-attack:1211',
+    targetCharacterIds: [9999],
+  });
+  assert.equal(invalid.ok, false);
+  assert.ok(invalid.issues.some(item => item.code === 'mechanism-target'));
+  const duplicate = setMechanismTargets(added.snapshot, {
+    instanceId: 'weapon.21050076.team-attack:1211',
+    targetCharacterIds: [1413, 1413],
+  });
+  assert.equal(duplicate.ok, false);
+  const liberation = addMechanism(added.snapshot, {
+    definitionId: 'weapon.21050076.liberation-bonus',
+    characterId: 1211,
+  });
+  assert.equal(liberation.ok, true);
+  if (!liberation.ok) return;
+  const nonTargeted = setMechanismTargets(liberation.snapshot, {
+    instanceId: 'weapon.21050076.liberation-bonus:1211',
+    targetCharacterIds: [1413],
+  });
+  assert.equal(nonTargeted.ok, false);
+  assert.ok(nonTargeted.issues.some(item => item.code === 'mechanism-target'));
+
+  const targeted = setMechanismTargets(added.snapshot, {
+    instanceId: 'weapon.21050076.team-attack:1211',
+    targetCharacterIds: [1413],
+  });
+  assert.equal(targeted.ok, true, targeted.ok ? '' : targeted.issues.map(item => item.detail).join('; '));
+  if (!targeted.ok) return;
+  const confirmed = confirmMechanismState(
+    targeted.snapshot,
+    'weapon.21050076.team-attack:1211',
+    '2026-12-15T00:00:00.000Z',
+    '玩家明确：清宵触发武器效果并获得攻击提升',
+  );
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
+  const ratio = (settled: ReturnType<typeof settle>, id: string) =>
+    (settled.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0) /
+    (base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 1);
+  assert.ok(Math.abs(ratio(report, 'target-hit') - 1.24) < 0.005);
+  assert.ok(Math.abs(ratio(report, 'wearer-hit') - 1) < 1e-9);
+  assert.ok(Math.abs(ratio(report, 'other-hit') - 1) < 1e-9);
+
+  const changed = setMechanismTargets(confirmed.snapshot, {
+    instanceId: 'weapon.21050076.team-attack:1211',
+    targetCharacterIds: [1209],
+  });
+  assert.equal(changed.ok, true);
+  if (!changed.ok) return;
+  assert.ok(settle(changed.snapshot).issues.some(item => item.code === 'mechanism-stale'));
+  const reconfirmed = confirmMechanismState(
+    changed.snapshot,
+    'weapon.21050076.team-attack:1211',
+    '2026-12-15T00:01:00.000Z',
+    '玩家明确：受益角色改为莫宁',
+  );
+  assert.equal(reconfirmed.ok, true);
+  if (!reconfirmed.ok) return;
+  const changedReport = settle(reconfirmed.snapshot);
+  assert.ok(Math.abs(ratio(changedReport, 'target-hit') - 1) < 1e-9);
+  assert.ok(Math.abs(ratio(changedReport, 'other-hit') - 1.24) < 0.005);
+
+  const set8Wearer = equipmentCharacter(1209, '轻云佩戴者', '热熔', 21010066, { id: 8, pieces: 5 });
+  const set8Snapshot = withSnapshot({
+    characters: [set8Wearer, target],
+    entries: [makeEntry('outro-target', 1413), makeEntry('outro-wearer', 1209)],
+    conditions: ['sonata:8:outro-next-active'],
+  });
+  const set8Base = settle(set8Snapshot);
+  const set8Added = addMechanism(set8Snapshot, { definitionId: 'sonata.8.piece5', characterId: 1209 });
+  assert.equal(set8Added.ok, true);
+  if (!set8Added.ok) return;
+  const set8Targeted = setMechanismTargets(set8Added.snapshot, {
+    instanceId: 'sonata.8.piece5:1209',
+    targetCharacterIds: [1413],
+  });
+  assert.equal(set8Targeted.ok, true);
+  if (!set8Targeted.ok) return;
+  const set8Confirmed = confirmMechanismState(
+    set8Targeted.snapshot,
+    'sonata.8.piece5:1209',
+    '2026-12-15T00:00:00.000Z',
+    '玩家明确：清宵为下一个登场角色',
+  );
+  assert.equal(set8Confirmed.ok, true);
+  if (!set8Confirmed.ok) return;
+  const set8Report = settle(set8Confirmed.snapshot);
+  const set8Ratio = (id: string) =>
+    (set8Report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0) /
+    (set8Base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 1);
+  assert.ok(Math.abs(set8Ratio('outro-target') - 1.225) < 0.005);
+  assert.ok(Math.abs(set8Ratio('outro-wearer') - 1) < 1e-9);
+});
+
+test('9.2 verified chain ignore-defense and crit-damage rules apply to scoped hits', () => {
+  const ignoreRules = [
+    { definitionId: 'xiakong.chain4.defense-ignore', charId: 1407, chain: 4, damageId: '1407103010' },
+    { definitionId: 'dengdeng.chain2.defense-ignore', charId: 1504, chain: 2, damageId: '1504042000' },
+    { definitionId: 'lupa.chain6.defense-ignore', charId: 1207, chain: 6, damageId: '120751301' },
+  ];
+  const makeEntry = (charId: number, id: string, damageId: string, canCrit = false) =>
+    entry({
+      id,
+      ownerId: charId,
+      damageType: 0,
+      canCrit,
+      skill: { type: '共鸣技能', name: '测试技能' },
+      multiplier: { kind: 'rate_lv', values: [10000], index: 0, damageId },
+    });
+  for (const rule of ignoreRules) {
+    const character = characterFromBuild(
+      { id: rule.charId, name: `测试${rule.charId}`, level: 90, element: '冷凝' },
+      buildFromManual({ stats: { atk: 2000, hp: 20000, def: 2000, critRate: 0, critDmg: 150 } }),
+    );
+    character.chains = rule.chain;
+    const snapshot = withSnapshot({
+      characters: [character],
+      entries: [makeEntry(rule.charId, 'hit', rule.damageId), makeEntry(rule.charId, 'other', '9999999999')],
+    });
+    const base = settle(snapshot);
+    const added = addMechanism(snapshot, { definitionId: rule.definitionId, characterId: rule.charId });
+    assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+    if (!added.ok) continue;
+    const confirmed = confirmMechanismState(
+      added.snapshot,
+      `${rule.definitionId}:${rule.charId}`,
+      '2026-12-15T00:00:00.000Z',
+      '玩家明确：已解锁该共鸣链并覆盖该招式',
+    );
+    assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+    if (!confirmed.ok) continue;
+    const report = settle(confirmed.snapshot);
+    const ratio = (id: string) => {
+      const before = base.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      const after = report.entries.find(item => item.entryId === id)?.perHit?.expected ?? 0;
+      return after / before;
+    };
+    assert.ok(ratio('hit') > 1, `${rule.definitionId} ${ratio('hit')}`);
+    assert.ok(Math.abs(ratio('other') - 1) < 1e-9, `${rule.definitionId} other ${ratio('other')}`);
+    assert.ok(
+      report.entries
+        .find(item => item.entryId === 'hit')
+        ?.effects.some(effect => effect.applied && effect.rule?.definitionId === rule.definitionId),
+      rule.definitionId,
+    );
+  }
+
+  const character = characterFromBuild(
+    { id: 1110, name: '测试1110', level: 90, element: '冷凝' },
+    buildFromManual({ stats: { atk: 2000, hp: 20000, def: 2000, critRate: 100, critDmg: 150 } }),
+  );
+  character.chains = 6;
+  const snapshot = withSnapshot({
+    characters: [character],
+    entries: [makeEntry(1110, 'hit', '1110022001', true), makeEntry(1110, 'other', '9999999999', true)],
+  });
+  const base = settle(snapshot);
+  const added = addMechanism(snapshot, { definitionId: 'suisui.chain6.crit-damage', characterId: 1110 });
+  assert.equal(added.ok, true, added.ok ? '' : added.issues.map(item => item.detail).join('; '));
+  if (!added.ok) return;
+  const confirmed = confirmMechanismState(
+    added.snapshot,
+    'suisui.chain6.crit-damage:1110',
+    '2026-12-15T00:00:00.000Z',
+    '玩家明确：已解锁该共鸣链并覆盖该招式',
+  );
+  assert.equal(confirmed.ok, true, confirmed.ok ? '' : confirmed.issues.map(item => item.detail).join('; '));
+  if (!confirmed.ok) return;
+  const report = settle(confirmed.snapshot);
+  const before = base.entries.find(item => item.entryId === 'hit')?.perHit?.expected ?? 0;
+  const after = report.entries.find(item => item.entryId === 'hit')?.perHit?.expected ?? 0;
+  assert.ok(after / before > 2, String(after / before));
+  assert.equal(
+    report.entries.find(item => item.entryId === 'other')?.perHit?.expected,
+    base.entries.find(item => item.entryId === 'other')?.perHit?.expected,
+  );
 });

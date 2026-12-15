@@ -22,6 +22,7 @@ import type {
 } from './contracts.ts';
 import { COMBAT_PLAN_SCHEMA, COMBAT_PLAN_VERSION, effectUnit } from './contracts.ts';
 import { damageTypeOf, ELEMENT_BY_ID } from './units.ts';
+import zh from '../../../locale/zh.json' with { type: 'json' };
 
 export const STANDARD_WINDOW_SECONDS = 120;
 export const STANDARD_ROUND_SECONDS = 30;
@@ -94,6 +95,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function usableDuration(seconds: unknown, source: unknown): seconds is number {
   return typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 && SOURCES.has(source as TimingSource);
+}
+
+/** Older snapshots baked the default 4×30s into the note even after a timing edit. */
+export function planAssumptions(plan: CombatPlan, timing = zh.messages.cbDeclaredTiming): CombatPlan['assumptions'] {
+  return plan.assumptions.map(item =>
+    item.id === 'declared-timing'
+      ? {
+          ...item,
+          text: timing
+            .replace('{window}', String(plan.timing.windowSeconds ?? '?'))
+            .replace('{rounds}', plan.rounds.map(r => r.durationSeconds ?? '?').join(' / ')),
+        }
+      : item,
+  );
 }
 
 /** 120-second window, four 30-second rounds: a special opener, two shared cycles, and a finisher. */
@@ -204,6 +219,95 @@ function inspectPlanNodes(
     }
     return true;
   };
+  const inspectResourceMap = (value: unknown, at: string, label: string): void => {
+    if (!objectAt(value, at, label)) return;
+    for (const [resource, amount] of Object.entries(value)) {
+      if (resource.trim() === '') bad('resource name must not be empty', `${at}.<name>`, 'missing-field');
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+        bad(`${label} values must be non-negative finite numbers`, `${at}.${resource}`, 'invalid-value');
+      }
+    }
+  };
+  const inspectStepState = (value: unknown, at: string): void => {
+    if (!objectAt(value, at, 'step state')) return;
+    if (value.atSeconds !== undefined) {
+      if (typeof value.atSeconds !== 'number' || !Number.isFinite(value.atSeconds) || value.atSeconds < 0) {
+        bad('atSeconds must be a non-negative finite number', `${at}.atSeconds`, 'invalid-value');
+      }
+    }
+    if (value.characterId !== undefined && typeof value.characterId !== 'number') {
+      bad('characterId must be a number', `${at}.characterId`, 'missing-field');
+    }
+    if (value.spend !== undefined) inspectResourceMap(value.spend, `${at}.spend`, 'spend');
+    if (value.gain !== undefined) inspectResourceMap(value.gain, `${at}.gain`, 'gain');
+    if (value.teamGain !== undefined) inspectResourceMap(value.teamGain, `${at}.teamGain`, 'teamGain');
+    if (value.cooldowns !== undefined) {
+      if (!arrayAt(value.cooldowns, `${at}.cooldowns`, 'cooldowns')) return;
+      value.cooldowns.forEach((cooldown, index) => {
+        const cooldownPath = `${at}.cooldowns[${index}]`;
+        if (!objectAt(cooldown, cooldownPath, 'cooldown')) return;
+        if (typeof cooldown.key !== 'string' || cooldown.key.trim() === '') {
+          bad('cooldown key is required', `${cooldownPath}.key`, 'missing-field');
+        }
+        if (typeof cooldown.seconds !== 'number' || !Number.isFinite(cooldown.seconds) || cooldown.seconds <= 0) {
+          bad('cooldown seconds must be a positive number', `${cooldownPath}.seconds`, 'invalid-value');
+        }
+      });
+    }
+    if (value.triggers !== undefined) {
+      if (!Array.isArray(value.triggers) || value.triggers.some(item => typeof item !== 'string')) {
+        bad('step triggers must be a string array', `${at}.triggers`, 'invalid-value');
+      }
+    }
+    if (value.assumptions !== undefined) {
+      if (!Array.isArray(value.assumptions) || value.assumptions.some(item => typeof item !== 'string')) {
+        bad('step state assumptions must be a string array', `${at}.assumptions`, 'invalid-value');
+      }
+    }
+  };
+  const inspectPlanState = (value: unknown, at: string): void => {
+    if (!objectAt(value, at, 'plan state')) return;
+    if (value.initialResources !== undefined) {
+      if (!arrayAt(value.initialResources, `${at}.initialResources`, 'initialResources')) return;
+      value.initialResources.forEach((entry, index) => {
+        const entryPath = `${at}.initialResources[${index}]`;
+        if (!objectAt(entry, entryPath, 'initial resources')) return;
+        if (typeof entry.characterId !== 'number') {
+          bad('characterId must be a number', `${entryPath}.characterId`, 'missing-field');
+        }
+        if (!objectAt(entry.resources, `${entryPath}.resources`, 'resources')) return;
+        for (const [resource, amount] of Object.entries(entry.resources)) {
+          if (resource.trim() === '')
+            bad('resource name must not be empty', `${entryPath}.resources.<name>`, 'missing-field');
+          if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+            bad(
+              'resource initial values must be non-negative finite numbers',
+              `${entryPath}.resources.${resource}`,
+              'invalid-value',
+            );
+          }
+        }
+      });
+    }
+    if (value.limits !== undefined) {
+      if (!arrayAt(value.limits, `${at}.limits`, 'limits')) return;
+      value.limits.forEach((limit, index) => {
+        const limitPath = `${at}.limits[${index}]`;
+        if (!objectAt(limit, limitPath, 'limit')) return;
+        if (typeof limit.resource !== 'string' || limit.resource.trim() === '') {
+          bad('resource name is required', `${limitPath}.resource`, 'missing-field');
+        }
+        if (typeof limit.max !== 'number' || !Number.isFinite(limit.max) || limit.max < 0) {
+          bad('resource max must be a non-negative finite number', `${limitPath}.max`, 'invalid-value');
+        }
+      });
+    }
+    if (value.assumptions !== undefined) {
+      if (!Array.isArray(value.assumptions) || value.assumptions.some(item => typeof item !== 'string')) {
+        bad('plan state assumptions must be a string array', `${at}.assumptions`, 'invalid-value');
+      }
+    }
+  };
   const inspectHit = (hit: unknown, at: string): void => {
     if (!objectAt(hit, at, 'hit')) return;
     if (typeof hit.id !== 'string' || hit.id === '') bad('hit id is required', `${at}.id`, 'missing-field');
@@ -224,6 +328,7 @@ function inspectPlanNodes(
     step.hits.forEach((hit, index) => {
       inspectHit(hit, `${at}.hits[${index}]`);
     });
+    if (step.state !== undefined) inspectStepState(step.state, `${at}.state`);
   };
   const inspectEffect = (effect: unknown, at: string): void => {
     if (!objectAt(effect, at, 'effect')) return;
@@ -234,7 +339,19 @@ function inspectPlanNodes(
       bad('invalid effect unit', `${at}.unit`, 'unit-anomaly');
     if (effect.unit === 'layers' && (!Number.isInteger(effect.value) || Number(effect.value) < 0))
       bad('layers must be a non-negative integer', `${at}.value`);
-    if (!isRecord(effect.scope)) bad('effect scope is required', `${at}.scope`, 'missing-field');
+    const scope = effect.scope;
+    if (!isRecord(scope)) bad('effect scope is required', `${at}.scope`, 'missing-field');
+    else if (!['global', 'round-interval', 'step-interval', 'step', 'hits'].includes(String(scope.kind)))
+      bad(
+        'unknown scope; use scope.kind=global with characterIds on the effect to filter owners',
+        `${at}.scope.kind`,
+        'invalid-value',
+      );
+    else if (
+      scope.kind === 'hits' &&
+      (!Array.isArray(scope.hitIds) || !scope.hitIds.every(id => typeof id === 'string'))
+    )
+      bad('hits scope requires an array of hit IDs', `${at}.scope.hitIds`, 'invalid-value');
     if (!isRecord(effect.source)) bad('effect source is required', `${at}.source`, 'missing-field');
   };
   const inspectEffects = (effects: unknown, at: string): void => {
@@ -250,6 +367,7 @@ function inspectPlanNodes(
     });
   };
 
+  if (input.state !== undefined) inspectPlanState(input.state, `${path}.state`);
   if (Array.isArray(input.team)) {
     input.team.forEach((slot, index) => {
       const at = `${path}.team[${index}]`;
@@ -307,6 +425,7 @@ function inspectPlanNodes(
               inspectHit(hit, `${overridePath}.hits[${hitIndex}]`);
             });
           }
+          if (override.state !== undefined) inspectStepState(override.state, `${overridePath}.state`);
         });
       }
       if (round.mechanismOverrides !== undefined) {
@@ -367,8 +486,20 @@ function applyOverride(step: PlanStep, round: CombatRound): PlanStep | undefined
     ...(override.label === undefined ? {} : { label: override.label }),
     ...(override.note === undefined ? {} : { note: override.note }),
     ...(override.inWindow === undefined ? {} : { inWindow: override.inWindow }),
+    ...(override.state === undefined ? {} : { state: override.state }),
     hits: override.hits ?? step.hits,
   };
+}
+
+/** The visible order and hit IDs must agree across settlement, inspection and local edits. */
+export function roundSteps(round: CombatRound, template?: RotationTemplate): PlanStep[] {
+  const steps: PlanStep[] = [];
+  for (const step of template?.steps ?? round.steps ?? []) {
+    const next = template ? applyOverride(step, round) : step;
+    if (next) steps.push(next);
+  }
+  if (round.extraSteps) steps.push(...round.extraSteps);
+  return steps;
 }
 
 export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanExpansion {
@@ -472,15 +603,8 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
       const template = round.templateId === undefined ? undefined : templates.get(round.templateId);
       if (round.templateId !== undefined && round.steps !== undefined) continue;
       if (round.templateId !== undefined && template === undefined) continue;
-      const source = template?.steps ?? round.steps ?? [];
-      const produced: PlanStep[] = [];
-      for (const step of source) {
-        const next = template ? applyOverride(step, round) : step;
-        if (next) produced.push(next);
-      }
-      for (const step of round.extraSteps ?? []) produced.push(step);
       const localSteps = new Set<string>();
-      for (const step of produced) {
+      for (const step of roundSteps(round, template)) {
         if (localSteps.has(step.id)) {
           issues.push(
             issue('duplicate-id', 'error', `plan.rounds.${round.id}.steps.${step.id}`, `duplicate step ${step.id}`),

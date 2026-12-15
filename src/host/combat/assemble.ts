@@ -15,10 +15,10 @@ import type {
   WeaponBuildInput,
 } from '../../shared/combat/contracts.ts';
 import { BOSS_TUNE_COEFFICIENT, isCoefficientFormula } from '../../shared/combat/contracts.ts';
-import { standardFourRoundPlan } from '../../shared/combat/plan.ts';
+import { planAssumptions, standardFourRoundPlan } from '../../shared/combat/plan.ts';
 import type { CompactHit } from '../../shared/combat/service.ts';
 import { statusRate } from '../../shared/combat/status.ts';
-import { ELEMENT_BY_ID, ELEMENTS } from '../../shared/combat/units.ts';
+import { damageTypeOf, ELEMENT_BY_ID, ELEMENTS, tenThousandthsToPercent } from '../../shared/combat/units.ts';
 import type { Element } from '../../shared/combat/units.ts';
 import {
   damageEntryFromNanoka,
@@ -32,13 +32,28 @@ import {
 import type { SonataTierTable } from './adapters.ts';
 import type { NanokaCharacterDetail, NanokaDamageRecord, NanokaWeaponDetail } from './adapters.ts';
 import { buildFromPanel, buildFromRebuild, characterFromBuild, resolveBreakList } from './build.ts';
+import { expandMoveHits, moveSequenceNotices } from './moves.ts';
 import type { NanokaHit, NanokaLookup } from './nanoka-read.ts';
 import { createSnapshot } from './snapshot.ts';
 import type { SnapshotDraft, SnapshotResult } from './snapshot.ts';
 import type { SavedRow } from '../snapshot.ts';
 import { templateCharacter, templates, templateVersion } from './templates.ts';
 
-const HIT_LIMIT = 12;
+export const HIT_LIMIT = 48;
+export const EXPANDED_HIT_LIMIT = 192;
+export const CYCLE_LIMIT = 16;
+
+interface RotationPart {
+  durationSeconds: number;
+  hits: CompactHit[];
+}
+
+interface RotationInput {
+  opener?: RotationPart;
+  cycle: RotationPart & { repeat: number };
+  finisher?: RotationPart;
+}
+const SAMPLE_LIMIT = 12;
 
 export interface AssembledPlan {
   result: SnapshotResult;
@@ -53,6 +68,7 @@ export interface AssembleInput {
   personalIds?: number[];
   retained?: CombatCharacter[];
   hits?: CompactHit[];
+  rotation?: RotationInput;
   effects?: import('../../shared/combat/contracts.ts').PlanEffect[];
   enemy?: EnemyState;
   resistance?: number;
@@ -208,18 +224,73 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     lang,
     ...(fetchedAt === undefined ? {} : { fetchedAt }),
   };
-  const hits = input.hits?.length
-    ? hitsFromCaller(input.hits, characters, seeds, levels, gameData, notices)
-    : allowDraft
-      ? { ok: true as const, hits: [] }
-      : missingHits(characters, seeds, notices);
-  if (!hits.ok) {
-    return {
-      result: { ok: false, issues: hits.issues },
-      notices,
-      characterIds: characters.map(item => item.id),
-      gameData,
-    };
+  const rotation = input.rotation;
+  if (rotation !== undefined) {
+    if (input.hits !== undefined) return invalid('rotation', 'choose rotation or top-level hits, not both');
+    if (
+      !rotation?.cycle ||
+      !Number.isInteger(rotation.cycle.repeat) ||
+      rotation.cycle.repeat < 1 ||
+      rotation.cycle.repeat > CYCLE_LIMIT
+    )
+      return invalid('rotation.cycle.repeat', `expected 1 to ${CYCLE_LIMIT} cycles`);
+  }
+  let displayHits = false;
+  const parts: Record<'opener' | 'cycle' | 'finisher', PlanStep[]> = { opener: [], cycle: [], finisher: [] };
+  for (const key of ['opener', 'cycle', 'finisher'] as const) {
+    const part = rotation?.[key];
+    if (part === undefined && key !== 'cycle') continue;
+    const path = rotation ? `rotation.${key}.` : '';
+    if (rotation && (!part || !Number.isFinite(part.durationSeconds) || part.durationSeconds <= 0))
+      return invalid(`${path}durationSeconds`, 'expected a positive duration in seconds');
+    const raw = rotation ? part?.hits : input.hits;
+    if (
+      (rotation && !raw?.length) ||
+      (raw !== undefined &&
+        (!Array.isArray(raw) || raw.length > HIT_LIMIT || raw.some(hit => !hit || typeof hit !== 'object')))
+    )
+      return invalid(`${path}hits`, `expected 1 to ${HIT_LIMIT} input hits per part`);
+    const expansion = raw?.some(hit => hit.move !== undefined)
+      ? expandMoveHits(raw, { characters, gameData, nanoka: input.nanoka })
+      : undefined;
+    const callerHits = expansion?.ok ? expansion.hits : raw;
+    const resolved =
+      expansion && !expansion.ok
+        ? expansion
+        : callerHits?.length
+          ? hitsFromCaller(callerHits, characters, seeds, levels, gameData, notices)
+          : allowDraft
+            ? { ok: true as const, hits: [] }
+            : missingHits(characters, seeds, notices);
+    if (!resolved.ok) {
+      return {
+        result: { ok: false, issues: resolved.issues.map(item => ({ ...item, path: path + item.path })) },
+        notices,
+        characterIds: ids,
+        gameData,
+      };
+    }
+    displayHits ||= expansion?.ok === true && expansion.displayHits;
+    if (expansion?.ok && expansion.attribution.size > 0) {
+      for (const planHit of resolved.hits) {
+        const attribution = expansion.attribution.get(planHit.id);
+        if (!attribution) continue;
+        planHit.move = attribution;
+        planHit.label ??=
+          attribution.segments > 1 ? `${attribution.label} #${attribution.segment + 1}` : attribution.label;
+        if (attribution.hitCountSource === 'single' && attribution.displayCount > 1) {
+          notices.push(
+            `hit ${planHit.id} is counted once although the row shows *${attribution.displayCount}; pass displayHits to declare that assumption`,
+          );
+        }
+      }
+      for (const notice of moveSequenceNotices(resolved.hits, { characters, gameData, nanoka: input.nanoka })) {
+        if (!notices.includes(notice)) notices.push(notice);
+      }
+    }
+    if (!rotation || key === 'opener') parts.opener = cloneSteps('open', resolved.hits, callerHits);
+    if (key === 'cycle') parts.cycle = cloneSteps('cycle', resolved.hits, callerHits);
+    if (!rotation || key === 'finisher') parts.finisher = cloneSteps('end', resolved.hits, callerHits);
   }
   const level = input.enemyLevel ?? 100;
   const resistance = input.resistance ?? 20;
@@ -234,15 +305,23 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
       characterId: character.id,
       ...(character.name === undefined ? {} : { label: character.name }),
     })),
-    opener: cloneSteps('open', hits.hits),
-    cycle: { id: 'cycle', label: '循环', steps: cloneSteps('cycle', hits.hits) },
-    finisher: cloneSteps('end', hits.hits),
+    opener: parts.opener,
+    cycle: { id: 'cycle', label: '循环', steps: parts.cycle },
+    finisher: parts.finisher,
     source,
     assumptions: [
       {
         id: 'declared-timing',
-        text: '120 秒窗口和每轮 30 秒来自调用方声明，不是按键或动画推算。',
+        text: '',
       },
+      ...(displayHits
+        ? [
+            {
+              id: 'move-display-hits',
+              text: '招式显示的 *N 已按调用方声明当作命中次数；实战命中数仍需核对。',
+            },
+          ]
+        : []),
       ...(assumedEnemy
         ? [
             {
@@ -255,6 +334,20 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     effects: input.effects,
     enemyIds: [enemy.id],
   });
+  if (rotation) {
+    const [opener, cycle, , finisher] = plan.rounds;
+    plan.rounds = [];
+    let seconds = 0;
+    const append = (round: typeof cycle, part: RotationPart) => {
+      plan.rounds.push({ ...round, id: `round-${plan.rounds.length + 1}`, durationSeconds: part.durationSeconds });
+      seconds += part.durationSeconds;
+    };
+    if (rotation.opener) append(opener, rotation.opener);
+    for (let index = 0; index < rotation.cycle.repeat; index++) append(cycle, rotation.cycle);
+    if (rotation.finisher) append(finisher, rotation.finisher);
+    plan.timing.windowSeconds = seconds;
+  }
+  plan.assumptions = planAssumptions(plan);
   const draft: SnapshotDraft = {
     provenance: {
       gameData,
@@ -445,12 +538,22 @@ function readSeeds(data: unknown): Seed[] {
   return seeds;
 }
 
-export function availableHits(snapshot: CombatSnapshot, rows: SavedRow[], lookup: NanokaLookup) {
+export function availableHits(
+  snapshot: CombatSnapshot,
+  rows: SavedRow[],
+  lookup: NanokaLookup,
+  filter?: {
+    ownerId?: number;
+    skill?: string;
+    excluded: Record<string, string>;
+  },
+) {
   const result: PlanHit[] = [];
   const data = snapshot.provenance.gameData;
   const levels = new Map<number, Character>();
   for (const row of rows) if (row.character) levels.set(row.id, row.character);
   for (const member of snapshot.characters) {
+    if (filter?.ownerId !== undefined && filter.ownerId !== member.id) continue;
     const bundled = data.lang === 'zh' && data.version === templateVersion ? templates.get(member.id) : undefined;
     const detail = member.template
       ? bundled
@@ -459,6 +562,7 @@ export function availableHits(snapshot: CombatSnapshot, rows: SavedRow[], lookup
     const seeds = readSeeds(detail);
     const byMember = new Map<number, Seed[]>();
     for (const seed of seeds) {
+      if (filter?.skill && filter.skill !== seed.skillType && filter.skill !== seed.skillName) continue;
       byMember.set(member.id, [seed]);
       const option = hitsFromCaller(
         [{ id: seed.id, ownerId: member.id, damageId: seed.id, hits: 1, canCrit: true }],
@@ -469,9 +573,100 @@ export function availableHits(snapshot: CombatSnapshot, rows: SavedRow[], lookup
         [],
       );
       if (option.ok) result.push(...option.hits);
+      else if (filter) filter.excluded[seed.id] = option.issues[0].code;
     }
   }
   return result;
+}
+
+interface DamageGroup {
+  skill: PlanHit['skill'];
+  level: number;
+  element: number;
+  damageType: number;
+  baseStat: PlanHit['baseStat'];
+  percentByDamageId: Record<string, number>;
+}
+
+export interface TeamInspection {
+  gameData: GameDataRef;
+  members: (Pick<CombatCharacter, 'name' | 'level' | 'chains'> & {
+    ownerId: number;
+    source: 'template' | 'personal';
+    stats: CombatCharacter['build']['stats'];
+    gaps: CombatCharacter['build']['gaps'];
+    weapon?: WeaponBuildInput | null;
+    weaponName?: string;
+    weaponLevel?: number;
+    resonanceLevel?: number;
+    sets?: string[];
+    candidates: DamageGroup[];
+  })[];
+  excluded: Record<string, string>;
+}
+
+export function inspectTeam(
+  snapshot: CombatSnapshot,
+  rows: SavedRow[],
+  lookup: NanokaLookup,
+  ownerId?: number,
+  skill?: string,
+): TeamInspection {
+  const excluded: Record<string, string> = {};
+  const hits = availableHits(snapshot, rows, lookup, { ownerId, skill, excluded });
+  const members = snapshot.characters
+    .filter(c => ownerId === undefined || c.id === ownerId)
+    .map<TeamInspection['members'][number]>(c => {
+      const groups = new Map<string, DamageGroup>();
+      for (const hit of hits) {
+        if (hit.ownerId !== c.id || hit.multiplier.kind !== 'rate_lv') continue;
+        const { values, index } = hit.multiplier;
+        const rate = tenThousandthsToPercent(values[index]);
+        const { element, damageType, baseStat } = hit;
+        if (!rate.ok) {
+          excluded[hit.id] = 'invalid-multiplier';
+          continue;
+        }
+        if (values.every(value => value === 0)) excluded[hit.id] = 'multiplier-placeholder';
+        else if (!damageTypeOf(hit)) excluded[hit.id] = 'unknown-damage-type';
+        else if (!ELEMENT_BY_ID[element]) excluded[hit.id] = 'unknown-element';
+        if (Object.hasOwn(excluded, hit.id)) continue;
+        const { type, name } = hit.skill;
+        const key = JSON.stringify([type, name, index, element, damageType, baseStat]);
+        let group = groups.get(key);
+        if (!group) {
+          group = {
+            skill: name === undefined ? { type } : { type, name },
+            level: index + 1,
+            element,
+            damageType,
+            baseStat,
+            percentByDamageId: {},
+          };
+          groups.set(key, group);
+        }
+        group.percentByDamageId[hit.id] = rate.value;
+      }
+      const template = c.template;
+      return {
+        ownerId: c.id,
+        ...(c.name === undefined ? {} : { name: c.name }),
+        source: template ? 'template' : 'personal',
+        level: c.level,
+        ...(c.chains === undefined ? {} : { chains: c.chains }),
+        stats: c.build.stats,
+        gaps: c.build.gaps,
+        ...(c.rebuild && { weapon: c.rebuild.weapon }),
+        ...(template && {
+          weaponName: template.weaponName,
+          weaponLevel: template.weaponLevel,
+          resonanceLevel: template.resonanceLevel,
+          sets: template.sets,
+        }),
+        candidates: [...groups.values()],
+      };
+    });
+  return { gameData: snapshot.provenance.gameData, members, excluded };
 }
 
 function missingHits(
@@ -482,7 +677,7 @@ function missingHits(
   const issues: CombatIssue[] = [];
   for (const character of characters) {
     const rows = seeds.get(character.id) ?? [];
-    const shown = rows.slice(0, HIT_LIMIT);
+    const shown = rows.slice(0, SAMPLE_LIMIT);
     const names = shown.map(seed => `${seed.id}${seed.skillName ? ` ${seed.skillName}` : ''}`).join(', ');
     if (rows.length === 0) {
       issues.push(
@@ -492,7 +687,7 @@ function missingHits(
     }
     notices.push(
       rows.length > shown.length
-        ? `damage candidates for ${character.id} (first ${HIT_LIMIT} of ${rows.length}): ${names}`
+        ? `damage candidates for ${character.id} (first ${SAMPLE_LIMIT} of ${rows.length}, use inspect for all): ${names}`
         : `damage candidates for ${character.id}: ${names}`,
     );
     issues.push(
@@ -565,12 +760,17 @@ function hitsFromCaller(
   gameData: GameDataRef,
   notices: string[],
 ): { ok: true; hits: PlanHit[] } | { ok: false; issues: CombatIssue[] } {
-  if (compact.length > HIT_LIMIT) {
-    return { ok: false, issues: [issue('invalid-value', 'hits', `at most ${HIT_LIMIT} hits`)] };
+  if (compact.length > EXPANDED_HIT_LIMIT) {
+    return {
+      ok: false,
+      issues: [issue('invalid-value', 'hits', `at most ${EXPANDED_HIT_LIMIT} expanded hits per part`)],
+    };
   }
   const hits: PlanHit[] = [];
   const seen = new Set<string>();
   for (const input of compact) {
+    if (input.step !== undefined && (typeof input.step !== 'string' || !input.step.trim()))
+      return { ok: false, issues: [issue('invalid-value', `hits.${input.id}.step`, 'expected a step label')] };
     let hit = input;
     if (input.status !== undefined) {
       const rate = input.status && statusRate(input.status);
@@ -615,7 +815,15 @@ function hitsFromCaller(
     if (hit.multiplierPercent === undefined && !seed) {
       return {
         ok: false,
-        issues: [issue('missing-input', `hits.${hit.id}`, 'supply multiplierPercent or a cached damageId')],
+        issues: [
+          issue(
+            'missing-input',
+            `hits.${hit.id}`,
+            hit.damageId === undefined
+              ? 'supply multiplierPercent or a cached damageId'
+              : `damageId ${hit.damageId} not found for ownerId ${owner}. Use the resonator's numeric ownerId and a string damageId from that member.`,
+          ),
+        ],
       };
     }
     const canCrit = hit.canCrit ?? !isCoefficientFormula(hit.formula);
@@ -725,15 +933,19 @@ function entryToHit(entry: {
   };
 }
 
-function cloneSteps(prefix: string, hits: PlanHit[]): PlanStep[] {
-  if (!hits.length) return [];
-  return [
-    {
-      id: `${prefix}-cast`,
-      kind: 'combo',
-      hits: hits.map(hit => ({ ...hit, id: `${prefix}-${hit.id}` })),
-    },
-  ];
+function cloneSteps(prefix: string, hits: PlanHit[], inputs?: CompactHit[]): PlanStep[] {
+  const steps: PlanStep[] = [];
+  for (const [index, hit] of hits.entries()) {
+    const label = inputs?.[index]?.step;
+    let step = steps.at(-1);
+    if (!step || step.label !== label) {
+      step = { id: steps.length ? `${prefix}-cast-${steps.length + 1}` : `${prefix}-cast`, kind: 'combo', hits: [] };
+      if (label !== undefined) step.label = label;
+      steps.push(step);
+    }
+    step.hits.push({ ...hit, id: `${prefix}-${hit.id}` });
+  }
+  return steps;
 }
 
 function defaultEnemy(level: number, resistance: number): EnemyState {
