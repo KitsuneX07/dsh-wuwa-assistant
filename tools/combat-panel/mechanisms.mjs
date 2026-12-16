@@ -433,6 +433,12 @@ for (const [key, unit] of units) {
   unit.proposal = review[key].proposal;
   unit.summary = review[key].summary;
   unit.status = unit.bindings.some(r => r.status === 'verified') ? 'verified' : unit.proposal;
+  const state = review[key].actionState;
+  if (state) {
+    assert(state.covered?.trim() && state.limit?.trim(), `${key}: missing action coverage or limit`);
+    if (state.resolvesState) assert.equal(unit.status, 'needs_state', `${key}: stale state resolution`);
+    unit.actionState = state;
+  }
 }
 saveIndex();
 if (flags.includes('--write')) writeFileSync(generated, json);

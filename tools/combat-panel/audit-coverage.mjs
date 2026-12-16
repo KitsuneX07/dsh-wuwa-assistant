@@ -73,6 +73,24 @@ lines.push('| --- | ---: |');
 for (const key of statuses) if (statusCounts.has(key)) lines.push(`| \`${key}\` | ${statusCounts.get(key)} |`);
 lines.push(`| 合计 | ${units.length} |`);
 lines.push('');
+const tracked = entries.filter(u => u.actionState);
+const stateSources = entries.filter(u => u.status === 'needs_state');
+const resolved = stateSources.filter(u => u.actionState?.resolvesState);
+const partial = stateSources.filter(u => u.actionState && !u.actionState.resolvesState);
+lines.push('## 动作账本覆盖');
+lines.push('');
+lines.push('上表按静态目录绑定和原审核提议统计。下表单列动作账本与动态规则，不重复计入目录。版本为首次支持该行为的 `actionResources`，后续版本沿用。');
+lines.push('');
+lines.push(`共涉及 ${tracked.length} 条来源。原 ${stateSources.length} 条 \`needs_state\` 中，${resolved.length} 条已解决原审核问题，${partial.length} 条部分支持。保留部分支持后仍有 ${stateSources.length - resolved.length} 条待处理。解决仅针对原审核问题，不代表整项技能完整。`);
+lines.push('');
+lines.push('| 来源 | 角色 | 原状态 | 动作账本已支持 | 边界 |');
+lines.push('| --- | --- | --- | --- | --- |');
+for (const unit of tracked) {
+  const { covered, limit, resolvesState } = unit.actionState;
+  const result = unit.status === 'needs_state' ? (resolvesState ? '（已解决）' : '（部分支持）') : '';
+  lines.push(`| \`${unit._key}\` | ${unit.name} | \`${unit.status}\`${result} | ${covered} | ${limit} |`);
+}
+lines.push('');
 lines.push('## 分类覆盖');
 lines.push('');
 lines.push('| 类别 | 来源 | 已核验来源 | 已核验规则绑定 |');
