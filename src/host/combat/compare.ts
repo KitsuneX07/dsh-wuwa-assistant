@@ -169,7 +169,17 @@ function stateKeys(snapshot: CombatSnapshot): string[] {
       return `${instance.id}[${instance.verification}/${confirmation}]{${entries}} selected=${selected} targets=${targets}`;
     })
     .sort();
-  return [...conditions.map(item => `condition:${item}`), ...parameters.map(item => `state:${item}`)];
+  const targets = snapshot.entries.flatMap(entry => {
+    const target = entry.attribution?.target;
+    return target
+      ? [
+          `target:${entry.id}:${target.enemyId} aero=${target.aero ?? '-'}/${target.aeroMax ?? '-'} heartLock=${target.heartLock ?? '-'}`,
+        ]
+      : entry.enemyId
+        ? [`target:${entry.id}:${entry.enemyId}`]
+        : [];
+  });
+  return [...conditions.map(item => `condition:${item}`), ...parameters.map(item => `state:${item}`), ...targets];
 }
 
 function appliedCoverageLines(report: CombatReport): string[] {

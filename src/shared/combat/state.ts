@@ -3,7 +3,20 @@
 // the plan and missing inputs are reported with paths instead of being guessed as zero.
 
 import type { CombatCharacter, CombatIssue, CombatPlan, PlanStep, PlanStepState } from './contracts.ts';
+import { tracksTargets } from './contracts.ts';
 import { roundSteps } from './plan.ts';
+import { targetLedger, type TargetAction } from './targets.ts';
+
+const rhythmRows: Record<string, string> = {
+  '1407601001': 'move:1407:6:1',
+  '1407004010': 'move:1407:1:4',
+  '1407004020': 'move:1407:1:4',
+  '1407004030': 'move:1407:1:4',
+  '1407004040': 'move:1407:1:4',
+  '1407010010': 'move:1407:1:5',
+  '1407103010': 'move:1407:7:1',
+  '1407103011': 'move:1407:7:1',
+};
 
 export type SkillStateMetric = 'cooldown' | 'energyCost' | 'concertoGain';
 
@@ -125,6 +138,7 @@ export interface PlanStateRoundSummary {
 
 export interface PlanStateReport {
   actions?: ActionBalance[];
+  targetActions?: TargetAction[];
   ok: boolean;
   issues: CombatIssue[];
   rounds: PlanStateRoundSummary[];
@@ -164,11 +178,18 @@ function usableDuration(value: unknown): value is number {
 /** Evaluate declared resources and cooldowns across rounds and steps. */
 export function evaluatePlanState(plan: CombatPlan, members: readonly CombatCharacter[] = []): PlanStateReport {
   const actions: ActionBalance[] = [];
-  const ordered = plan.state?.actionResources === 'v1';
+  const ordered = plan.state?.actionResources !== undefined;
+  const multi = tracksTargets(plan.state?.actionResources);
+  const rhythm = plan.state?.actionResources === 'v3';
   const chains = (id: number) => members.find(member => member.id === id)?.chains ?? 0;
   const lockChain = ordered && chains(1413) >= 2;
   const invalidCount = (resource: string, value: number) =>
-    ordered && (resource === '黯核' || resource === '心识锁定') && !Number.isInteger(value);
+    ordered &&
+    (resource === '黯核' ||
+      resource === '心识锁定' ||
+      (multi && resource === '凝识') ||
+      (rhythm && resource === '音律')) &&
+    !Number.isInteger(value);
   let clearMind = false;
   const issues: CombatIssue[] = [];
   const teamIds: number[] = [];
@@ -211,6 +232,12 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
     if (teamSet.has(1413)) limits.set('心识锁定', Math.min(limits.get('心识锁定') ?? Infinity, lockChain ? 25 : 15));
   }
 
+  if (multi && teamSet.has(1413)) limits.set('凝识', lockChain ? 25 : 15);
+  if (rhythm && teamSet.has(1407)) {
+    if (limits.has('音律') && limits.get('音律') !== 3)
+      issues.push(issue('state-resource', 'error', 'plan.state.limits', '夏空音律上限固定为 3 格'));
+    limits.set('音律', 3);
+  }
   for (const [index, entry] of (plan.state?.initialResources ?? []).entries()) {
     const path = `plan.state.initialResources[${index}]`;
     if (!teamSet.has(entry.characterId)) {
@@ -235,6 +262,10 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
         issues.push(
           issue('state-resource', 'error', field, `资源 ${resource} 的初始值必须是非负有限数字，层数需为整数`),
         );
+        continue;
+      }
+      if (rhythm && resource === '音律' && (entry.characterId !== 1407 || amount > 3)) {
+        issues.push(issue('state-resource', 'error', field, '音律只适用于夏空，初值为 0–3 格'));
         continue;
       }
       if (ledger.has(resource)) {
@@ -262,6 +293,7 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
     issues.push(issue('state-assumption', 'assumption', `plan.state.assumptions[${index}]`, text));
   }
 
+  const targets = multi ? targetLedger(plan, chains, resources, issues) : undefined;
   const templates = new Map(plan.templates.map(template => [template.id, template]));
   const summaries: PlanStateRoundSummary[] = [];
   let roundStart: number | undefined = 0;
@@ -359,6 +391,15 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
         }
       }
 
+      if (
+        rhythm &&
+        teamSet.has(1407) &&
+        (state.teamGain?.音律 || (actor === 1407 && (state.spend?.音律 || state.gain?.音律)))
+      ) {
+        issues.push(issue('state-resource', 'error', basePath, '夏空音律按施放自动收支，不能重复声明步骤收支'));
+        continue;
+      }
+
       if (actor !== undefined && state.spend) {
         const ledger = resources.get(actor) as Map<string, number>;
         for (const [resource, amount] of Object.entries(state.spend)) {
@@ -436,9 +477,9 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
               actionId: action.id,
               characterId,
               resource,
-              before,
+              ...(before === undefined ? {} : { before }),
               spent,
-              after,
+              ...(after === undefined ? {} : { after }),
               entryIds: owner === characterId ? ids.map(id => `${round.id}::${id}`) : [],
             });
           };
@@ -484,6 +525,56 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
                 issues.push(issue('state-resource', 'assumption', path, `黯核初值未知，按手选消耗 ${spent} 枚`));
               record(owner, '黯核', before, spent, 0);
             }
+          }
+          // Nanoka 3.8 zh character/1407 skill_trees.7 and chains.3. Aimed shots are not replaced.
+          let targetAction = action;
+          if (rhythm && owner === 1407) {
+            const rowOf = (id: string) => {
+              const m = hits.get(id)?.multiplier;
+              return m?.kind === 'rate_lv' && m.damageId ? rhythmRows[m.damageId] : undefined;
+            };
+            const row = move ?? rowOf(ids[0]);
+            const intro = row === 'move:1407:6:1' || (action.action === 'intro' && !ids.length);
+            const fourth = row === 'move:1407:1:4';
+            const heavy = row === 'move:1407:1:5';
+            const quartet = row === 'move:1407:7:1';
+            const tracked = intro || fourth || heavy || quartet;
+            if (
+              ids.some(id => {
+                const actual = rowOf(id);
+                return actual !== row && (actual !== undefined || tracked);
+              })
+            ) {
+              issues.push(
+                issue(
+                  'state-resource',
+                  'error',
+                  path,
+                  `夏空 1407 动作 ${action.id} 的招式和伤害条目不一致，不能合并基础与替换招式`,
+                ),
+              );
+              continue;
+            }
+            if (tracked) {
+              const before = resources.get(owner)?.get('音律');
+              if (before === undefined || (heavy && before === 3) || (quartet && before !== 3)) {
+                const reason =
+                  before === undefined
+                    ? '请声明音律初值（0–3 格）'
+                    : heavy
+                      ? '音律已满，普通重击须替换为四拍重奏（move:1407:7:1）'
+                      : `音律 ${before}/3，四拍重奏需要 3 格，请用普通重击（move:1407:1:5）`;
+                issues.push(issue('state-resource', 'error', path, `夏空 1407 动作 ${action.id}：${reason}`));
+                continue;
+              }
+              const gain = intro ? 1 : fourth ? (chains(owner) >= 3 ? 2 : 1) : 0;
+              record(owner, '音律', before, quartet ? 3 : 0, quartet ? 0 : Math.min(3, before + gain));
+              if (!move && row) targetAction = { ...action, moveId: row };
+            }
+          }
+          if (targets) {
+            targets.apply(targetAction, hits, round.id, step.id, path);
+            continue;
           }
           // Single-target only. No implicit battle entry, elapsed time or enemy-class bonuses.
           if (!teamSet.has(1413)) continue;
@@ -602,6 +693,7 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
   return {
     ok: !issues.some(item => item.severity === 'error'),
     ...(ordered ? { actions } : {}),
+    ...(targets ? { targetActions: targets.actions } : {}),
     issues,
     rounds: summaries,
     characters,

@@ -190,6 +190,7 @@ export function combatTool(credentials: Credentials, text: Text, options: Combat
     name: { type: 'string', description: text.combatName },
     saveAs: { type: 'string', description: text.combatSaveAs },
     enemy: { type: 'object', description: text.combatEnemy },
+    enemies: { type: 'array', items: { type: 'object' }, minItems: 1, description: text.combatEnemy },
     version: { type: 'string', description: text.combatVersion },
     lang: { type: 'string', description: text.combatLang },
   };
@@ -356,6 +357,7 @@ function run(
       ...(typeof args.name === 'string' ? { name: args.name } : {}),
       ...(planId === undefined ? {} : { id: planId }),
       ...(args.enemy === undefined ? {} : { enemy: args.enemy as never }),
+      ...(args.enemies === undefined ? {} : { enemies: args.enemies as never }),
     };
     if (action === 'validate') return plans.validate(role, input);
     return plans.create(role, input);
@@ -527,8 +529,17 @@ function compactState(
     (characterId === undefined ||
       issue.path.includes(String(characterId)) ||
       issue.detail.includes(String(characterId)));
+  const enemyId = typeof query?.enemyId === 'string' ? query.enemyId : undefined;
+  const offset =
+    typeof query?.offset === 'number' && Number.isSafeInteger(query.offset) && query.offset >= 0 ? query.offset : 0;
   const report = (source: PlanStateReport) => {
     const issues = source.issues.filter(matchesIssue);
+    const targetActions = source.targetActions?.filter(
+      item =>
+        (!enemyId || item.enemyId === enemyId) &&
+        (!roundId || item.roundId === roundId) &&
+        (!characterId || item.characterId === characterId),
+    );
     const actions = source.actions?.filter(
       item => (!roundId || item.roundId === roundId) && (!characterId || item.characterId === characterId),
     );
@@ -536,7 +547,13 @@ function compactState(
       ok: source.ok,
       ...(source.endSeconds === undefined ? {} : { endSeconds: source.endSeconds }),
       rounds: source.rounds,
-      ...(actions ? { actions: actions.slice(0, STATE_ISSUE_LIMIT), actionCount: actions.length } : {}),
+      ...(actions ? { actions: actions.slice(offset, offset + STATE_ISSUE_LIMIT), actionCount: actions.length } : {}),
+      ...(targetActions
+        ? {
+            targetActions: targetActions.slice(offset, offset + STATE_ISSUE_LIMIT),
+            targetActionCount: targetActions.length,
+          }
+        : {}),
       characters:
         characterId === undefined
           ? source.characters
@@ -555,7 +572,14 @@ function compactState(
   return {
     planId: value.planId,
     revision: value.revision,
-    ...(roundId === undefined && characterId === undefined ? {} : { query: { roundId, characterId } }),
+    ...(roundId === undefined && characterId === undefined
+      ? {}
+      : {
+          query: {
+            ...(roundId === undefined ? {} : { roundId }),
+            ...(characterId === undefined ? {} : { characterId }),
+          },
+        }),
     report: report(value.report),
     timeline: {
       ok: value.timeline.ok,

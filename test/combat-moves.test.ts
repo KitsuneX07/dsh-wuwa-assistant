@@ -168,12 +168,19 @@ const REAL_FIXTURE = JSON.parse(readFileSync(new URL('./combat-moves-real-3.8-zh
   Daniya: { id: number; name: string; version: string; lang: string; fetchedAt: string; data: unknown };
 };
 
+const erosionFixture = JSON.parse(readFileSync(new URL('./combat-erosion-3.8-zh.json', import.meta.url), 'utf8')) as {
+  id: number;
+  version: string;
+  lang: string;
+  data: unknown;
+}[];
+
 function realNanoka(): NanokaLookup {
   return {
     character(id) {
       if (id === 1413) return REAL_FIXTURE.Qingxiao;
       if (id === 1211) return REAL_FIXTURE.Daniya;
-      return undefined;
+      return erosionFixture.find(item => item.id === id);
     },
     weapon() {
       return undefined;
@@ -1153,6 +1160,392 @@ test('15.2 heart lock reads the same action once for all segments, isolates IDs 
     assert.equal(values()[0], 65);
     qingxiao.chains = 2;
     assert.deepEqual(values(), [75, 75, 75, 0, 77, 77, 85, 85, 85, 0, 85, 85]);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const arena = ['A', 'B', 'C', 'D'].map(id => ({ id, level: 100, resistance: { 气动: 20, 热熔: 20 } }));
+
+test('15.3 wind stacks belong to the enemy, are read before damage and clear after one cast', () => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-wind-'));
+  try {
+    const service = createCombatService({ home, nanoka: realNanoka() });
+    const hit = (id: string, ownerId: number, move: string, enemyId = 'A') => ({
+      id,
+      ownerId,
+      move,
+      enemyId,
+      step: 'combo',
+      displayHits: true,
+    });
+    const hits = [
+      hit('chord', 1407, 'move:1407:7:1'),
+      hit('other', 1407, 'move:1407:6:1', 'B'),
+      hit('future', 1409, 'move:1409:6:22'),
+      hit('past', 1409, 'move:1409:6:9'),
+      hit('blade', 1409, 'move:1409:3:31'),
+      hit('again', 1407, 'move:1407:6:1'),
+    ];
+    const input = (resolve = 120, aero = 0) => ({
+      characters: [1407, 1409, 1209],
+      enemies: arena.slice(0, 2),
+      rotation: { cycle: { hits, repeat: 1, durationSeconds: 30 } },
+      edits: [
+        {
+          op: 'set-state-model',
+          state: {
+            actionResources: 'v2',
+            initialTargets: [
+              { enemyId: 'A', aero, aeroMax: 8 },
+              { enemyId: 'B', aero: 0, aeroMax: 3 },
+            ],
+            initialResources: [{ characterId: 1409, resources: { 决意: resolve } }],
+          },
+        },
+      ],
+    });
+    const made = service.create(role, { ...input(), id: 'wind' });
+    assert.ok(made.ok, JSON.stringify(made));
+    const state = service.state(role, 'wind');
+    assert.ok(state.ok);
+    assert.deepEqual(
+      state.value.report.targetActions?.map(a => [a.enemyId, a.before.aero, a.after.aero]),
+      [
+        ['A', 0, 1],
+        ['B', 0, 1],
+        ['A', 1, 1],
+        ['A', 1, 3],
+        ['A', 3, 0],
+        ['A', 0, 1],
+      ],
+    );
+    assert.equal(
+      state.value.report.characters.find(c => c.characterId === 1409)?.resources.find(r => r.resource === '决意')
+        ?.value,
+      0,
+    );
+    const record = readRecord(combatDirectory(home), role.roleKey, 'wind');
+    assert.ok(record);
+    const saved = deserializeSnapshot(serializeSnapshot(record.baseline));
+    assert.ok(saved.ok);
+    const report = settle(saved.snapshot);
+    const blade = report.entries.find(item => item.entryId.endsWith('blade'));
+    assert.ok(blade);
+    assert.equal(blade.hits, 7);
+    assert.deepEqual(
+      report.entries.flatMap(item =>
+        item.effects
+          .filter(e => e.applied && e.rule?.definitionId === 'cartethyia.blade.erosion')
+          .map(e => [item.entryId, e.value]),
+      ),
+      [[blade.entryId, 60]],
+    );
+    const detail = service.detail(role, 'wind', blade.entryId);
+    assert.ok(detail.ok);
+    assert.deepEqual(detail.value.target, { enemyId: 'A', aero: 3, aeroMax: 8 });
+    const trial = service.trial(role, 'wind', { character: 1409, chains: 6 });
+    assert.ok(trial.ok, JSON.stringify(trial));
+    assert.ok(
+      trial.value.comparison.checks.states.changes.some(line => line.includes('again') && line.includes('aero=8/8')),
+    );
+    const plan = structuredClone(saved.snapshot.plan);
+    assert.ok(plan?.state?.initialTargets);
+    plan.state.bladeFill = 'after';
+    const late = service.trial(role, 'wind', { character: 1409, chains: 6, plan });
+    assert.ok(late.ok);
+    assert.ok(
+      late.value.comparison.checks.states.changes.some(line => line.includes('again') && line.includes('aero=8/8')),
+    );
+    assert.ok(!late.value.comparison.checks.states.changes.some(line => line.includes('blade')));
+    plan.state.initialTargets[0].aero = 5;
+    const full = structuredClone(saved.snapshot);
+    full.plan = plan;
+    assert.equal(
+      settle(full)
+        .entries.find(item => item.entryId === blade.entryId)
+        ?.effects.find(e => e.applied && e.rule?.definitionId === 'cartethyia.blade.erosion')?.value,
+      100,
+    );
+    const changed = service.trial(role, 'wind', { plan });
+    assert.ok(changed.ok);
+    assert.ok(
+      changed.value.comparison.checks.states.changes.some(line => line.includes('blade') && line.includes('aero=8/8')),
+    );
+    const baseline = service.calculate(role, 'wind');
+    assert.ok(baseline.ok);
+    assert.equal(baseline.value.expected, report.totals.expected);
+    assert.equal(service.validate(role, input(119)).ok, false);
+    assert.equal(service.validate(role, input(120, 9)).ok, false);
+    for (const enemyId of ['', 'X']) {
+      const bad = structuredClone(input());
+      bad.rotation.cycle.hits[0].enemyId = enemyId;
+      assert.equal(service.validate(role, bad).ok, false);
+    }
+    const bad = structuredClone(input());
+    bad.edits[0].state.initialTargets[1].enemyId = 'A';
+    assert.equal(service.validate(role, bad).ok, false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('15.3 combat tool keeps enemy IDs and filters target history across repeated rounds', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-target-tool-'));
+  try {
+    const tool = combatTool(
+      {
+        async readRecord() {
+          return undefined;
+        },
+        async modifyRecord() {
+          throw new Error('unexpected write');
+        },
+        async deleteRecord() {
+          throw new Error('unexpected delete');
+        },
+      },
+      text,
+      { home, nanoka: realNanoka() },
+    );
+    const exec = { signal: new AbortController().signal };
+    const enemies = arena.slice(0, 2);
+    const args = {
+      planId: 'target-tool',
+      characters: [1407, 1409, 1209],
+      enemies,
+      rotation: {
+        cycle: {
+          durationSeconds: 15,
+          repeat: 2,
+          hits: enemies.map(({ id }) => ({ id, enemyId: id, ownerId: 1407, move: 'move:1407:6:1' })),
+        },
+      },
+      edits: [
+        {
+          op: 'set-state-model',
+          state: {
+            actionResources: 'v2',
+            initialTargets: enemies.map(({ id }) => ({ enemyId: id, aero: 0, aeroMax: 3 })),
+          },
+        },
+      ],
+    };
+    const created = await tool.execute({ ...args, action: 'create' }, exec);
+    assert.ok(created.ok, JSON.stringify(created));
+    const read = await tool.execute({ action: 'read', planId: args.planId, query: { roundId: 'round-2' } }, exec);
+    assert.ok(read.ok);
+    assert.match(JSON.stringify(read.plan), /"enemyId":"B"/);
+    const state = await tool.execute(
+      { action: 'state', planId: args.planId, query: { enemyId: 'B', roundId: 'round-2' } },
+      exec,
+    );
+    assert.ok(state.ok);
+    assert.deepEqual(state, JSON.parse(JSON.stringify(state)));
+    const ownerState = await tool.execute({ action: 'state', planId: args.planId, query: { characterId: 1407 } }, exec);
+    assert.ok(ownerState.ok);
+    assert.deepEqual(ownerState, JSON.parse(JSON.stringify(ownerState)));
+    const detail = state.detail as {
+      report: { targetActions: { enemyId: string; before: { aero: number }; after: { aero: number } }[] };
+    };
+    assert.deepEqual(
+      detail.report.targetActions.map(a => [a.enemyId, a.before.aero, a.after.aero]),
+      [['B', 1, 2]],
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('15.3 direct defeat carries the highest lock and focus transfers only once per enemy after damage', () => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-targets-'));
+  try {
+    const service = createCombatService({ home, nanoka: realNanoka() });
+    const hit = (id: string, enemyId: string, defeat = false) => ({
+      id,
+      enemyId,
+      defeat,
+      ownerId: 1211,
+      element: 2,
+      damageType: 0,
+      multiplierPercent: 100,
+      step: 'combo',
+    });
+    const hits: CompactHit[] = [
+      hit('kill', 'A', true),
+      hit('transfer', 'B'),
+      hit('repeat', 'B'),
+      { id: 'illusion', enemyId: 'B', ownerId: 1413, move: 'move:1413:7:24', step: 'combo' },
+      hit('low', 'C', true),
+      hit('high', 'D', true),
+    ];
+    const input = {
+      characters: [1413, 1211, 1209],
+      enemies: arena,
+      rotation: { cycle: { repeat: 1, durationSeconds: 30, hits } },
+      edits: [
+        {
+          op: 'set-state-model',
+          state: {
+            actionResources: 'v2',
+            initialTargets: arena.map(({ id }, i) => ({ enemyId: id, heartLock: [8, 0, 3, 12][i] })),
+            initialResources: [{ characterId: 1413, resources: { 凝识: 0 } }],
+          },
+        },
+      ],
+    };
+    const made = service.create(role, { ...input, id: 'focus' });
+    assert.ok(made.ok, JSON.stringify(made));
+    const state = service.state(role, 'focus');
+    assert.ok(state.ok);
+    assert.deepEqual(
+      state.value.report.targetActions?.map(a => [a.before.heartLock, a.after.heartLock, a.focusAfter]),
+      [
+        [8, 8, 8],
+        [0, 8, 8],
+        [8, 8, 8],
+        [8, 8, 8],
+        [3, 11, 8],
+        [12, 15, 12],
+      ],
+    );
+    const record = readRecord(combatDirectory(home), role.roleKey, 'focus');
+    assert.ok(record);
+    const restored = deserializeSnapshot(serializeSnapshot(record.baseline));
+    assert.ok(restored.ok);
+    const values = () =>
+      settle(restored.snapshot)
+        .entries.filter(entry => entry.entryId.includes('illusion'))
+        .map(entry =>
+          entry.effects
+            .filter(e => e.applied && e.rule?.definitionId === 'qingxiao.heart-lock.deepen')
+            .reduce((sum, e) => sum + e.value, 0),
+        );
+    assert.deepEqual(values(), [51, 51]);
+    const initial = restored.snapshot.plan?.state?.initialResources?.[0];
+    assert.ok(initial);
+    initial.resources.凝识 = 1;
+    const steps = restored.snapshot.plan?.templates[0].steps;
+    assert.ok(steps);
+    steps[0].hits[0].formula = 'triggered';
+    assert.deepEqual(values(), [7, 7]);
+    const dead = structuredClone(input);
+    dead.rotation.cycle.hits.push(hit('dead', 'A'));
+    assert.equal(service.validate(role, dead).ok, false);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('15.4 Ciaccona checks heavy replacement per cast, consumes once and preserves target stacks', () => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-rhythm-'));
+  try {
+    const service = createCombatService({ home, nanoka: realNanoka() });
+    const move = (id: string, key: string): CompactHit => ({
+      id,
+      ownerId: 1407,
+      move: `move:1407:${key}`,
+      step: 'combo',
+      displayHits: true,
+    });
+    const heavy = move('heavy', '1:5');
+    const quartet = move('quartet', '7:1');
+    const fourth = move('fourth', '1:4');
+    const intro = move('intro', '6:1');
+    const aim = move('aim', '1:7');
+    const input = (count: number | undefined, hits: CompactHit[], repeat = 1) => ({
+      characters: [1407, 1409, 1209],
+      rotation: { cycle: { hits, durationSeconds: 15, repeat } },
+      edits: [
+        {
+          op: 'set-state-model',
+          state: {
+            actionResources: 'v3',
+            initialResources: count === undefined ? [] : [{ characterId: 1407, resources: { 音律: count } }],
+            initialTargets: [{ enemyId: 'enemy', aero: 0, aeroMax: 6 }],
+          },
+        },
+      ],
+    });
+    for (const [bad, reason] of [
+      [input(2, [quartet]), /quartet.*2\/3/],
+      [input(3, [heavy]), /heavy.*四拍重奏/],
+      [input(2, [intro, heavy]), /heavy.*四拍重奏/],
+      [input(3, [quartet, { ...quartet, id: 'second' }]), /second.*0\/3/],
+      [input(3, [{ id: 'raw', ownerId: 1407, damageId: '1407010010' }]), /raw.*四拍重奏/],
+      [input(undefined, [heavy]), /音律初值/],
+      [input(4, [heavy]), /0–3/],
+      [input(1.5, [heavy]), /整数/],
+    ] as const) {
+      const rejected = service.validate(role, bad);
+      assert.equal(rejected.ok, false);
+      assert.ok(
+        rejected.issues.some(item => item.code === 'state-resource' && reason.test(item.detail)),
+        JSON.stringify(rejected),
+      );
+    }
+    const repeated = service.validate(role, input(3, [quartet], 2));
+    assert.equal(repeated.ok, false);
+    assert.ok(
+      repeated.issues.some(
+        item => item.path.includes('round-2') && item.path.includes('actions[0]') && item.detail.includes('0/3'),
+      ),
+    );
+    const made = service.create(role, {
+      id: 'rhythm',
+      ...input(2, [heavy, fourth, aim, intro, quartet, { ...heavy, id: 'after' }]),
+    });
+    assert.ok(made.ok, JSON.stringify(made));
+    const state = service.state(role, 'rhythm');
+    assert.ok(state.ok);
+    assert.deepEqual(
+      state.value.report.actions?.map(a => [a.actionId, a.before, a.spent, a.after]),
+      [
+        ['heavy', 2, 0, 2],
+        ['fourth', 2, 0, 3],
+        ['intro', 3, 0, 3],
+        ['quartet', 3, 3, 0],
+        ['after', 0, 0, 0],
+      ],
+    );
+    assert.deepEqual(
+      state.value.report.targetActions?.map(a => a.after.aero),
+      [0, 1, 1, 2, 3, 3],
+    );
+    const record = readRecord(combatDirectory(home), role.roleKey, 'rhythm');
+    assert.ok(record);
+    const restored = deserializeSnapshot(serializeSnapshot(record.baseline));
+    assert.ok(restored.ok);
+    const report = settle(restored.snapshot);
+    assert.deepEqual(
+      report.entries.map(entry => [entry.skill.id, entry.hits]),
+      [
+        ['1407010010', 1],
+        ['1407004010', 4],
+        ['1407100010', 1],
+        ['1407601001', 1],
+        ['1407103010', 10],
+        ['1407103011', 1],
+        ['1407010010', 1],
+      ],
+    );
+    const calc = service.calculate(role, 'rhythm');
+    assert.ok(calc.ok);
+    assert.equal(report.totals.expected, calc.value.expected);
+    const changed = service.create(role, { ...input(1, [fourth, heavy]), id: 'chain' });
+    assert.ok(changed.ok);
+    const trial = service.trial(role, 'chain', { character: 1407, chains: 3 });
+    assert.equal(trial.ok, false);
+    assert.ok(trial.issues.some(item => item.detail.includes('四拍重奏')));
+    const unchanged = service.state(role, 'chain');
+    assert.ok(unchanged.ok);
+    assert.equal(unchanged.value.report.actions?.at(-1)?.after, 2);
+    const plan = restored.snapshot.plan;
+    assert.ok(plan);
+    plan.templates[0].steps[0].state = { ...plan.templates[0].steps[0].state, characterId: 1407, spend: { 音律: 1 } };
+    const blocked = settle(restored.snapshot);
+    assert.equal(blocked.totals.expected, 0);
+    assert.ok(blocked.issues.some(item => item.detail.includes('重复声明')));
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

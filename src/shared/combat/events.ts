@@ -14,6 +14,7 @@ import type {
 } from './contracts.ts';
 import { mechanismEquipmentMatchesBuild, mechanismScopeMatchesEntry } from './mechanics.ts';
 import { roundSteps } from './plan.ts';
+import { tracksTargets } from './contracts.ts';
 
 export interface MechanismEventHit {
   instanceId: string;
@@ -180,15 +181,24 @@ export function evaluateMechanismEvents(
     if (instance.verification !== 'verified') continue;
     const definition = definitions.get(`${instance.definitionId}@${instance.definitionVersion}`);
     if (definition?.verification !== 'verified' || definition.unsupported) continue;
-    if (
+    const erosion =
+      definition.id === 'cartethyia.blade.erosion' &&
+      definition.version === '1.0.0' &&
+      tracksTargets(plan.state?.actionResources);
+    const lock =
       definition.id === 'qingxiao.heart-lock.deepen' &&
-      definition.version === '3.0.0' &&
-      plan.state?.actionResources === 'v1'
-    ) {
-      if (instance.characterId !== 1413 || mechanismEventReadinessIssue(instance, definition, characters)) continue;
+      ((definition.version === '3.0.0' && plan.state?.actionResources === 'v1') ||
+        (definition.version === '4.0.0' && tracksTargets(plan.state?.actionResources)));
+    if (erosion || lock) {
+      if (
+        instance.characterId !== (erosion ? 1409 : 1413) ||
+        mechanismEventReadinessIssue(instance, definition, characters)
+      )
+        continue;
       for (const entry of entries) {
         const ref = entry.attribution;
-        if (!ref?.stepId || !ref.heartLock || !matchesEntry(definition, entry)) continue;
+        const layers = erosion ? Math.min(5, ref?.target?.aero ?? 0) : ref?.heartLock;
+        if (!ref?.stepId || !layers || !matchesEntry(definition, entry)) continue;
         const round = plan.rounds.find(item => item.id === entry.turnId);
         const selections = [
           instance.selectedEntryIds,
@@ -204,7 +214,7 @@ export function evaluateMechanismEvents(
           authorRoundId: ref.authorRoundId,
           stepId: ref.stepId,
           targetCharacterId: entry.ownerId,
-          parameters: { layers: ref.heartLock },
+          parameters: { layers },
         });
       }
       continue;

@@ -13,12 +13,54 @@ import type {
   PlanEvent,
   PlanStep,
 } from '../../shared/combat/contracts.ts';
-import { MECHANISM_SCHEMA, MECHANISM_SCHEMA_VERSION } from '../../shared/combat/contracts.ts';
+import { MECHANISM_SCHEMA, MECHANISM_SCHEMA_VERSION, tracksTargets } from '../../shared/combat/contracts.ts';
 import { mechanismEquipmentMatchesBuild, mechanismScopeMatchesEntry } from '../../shared/combat/mechanics.ts';
 import { roundSteps } from '../../shared/combat/plan.ts';
 import { MECHANISM_CATALOG } from './mechanism-catalog.ts';
 import { normalizeCompactEffect } from './compact.ts';
 
+const bladeErosion: MechanismDefinition = {
+  id: 'cartethyia.blade.erosion',
+  version: '1.0.0',
+  name: '看潮怒风哮之刃风蚀加深',
+  aliases: ['风蚀加深', '看潮怒风哮之刃'],
+  kind: 'resonance-liberation',
+  characterIds: [1409],
+  characterNames: ['卡提希娅'],
+  scope: { characterIds: [1409], damageIds: ['140900002'] },
+  parameters: [
+    {
+      id: 'layers',
+      name: '计入风蚀层数',
+      unit: 'count',
+      min: 0,
+      max: 5,
+      default: 0,
+      source: 'derived',
+      derivedFrom: '目标初始风蚀和动作顺序',
+      description: '命中前目标实际风蚀层数，至多计入 5 层。',
+    },
+  ],
+  operations: [
+    {
+      id: 'per-layer',
+      kind: 'damageEffect',
+      effectKind: 'damageAmplify',
+      amount: { formula: 'perStack', perStack: 20, parameter: 'layers' },
+    },
+  ],
+  family: 'cartethyia.blade.erosion',
+  source: { kind: 'nanoka', version: '3.8', lang: 'zh', ref: 'character/1409' },
+  evidence: {
+    quote:
+      '造成伤害时目标每拥有1层【风蚀效应】，对目标造成的伤害加深20%，至多5层，命中后会清空目标拥有的【风蚀效应】。',
+    refs: ['skill_trees.3.skill.desc', 'skill.damage/140900002', 'chains.6'],
+    version: '3.8',
+    lang: 'zh',
+  },
+  assumptions: ['按施放动作读取命中前的风蚀，不推算期间的周期结算。'],
+  verification: 'verified',
+};
 interface AutoBinding {
   definitionId: string;
   definitionVersion: string;
@@ -525,7 +567,8 @@ export function deriveMechanismFlow(snapshot: CombatSnapshot): MechanismDerivati
       }
     }
   }
-  if (nextPlan.state?.actionResources === 'v1') {
+  const multi = tracksTargets(nextPlan.state?.actionResources);
+  if (nextPlan.state?.actionResources) {
     const base = MECHANISM_CATALOG.find(item => item.id === 'qingxiao.heart-lock.deepen' && item.version === '2.0.0');
     const owner = next.characters.find(item => item.id === 1413);
     if (
@@ -539,10 +582,12 @@ export function deriveMechanismFlow(snapshot: CombatSnapshot): MechanismDerivati
     ) {
       const id = `${base.id}:${owner.id}`;
       const previous = existingDerived.get(id);
-      const statement = '单目标心识锁定按动作顺序读取，天心空明下假定重击·弦剑先附层再命中。';
+      const statement = multi
+        ? '心识锁定按目标逐击读取，凝识在伤害后附加。'
+        : '单目标心识锁定按动作顺序读取，天心空明下假定重击·弦剑先附层再命中。';
       const definition: MechanismDefinition = {
         ...base,
-        version: '3.0.0',
+        version: multi ? '4.0.0' : '3.0.0',
         parameters: base.parameters.map(parameter => ({
           ...parameter,
           max: 25,
@@ -553,7 +598,12 @@ export function deriveMechanismFlow(snapshot: CombatSnapshot): MechanismDerivati
         assumptions: [statement, ...base.assumptions.filter(text => !text.includes('层数由玩家声明'))],
         evidence: {
           ...base.evidence,
-          refs: [...base.evidence.refs, 'skill_trees.7.skill.param[1,2,6]', 'chains.2.param[1,3]'],
+          refs: [
+            ...base.evidence.refs,
+            'skill_trees.7.skill.param[1,2,6]',
+            'chains.2.param[1,3]',
+            ...(multi ? ['skill_trees.4.skill.desc', 'skill_trees.4.skill.param[0,1,4,5]', 'chains.2.param[2]'] : []),
+          ],
         },
         notes: '沿用 2.0.0 的基础伤害条目和每层加深公式。',
       };
@@ -574,6 +624,42 @@ export function deriveMechanismFlow(snapshot: CombatSnapshot): MechanismDerivati
         origin: 'derived',
       });
       autoAssumptions.push({ id: `auto-mechanism:${id}`, text: statement });
+    }
+  }
+  if (
+    multi &&
+    next.entries.some(
+      entry =>
+        entry.ownerId === 1409 &&
+        entry.attribution?.target?.aero !== undefined &&
+        entry.multiplier.kind === 'rate_lv' &&
+        entry.multiplier.damageId === '140900002',
+    )
+  ) {
+    const rule = bladeErosion;
+    const id = `${rule.id}:1409`;
+    const previous = existingDerived.get(id);
+    if (
+      !suppressed.has(planSuppressionKey(rule.id, 1409)) &&
+      !existingPlan?.instances.some(item => item.definitionId === rule.id && item.origin !== 'derived')
+    ) {
+      requiredDefinitions.set(`${rule.id}@${rule.version}`, rule);
+      derivedById.set(id, {
+        id,
+        definitionId: rule.id,
+        definitionVersion: rule.version,
+        characterId: 1409,
+        parameters: { layers: 0 },
+        verification: 'verified',
+        enabled: previous?.enabled !== false,
+        ...(previous?.selectedEntryIds ? { selectedEntryIds: previous.selectedEntryIds } : {}),
+        coverageMode: 'ideal-flow',
+        source: rule.source,
+        assumptions: rule.assumptions,
+        condition: { status: 'assumed', basis: 'agent', statement: rule.assumptions[0] },
+        origin: 'derived',
+      });
+      autoAssumptions.push({ id: `auto-mechanism:${id}`, text: rule.assumptions[0] });
     }
   }
   for (const [id, text] of gaps) {

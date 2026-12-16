@@ -5,7 +5,13 @@
 // with another version. `expandMoveHits` converts a caller's move reference into ordinary compact
 // hits, so settlement keeps using the frozen `rate_lv` multiplier and the normal plan path.
 
-import type { CombatCharacter, CombatIssue, GameDataRef, MoveHitRef } from '../../shared/combat/contracts.ts';
+import type {
+  CombatCharacter,
+  CombatIssue,
+  CombatPlanState,
+  GameDataRef,
+  MoveHitRef,
+} from '../../shared/combat/contracts.ts';
 import type { CompactHit } from '../../shared/combat/service.ts';
 import type {
   MatchedMoveEntry,
@@ -459,7 +465,7 @@ function issue(code: CombatIssue['code'], path: string, detail: string): CombatI
 }
 
 export interface MoveExpansionContext {
-  actionResources?: 'v1';
+  actionResources?: CombatPlanState['actionResources'];
   characters: CombatCharacter[];
   gameData: GameDataRef;
   nanoka?: NanokaLookup;
@@ -609,7 +615,7 @@ export function expandMoveHits(input: CompactHit[], context: MoveExpansionContex
       const segment = row.segments.find(item => item.index === index) as MatchedMoveSegment;
       const variant = findMoveVariant(character.id, row.id, index);
       const automatic =
-        context.actionResources === 'v1' && variant?.parameter.id === 'cores' && raw.damageId === undefined;
+        context.actionResources !== undefined && variant?.parameter.id === 'cores' && raw.damageId === undefined;
       if (automatic) {
         const curves = variant.options.flatMap(({ damageId }) => {
           const entry = matched.entries.find(item => item.id === damageId && item.nodeKey === row.nodeKey);

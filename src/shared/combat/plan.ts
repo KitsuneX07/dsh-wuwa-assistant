@@ -21,7 +21,7 @@ import type {
   StageCondition,
   TimingSource,
 } from './contracts.ts';
-import { COMBAT_PLAN_SCHEMA, COMBAT_PLAN_VERSION, effectUnit } from './contracts.ts';
+import { COMBAT_PLAN_SCHEMA, COMBAT_PLAN_VERSION, effectUnit, tracksTargets } from './contracts.ts';
 import { damageTypeOf, ELEMENT_BY_ID } from './units.ts';
 import { evaluatePlanState } from './state.ts';
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -339,7 +339,9 @@ function inspectPlanNodes(
           if (typeof action.characterId !== 'number' || !Number.isInteger(action.characterId)) {
             bad('compact action needs an integer characterId', `${actionPath}.characterId`, 'invalid-value');
           }
-          for (const key of ['mode', 'effect', 'basis', 'moveId'] as const) {
+          if (action.defeat !== undefined && typeof action.defeat !== 'boolean')
+            bad('defeat must be boolean', `${actionPath}.defeat`, 'invalid-value');
+          for (const key of ['mode', 'effect', 'basis', 'moveId', 'enemyId'] as const) {
             if (action[key] !== undefined && typeof action[key] !== 'string') {
               bad(`${key} must be a string`, `${actionPath}.${key}`, 'invalid-value');
             }
@@ -365,8 +367,34 @@ function inspectPlanNodes(
   };
   const inspectPlanState = (value: unknown, at: string): void => {
     if (!objectAt(value, at, 'plan state')) return;
-    if (value.actionResources !== undefined && value.actionResources !== 'v1')
+    if (value.actionResources !== undefined && value.actionResources !== 'v1' && !tracksTargets(value.actionResources))
       bad('unsupported action resource version', `${at}.actionResources`, 'invalid-value');
+    if (
+      value.bladeFill !== undefined &&
+      (!tracksTargets(value.actionResources) || (value.bladeFill !== 'before' && value.bladeFill !== 'after'))
+    )
+      bad('bladeFill requires v2 or v3 and must be before or after', `${at}.bladeFill`, 'invalid-value');
+    if (value.initialTargets !== undefined) {
+      if (!tracksTargets(value.actionResources))
+        bad('initialTargets requires v2 or v3', `${at}.actionResources`, 'invalid-value');
+      if (!arrayAt(value.initialTargets, `${at}.initialTargets`, 'initialTargets')) return;
+      value.initialTargets.forEach((target, index) => {
+        const path = `${at}.initialTargets[${index}]`;
+        if (!objectAt(target, path, 'target')) return;
+        if (typeof target.enemyId !== 'string' || !target.enemyId.trim())
+          bad('missing enemyId', `${path}.enemyId`, 'missing-field');
+        for (const key of ['aero', 'aeroMax', 'heartLock'] as const) {
+          const count = target[key];
+          if (
+            count !== undefined &&
+            (typeof count !== 'number' || !Number.isSafeInteger(count) || count < (key === 'aeroMax' ? 1 : 0))
+          )
+            bad('invalid target count', `${path}.${key}`, 'invalid-value');
+        }
+        if (target.transferred !== undefined && typeof target.transferred !== 'boolean')
+          bad('transferred must be boolean', `${path}.transferred`, 'invalid-value');
+      });
+    }
     if (value.initialResources !== undefined) {
       if (!arrayAt(value.initialResources, `${at}.initialResources`, 'initialResources')) return;
       value.initialResources.forEach((entry, index) => {
@@ -802,23 +830,40 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
     }
   }
 
-  if (plan.state?.actionResources === 'v1') {
+  if (plan.state?.actionResources) {
     if (
       context.gameData?.version !== '3.8' ||
       context.gameData.lang !== 'zh' ||
-      allowedEnemies.size !== 1 ||
+      (plan.state.actionResources === 'v1'
+        ? allowedEnemies.size !== 1
+        : !plan.enemyIds?.length || allowedEnemies.size !== plan.enemyIds.length) ||
       plan.mode !== 'steps'
     ) {
       issues.push(
-        issue('state-resource', 'error', 'plan.state.actionResources', '动作账本仅支持 Nanoka 3.8/zh 单目标步骤方案'),
+        issue(
+          'state-resource',
+          'error',
+          'plan.state.actionResources',
+          '动作账本需要 Nanoka 3.8/zh 步骤方案及唯一敌人 ID，v1 仅支持单目标',
+        ),
       );
     }
     const ledger = evaluatePlanState(plan, context.characters);
     issues.push(...ledger.issues.filter(item => item.code === 'state-resource' || item.code === 'state-assumption'));
     const balances = new Map(ledger.actions?.flatMap(action => action.entryIds.map(id => [id, action] as const)));
+    const targets = new Map(
+      ledger.targetActions?.flatMap(action => action.hits.map(hit => [hit.entryId, hit.layers] as const)),
+    );
     for (const [index, entry] of entries.entries()) {
       const { hit } = authored[index];
       const balance = balances.get(entry.id);
+      const target = targets.get(entry.id);
+      if (target && entry.attribution) {
+        entry.enemyId = target.enemyId;
+        entry.attribution.target = target;
+        if (target.heartLock !== undefined) entry.attribution.heartLock = target.heartLock;
+      } else if (tracksTargets(plan.state.actionResources))
+        issues.push(issue('state-resource', 'error', `entries.${entry.id}`, '命中缺少目标动作记录'));
       if (balance?.resource === '心识锁定' && balance.after !== undefined && entry.attribution)
         entry.attribution.heartLock = balance.after;
       if (hit.move?.id !== 'move:1211:2:5' && !hit.coreVariants) continue;

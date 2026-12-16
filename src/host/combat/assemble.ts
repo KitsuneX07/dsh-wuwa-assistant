@@ -16,7 +16,7 @@ import type {
   WeaponBuildInput,
 } from '../../shared/combat/contracts.ts';
 import type { CompactActionTrace, PlanStepState } from '../../shared/combat/contracts.ts';
-import { BOSS_TUNE_COEFFICIENT, isCoefficientFormula } from '../../shared/combat/contracts.ts';
+import { BOSS_TUNE_COEFFICIENT, isCoefficientFormula, tracksTargets } from '../../shared/combat/contracts.ts';
 import { planAssumptions, standardFourRoundPlan } from '../../shared/combat/plan.ts';
 import type { CompactHit } from '../../shared/combat/service.ts';
 import { statusRate } from '../../shared/combat/status.ts';
@@ -81,6 +81,7 @@ export interface AssembleInput {
   rotation?: RotationInput;
   effects?: import('../../shared/combat/contracts.ts').PlanEffect[];
   enemy?: EnemyState;
+  enemies?: EnemyState[];
   resistance?: number;
   enemyLevel?: number;
   version?: string;
@@ -261,6 +262,8 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     )
       return invalid(`${path}hits`, `expected 1 to ${HIT_LIMIT} input hits per part`);
     if (raw !== undefined) {
+      if (!tracksTargets(input.state?.actionResources) && raw.some(hit => hit.defeat !== undefined))
+        return invalid(`${path}hits`, 'defeat requires actionResources v2 or v3');
       const compactIssues = inspectCompactEntries(raw, characters);
       if (compactIssues.length > 0) {
         return {
@@ -356,8 +359,17 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
   }
   const level = input.enemyLevel ?? 100;
   const resistance = input.resistance ?? 20;
-  const enemy = input.enemy ?? defaultEnemy(level, resistance);
-  const assumedEnemy = input.enemy === undefined && (input.enemyLevel === undefined || input.resistance === undefined);
+  if (
+    input.enemies !== undefined &&
+    (input.enemy !== undefined ||
+      !Array.isArray(input.enemies) ||
+      !input.enemies.length ||
+      input.enemies.some(item => typeof item?.id !== 'string' || !item.id.trim()))
+  )
+    return invalid('enemies', 'supply distinct enemies with ids instead of enemy');
+  const enemies = input.enemies ?? [input.enemy ?? defaultEnemy(level, resistance)];
+  const assumedEnemy =
+    !input.enemies && input.enemy === undefined && (input.enemyLevel === undefined || input.resistance === undefined);
   if (assumedEnemy) notices.push(`assumed enemy settings: level ${level}, ${resistance}% resistance on every element`);
   const source = input.source ?? 'stated';
   const plan = standardFourRoundPlan({
@@ -394,7 +406,7 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
         : []),
     ],
     effects: input.effects,
-    enemyIds: [enemy.id],
+    enemyIds: enemies.map(enemy => enemy.id),
   });
   if (rotation) {
     const [opener, cycle, , finisher] = plan.rounds;
@@ -419,7 +431,7 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
         : null,
     },
     characters,
-    enemies: [enemy],
+    enemies,
     turns: [],
     conditions: [],
     plan,
@@ -1029,6 +1041,7 @@ function cloneSteps(prefix: string, raw: CompactHit[], resolved: { hits: PlanHit
         : { label, hits: [], traces: [] };
     if (!canJoin) groups.push(group);
     const localHits = (hitsBySource.get(source) ?? []).map(hit => ({ ...hit, id: `${prefix}-${hit.id}` }));
+    if (input.enemyId !== undefined) for (const hit of localHits) hit.enemyId = input.enemyId;
     group.hits.push(...localHits);
     if (!structured && localHits.length === 0) continue;
     const moveRef = localHits[0]?.move;
@@ -1042,6 +1055,8 @@ function cloneSteps(prefix: string, raw: CompactHit[], resolved: { hits: PlanHit
       id: input.id,
       action,
       characterId,
+      ...(input.enemyId === undefined ? {} : { enemyId: input.enemyId }),
+      ...(input.defeat === undefined ? {} : { defeat: input.defeat }),
       ...(input.mode === undefined ? {} : { mode: input.mode.trim() }),
       ...(input.effect === undefined ? {} : { effect: normalizeCompactEffect(input.effect) }),
       ...(input.basis === undefined ? {} : { basis: input.basis.trim() }),

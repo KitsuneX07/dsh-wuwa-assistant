@@ -26,6 +26,8 @@ export const COMBAT_RECORD_SCHEMA = 'dsh-wuwa-combat-record';
 export const COMBAT_RECORD_VERSION = 1;
 
 export interface CompactHit {
+  enemyId?: string;
+  defeat?: boolean;
   /** Consecutive hits with the same label share one step. */
   step?: string;
   status?: import('./status.ts').StatusInput;

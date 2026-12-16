@@ -5,6 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { tracksTargets } from '../../shared/combat/contracts.ts';
 import type {
   CombatIssue,
   CombatPlan,
@@ -128,6 +129,7 @@ export interface CombatServiceOptions {
 }
 
 export interface PlanOutline {
+  enemies?: CombatSnapshot['enemies'];
   id: string;
   name: string;
   revision: number;
@@ -152,6 +154,7 @@ export interface PlanOutline {
       label?: string;
       actions?: CompactActionTrace[];
       hits: {
+        enemyId?: string;
         id: string;
         entryId: string;
         hits: number;
@@ -420,6 +423,9 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         ...(character.name === undefined ? {} : { name: character.name }),
       })),
       ...(plan?.timing.windowSeconds === undefined ? {} : { windowSeconds: plan.timing.windowSeconds }),
+      ...(tracksTargets(plan?.state?.actionResources) || record.baseline.enemies.length > 1
+        ? { enemies: record.baseline.enemies }
+        : {}),
       rounds: (plan?.rounds ?? []).map(round => roundOutline(plan, round, resolved)),
       assumptions: plan ? planAssumptions(plan) : [],
       mechanisms: mechanismViews(record.baseline),
@@ -1068,6 +1074,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       const entry = report.entries.find(item => item.entryId === entryId);
       if (!entry) return fail('not-found', `entry ${entryId} is not in the settled plan`, 'entryId');
       const parameters = inspectDamageParameters(loaded.value.baseline, entryId);
+      const target = loaded.value.baseline.entries.find(item => item.id === entryId)?.attribution?.target;
       const owner = loaded.value.baseline.characters.find(item => item.id === entry.ownerId);
       return {
         ok: true,
@@ -1077,6 +1084,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           entryId: entry.entryId,
           ownerId: entry.ownerId,
           skill: entry.skill,
+          ...(target ? { target } : {}),
           status: entry.status,
           hits: entry.hits,
           formula: entry.formula,
@@ -1920,6 +1928,14 @@ function applyEdit(
   }
   if (edit.op === 'set-enemy') {
     const plan = snapshot.plan ? structuredClone(snapshot.plan) : undefined;
+    if (snapshot.enemies.length > 1) {
+      if (!snapshot.enemies.some(enemy => enemy.id === edit.enemy.id))
+        return { ok: false, issues: [issue('unknown-reference', 'enemy.id', 'enemy is not in this plan')] };
+      return freeze({
+        ...snapshot,
+        enemies: snapshot.enemies.map(enemy => (enemy.id === edit.enemy.id ? edit.enemy : enemy)),
+      });
+    }
     if (plan) {
       plan.enemyIds = [edit.enemy.id];
       plan.assumptions = plan.assumptions.filter(item => item.id !== 'default-enemy');
@@ -3031,6 +3047,7 @@ function roundOutline(
               : {}),
           entryId: `${round.id}::${hit.id}`,
           hits: hit.hits,
+          ...((entry?.enemyId ?? hit.enemyId) === undefined ? {} : { enemyId: entry?.enemyId ?? hit.enemyId }),
           skill: hit.skill.name ?? hit.skill.type,
           ...(hit.label === undefined ? {} : { label: hit.label }),
           ...(hit.move === undefined ? {} : { move: hit.move }),

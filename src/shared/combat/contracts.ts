@@ -326,6 +326,7 @@ export interface CombatEffect {
 export type MechanismKind =
   | 'resonance-chain'
   | 'resonance-circuit'
+  | 'resonance-liberation'
   | 'outro-skill'
   | 'inherent-skill'
   | 'tune-break'
@@ -722,6 +723,7 @@ export interface CombatTurn {
 
 /** Where an expanded plan hit sits in the rotation. Damage is counted on `turnId` only. */
 export interface EntryAttribution {
+  target?: TargetLayers;
   heartLock?: number;
   /** Stable id of the hit inside its template or summary line, before round remapping. */
   localHitId: string;
@@ -842,6 +844,8 @@ export interface PlanStepState {
 
 /** One authored compact move/action entry, kept for ordered-event derivation and display. */
 export interface CompactActionTrace {
+  enemyId?: string;
+  defeat?: boolean;
   id: string;
   action: 'skill' | 'outro' | 'intro' | 'switch' | 'apply' | 'mode';
   characterId: number;
@@ -880,9 +884,23 @@ export interface PlanStateLimit {
   max: number;
 }
 
+export function tracksTargets(version: unknown): version is 'v2' | 'v3' {
+  return version === 'v2' || version === 'v3';
+}
+
+export interface TargetLayers {
+  enemyId: string;
+  aero?: number;
+  aeroMax?: number;
+  heartLock?: number;
+  transferred?: boolean;
+}
+
 export interface CombatPlanState {
   /** Nanoka 3.8 zh ordered action rules. Absent on legacy plans. */
-  actionResources?: 'v1';
+  actionResources?: 'v1' | 'v2' | 'v3';
+  initialTargets?: TargetLayers[];
+  bladeFill?: 'before' | 'after';
   initialResources?: PlanStateCharacterResources[];
   limits?: PlanStateLimit[];
   /** Explicit declarations for state the plan cannot derive. */
