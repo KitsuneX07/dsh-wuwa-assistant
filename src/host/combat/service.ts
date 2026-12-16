@@ -305,9 +305,12 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     const stepStateSuggestions = suggestStepStates(plan, profiles);
     return {
       profiles,
-      report: evaluatePlanState(plan),
+      report: evaluatePlanState(plan, snapshot.characters),
       stepStateSuggestions,
-      suggestedState: evaluatePlanState(applyStepStateSuggestions(plan, stepStateSuggestions.suggestions)),
+      suggestedState: evaluatePlanState(
+        applyStepStateSuggestions(plan, stepStateSuggestions.suggestions),
+        snapshot.characters,
+      ),
       timeline: timelineWithEntryCoverage(
         snapshot,
         evaluateMechanismTimeline(
@@ -400,6 +403,9 @@ export function createCombatService(options: CombatServiceOptions = {}) {
 
   function outline(role: CombatRole, record: CombatRecord): PlanOutline {
     const plan = record.baseline.plan;
+    const resolved = plan?.state?.actionResources
+      ? new Map(record.baseline.entries.map(entry => [entry.id, entry]))
+      : undefined;
     return {
       id: record.id,
       name: record.name,
@@ -414,7 +420,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         ...(character.name === undefined ? {} : { name: character.name }),
       })),
       ...(plan?.timing.windowSeconds === undefined ? {} : { windowSeconds: plan.timing.windowSeconds }),
-      rounds: (plan?.rounds ?? []).map(round => roundOutline(plan, round)),
+      rounds: (plan?.rounds ?? []).map(round => roundOutline(plan, round, resolved)),
       assumptions: plan ? planAssumptions(plan) : [],
       mechanisms: mechanismViews(record.baseline),
       ...(() => {
@@ -488,8 +494,13 @@ export function createCombatService(options: CombatServiceOptions = {}) {
   /** Shared by create and validate so a preflight uses exactly the same input checks. */
   function buildCreatePlan(role: CombatRole, input: CreatePlanInput, id: string): Result<CombatSnapshot> {
     const { id: _id, name: _name, edits, ...assembly } = input;
+    const parsed = edits === undefined ? undefined : parsePlanEdits(edits);
+    if (parsed && !parsed.ok)
+      return fail('invalid', 'the plan edits were rejected and nothing was saved', 'edits', parsed.issues);
+    const first = parsed?.edits[0];
     const assembled = assemblePlan({
       ...assembly,
+      ...(first?.op === 'set-state-model' && first.state?.actionResources ? { state: first.state } : {}),
       rows: role.rows,
       planId: id,
       capturedAt: role.rosterAt,
@@ -506,11 +517,9 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     const errors = assembled.result.issues.filter(item => item.severity === 'error');
     if (errors.length > 0) return fail('invalid', 'the plan snapshot was rejected', 'snapshot', errors);
     let snapshot = assembled.result.snapshot;
-    if (edits !== undefined) {
-      const parsed = parsePlanEdits(edits);
-      if (!parsed.ok)
-        return fail('invalid', 'the plan edits were rejected and nothing was saved', 'edits', parsed.issues);
+    if (parsed) {
       for (const [index, edit] of parsed.edits.entries()) {
+        if (index === 0 && edit.op === 'set-state-model' && edit.state?.actionResources) continue;
         const applied = applyEdit(snapshot, edit);
         if (!applied.ok) {
           return fail(
@@ -2976,6 +2985,7 @@ function failure(code: ServiceFailure['code'], detail: string, path: string, iss
 function roundOutline(
   plan: NonNullable<CombatSnapshot['plan']> | undefined,
   round: NonNullable<CombatSnapshot['plan']>['rounds'][number],
+  resolved?: ReadonlyMap<string, CombatSnapshot['entries'][number]>,
 ) {
   const template = plan?.templates.find(item => item.id === round.templateId);
   const steps: Pick<PlanStep, 'id' | 'label' | 'hits' | 'state'>[] =
@@ -2998,23 +3008,34 @@ function roundOutline(
       id: step.id,
       ...(step.label === undefined ? {} : { label: step.label }),
       ...(step.state?.actions?.length ? { actions: step.state.actions } : {}),
-      hits: step.hits.map(hit => ({
-        id: hit.id,
-        ownerId: hit.ownerId,
-        ...(hit.multiplier.kind === 'rate_lv'
-          ? {
-              damageId: hit.multiplier.damageId,
-              multiplierPercent: (hit.multiplier.values[hit.multiplier.index] ?? 0) / 100,
-            }
-          : hit.multiplier.kind === 'manual'
-            ? { multiplierPercent: hit.multiplier.percent }
-            : {}),
-        entryId: `${round.id}::${hit.id}`,
-        hits: hit.hits,
-        skill: hit.skill.name ?? hit.skill.type,
-        ...(hit.label === undefined ? {} : { label: hit.label }),
-        ...(hit.move === undefined ? {} : { move: hit.move }),
-      })),
+      hits: step.hits.map(original => {
+        const entry = resolved?.get(`${round.id}::${original.id}`);
+        const hit =
+          original.coreVariants && original.move && entry?.multiplier.kind === 'rate_lv' && entry.multiplier.damageId
+            ? {
+                ...original,
+                multiplier: entry.multiplier,
+                move: { ...original.move, damageId: entry.multiplier.damageId },
+              }
+            : original;
+        return {
+          id: hit.id,
+          ownerId: hit.ownerId,
+          ...(hit.multiplier.kind === 'rate_lv'
+            ? {
+                damageId: hit.multiplier.damageId,
+                multiplierPercent: (hit.multiplier.values[hit.multiplier.index] ?? 0) / 100,
+              }
+            : hit.multiplier.kind === 'manual'
+              ? { multiplierPercent: hit.multiplier.percent }
+              : {}),
+          entryId: `${round.id}::${hit.id}`,
+          hits: hit.hits,
+          skill: hit.skill.name ?? hit.skill.type,
+          ...(hit.label === undefined ? {} : { label: hit.label }),
+          ...(hit.move === undefined ? {} : { move: hit.move }),
+        };
+      }),
     })),
   };
 }

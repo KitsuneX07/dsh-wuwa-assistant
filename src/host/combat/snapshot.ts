@@ -797,6 +797,8 @@ function assemble(draft: SnapshotDraft): CombatSnapshot {
 function applyPlan(snapshot: CombatSnapshot): CombatIssue[] {
   if (!snapshot.plan) return [];
   const expansion = expandCombatPlan(snapshot.plan, {
+    characters: snapshot.characters,
+    gameData: snapshot.provenance.gameData,
     characterIds: new Set(snapshot.characters.map(character => character.id)),
     enemyIds: new Set(snapshot.enemies.map(enemy => enemy.id)),
   });

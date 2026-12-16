@@ -14,7 +14,7 @@ import type {
   PlanStep,
 } from '../../shared/combat/contracts.ts';
 import { MECHANISM_SCHEMA, MECHANISM_SCHEMA_VERSION } from '../../shared/combat/contracts.ts';
-import { mechanismEquipmentMatchesBuild } from '../../shared/combat/mechanics.ts';
+import { mechanismEquipmentMatchesBuild, mechanismScopeMatchesEntry } from '../../shared/combat/mechanics.ts';
 import { roundSteps } from '../../shared/combat/plan.ts';
 import { MECHANISM_CATALOG } from './mechanism-catalog.ts';
 import { normalizeCompactEffect } from './compact.ts';
@@ -523,6 +523,57 @@ export function deriveMechanismFlow(snapshot: CombatSnapshot): MechanismDerivati
       if (instance.enabled !== false) {
         for (const ref of occurrences) addTrigger(ref, trigger as string, owner.id);
       }
+    }
+  }
+  if (nextPlan.state?.actionResources === 'v1') {
+    const base = MECHANISM_CATALOG.find(item => item.id === 'qingxiao.heart-lock.deepen' && item.version === '2.0.0');
+    const owner = next.characters.find(item => item.id === 1413);
+    if (
+      base &&
+      owner &&
+      !suppressed.has(planSuppressionKey(base.id, owner.id)) &&
+      !existingPlan?.instances.some(item => item.definitionId === base.id && item.origin !== 'derived') &&
+      next.entries.some(
+        entry => entry.attribution?.heartLock !== undefined && mechanismScopeMatchesEntry(base.scope, entry),
+      )
+    ) {
+      const id = `${base.id}:${owner.id}`;
+      const previous = existingDerived.get(id);
+      const statement = '单目标心识锁定按动作顺序读取，天心空明下假定重击·弦剑先附层再命中。';
+      const definition: MechanismDefinition = {
+        ...base,
+        version: '3.0.0',
+        parameters: base.parameters.map(parameter => ({
+          ...parameter,
+          max: 25,
+          source: 'derived',
+          derivedFrom: '初始心识锁定和动作顺序',
+          description: '命中时的心识锁定层数，通常上限 15，二链起 25。',
+        })),
+        assumptions: [statement, ...base.assumptions.filter(text => !text.includes('层数由玩家声明'))],
+        evidence: {
+          ...base.evidence,
+          refs: [...base.evidence.refs, 'skill_trees.7.skill.param[1,2,6]', 'chains.2.param[1,3]'],
+        },
+        notes: '沿用 2.0.0 的基础伤害条目和每层加深公式。',
+      };
+      requiredDefinitions.set(`${base.id}@${definition.version}`, definition);
+      derivedById.set(id, {
+        id,
+        definitionId: base.id,
+        definitionVersion: definition.version,
+        characterId: owner.id,
+        parameters: { layers: 0 },
+        verification: 'verified',
+        enabled: previous?.enabled !== false,
+        ...(previous?.selectedEntryIds ? { selectedEntryIds: previous.selectedEntryIds } : {}),
+        coverageMode: 'ideal-flow',
+        source: base.source,
+        assumptions: definition.assumptions,
+        condition: { status: 'assumed', basis: 'agent', statement },
+        origin: 'derived',
+      });
+      autoAssumptions.push({ id: `auto-mechanism:${id}`, text: statement });
     }
   }
   for (const [id, text] of gaps) {

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import type { Character } from '../src/shared/protocol.ts';
+import type { CompactHit } from '../src/shared/combat/service.ts';
 import type { SavedRow } from '../src/host/snapshot.ts';
 import { matchMoveTree, parseMovePercentTerms, parseMoveTree, rowSegmentCurves } from '../src/shared/combat/moves.ts';
 import { expandMoveHits } from '../src/host/combat/moves.ts';
@@ -997,6 +998,161 @@ test('the tool exposes the moves action and keeps read-back hits addressable', a
     const byPlan = await tool.execute({ action: 'moves', planId: 'guest-missing', query: { character: 9001 } }, exec);
     assert.equal(byPlan.ok, false);
     assert.equal(byPlan.code, 'not-found');
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('15.2 ordered cores select frozen curves once per cast and carry the balance across rounds', () => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-cores-'));
+  try {
+    const service = createCombatService({ home, nanoka: realNanoka() });
+    const banish = { id: 'banish', step: 'cast', ownerId: 1211, move: 'move:1211:2:5', hits: 3 };
+    const intro = { id: 'intro', step: 'cast', ownerId: 1211, move: 'move:1211:6:1' };
+    const first = { id: 'first', step: 'cast', ownerId: 1211, move: 'move:1211:2:4' };
+    const input = (cores?: number, hits: CompactHit[] = [banish], repeat = 1) => ({
+      characters: [1211, 1413, 1209],
+      rotation: { cycle: { durationSeconds: 30, repeat, hits } },
+      edits: [
+        {
+          op: 'set-state-model',
+          state: {
+            actionResources: 'v1',
+            initialResources: cores === undefined ? [] : [{ characterId: 1211, resources: { 黯核: cores } }],
+          },
+        },
+      ],
+    });
+    const manual = { ...banish, damageId: '12111052120' };
+    for (const bad of [
+      input(),
+      input(0),
+      input(0, [first, banish]),
+      input(1, [manual]),
+      input(2, [banish], 2),
+      input(1.5),
+    ]) {
+      const result = service.validate(role, bad);
+      assert.equal(result.ok, false);
+      assert.ok(result.issues.some(item => item.code === 'state-resource'));
+    }
+    assert.equal(service.validate(role, input(undefined, [manual])).ok, true);
+    const capped = service.validate(role, input(3, [intro, banish]));
+    assert.ok(capped.ok, JSON.stringify(capped));
+    assert.equal(capped.value.plan.rounds[0].steps[0].hits.at(-1)?.damageId, '12111052130');
+    const made = service.create(role, { ...input(1, [intro, first, banish], 2), id: 'cores' });
+    assert.ok(made.ok, JSON.stringify(made));
+    const outline = service.read(role, 'cores');
+    assert.ok(outline.ok);
+    assert.deepEqual(
+      outline.value.rounds.map(round => {
+        const hit = round.steps[0].hits.at(-1);
+        return [hit?.damageId, hit?.move?.damageId, hit?.multiplierPercent, hit?.hits];
+      }),
+      [
+        ['12111052120', '12111052120', 448.04, 3],
+        ['12111052110', '12111052110', 280.03, 3],
+      ],
+    );
+    const state = service.state(role, 'cores');
+    assert.ok(state.ok);
+    assert.deepEqual(
+      state.value.report.actions?.map(item => [item.before, item.spent, item.after]),
+      [
+        [1, 0, 2],
+        [2, 2, 0],
+        [0, 0, 1],
+        [1, 1, 0],
+      ],
+    );
+    const record = readRecord(combatDirectory(home), role.roleKey, 'cores');
+    assert.ok(record);
+    const restored = deserializeSnapshot(serializeSnapshot(record.baseline));
+    assert.ok(restored.ok);
+    const report = settle(restored.snapshot);
+    assert.equal(report.totals.expected, settle(record.baseline).totals.expected);
+    assert.deepEqual(
+      report.entries.filter(item => item.entryId.endsWith('banish')).map(item => item.skill.id),
+      ['12111052120', '12111052110'],
+    );
+    const daniya = restored.snapshot.characters.find(member => member.id === 1211);
+    const initial = restored.snapshot.plan?.state?.initialResources?.[0];
+    assert.ok(daniya && initial);
+    daniya.chains = 3;
+    initial.resources.黯核 = 4;
+    assert.equal(
+      settle(restored.snapshot).entries.find(item => item.entryId.endsWith('banish'))?.skill.id,
+      '12111052150',
+    );
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('15.2 heart lock reads the same action once for all segments, isolates IDs and caps chain gains', () => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-heart-'));
+  try {
+    const service = createCombatService({ home, nanoka: realNanoka() });
+    const heavy = {
+      id: 'heavy',
+      ownerId: 1413,
+      step: 'combo',
+      move: 'move:1413:1:5',
+      mode: '天心空明',
+      displayHits: true,
+    };
+    const apply = {
+      id: 'apply',
+      ownerId: 1211,
+      step: 'combo',
+      action: 'apply' as const,
+      basis: '队伍明确附加',
+      effect: '集谐·干涉',
+    };
+    const basic = { id: 'basic', ownerId: 1413, step: 'combo', move: 'move:1413:1:1' };
+    const hit = { id: 'after', ownerId: 1413, step: 'combo', move: 'move:1413:7:24' };
+    const made = service.create(role, {
+      id: 'locks',
+      characters: [1413, 1211, 1209],
+      rotation: {
+        cycle: {
+          repeat: 2,
+          durationSeconds: 30,
+          hits: [heavy, { ...apply, id: 'offset', effect: '集谐·偏移' }, basic, apply, hit],
+        },
+      },
+      edits: [
+        {
+          op: 'set-state-model',
+          state: { actionResources: 'v1', initialResources: [{ characterId: 1413, resources: { 心识锁定: 4 } }] },
+        },
+      ],
+    });
+    assert.ok(made.ok, JSON.stringify(made));
+    const state = service.state(role, 'locks');
+    assert.ok(state.ok);
+    assert.deepEqual(
+      state.value.report.actions?.map(item => item.after),
+      [7, 7, 8, 8, 11, 11, 12, 12],
+    );
+    const record = readRecord(combatDirectory(home), role.roleKey, 'locks');
+    assert.ok(record);
+    const restored = deserializeSnapshot(serializeSnapshot(record.baseline));
+    assert.ok(restored.ok);
+    const values = () =>
+      settle(restored.snapshot).entries.map(item =>
+        item.effects
+          .filter(effect => effect.applied && effect.rule?.definitionId === 'qingxiao.heart-lock.deepen')
+          .reduce((sum, effect) => sum + effect.value, 0),
+      );
+    assert.deepEqual(values(), [49, 49, 49, 0, 51, 51, 57, 57, 57, 0, 59, 59]);
+    const qingxiao = restored.snapshot.characters.find(member => member.id === 1413);
+    const initial = restored.snapshot.plan?.state?.initialResources?.[0];
+    assert.ok(qingxiao && initial);
+    initial.resources.心识锁定 = 14;
+    assert.equal(values()[0], 65);
+    qingxiao.chains = 2;
+    assert.deepEqual(values(), [75, 75, 75, 0, 77, 77, 85, 85, 85, 0, 85, 85]);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

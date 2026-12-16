@@ -459,6 +459,7 @@ function issue(code: CombatIssue['code'], path: string, detail: string): CombatI
 }
 
 export interface MoveExpansionContext {
+  actionResources?: 'v1';
   characters: CombatCharacter[];
   gameData: GameDataRef;
   nanoka?: NanokaLookup;
@@ -469,6 +470,7 @@ export type MoveExpansion =
       ok: true;
       hits: CompactHit[];
       attribution: Map<string, MoveHitRef>;
+      coreVariants: Map<string, { damageId: string; values: number[] }[]>;
       displayHits: boolean;
       sourceIndex: Map<string, number>;
     }
@@ -491,6 +493,7 @@ const MOVE_OVERRIDE_FIELDS = [
  * from `*N` unless the caller declared `displayHits`.
  */
 export function expandMoveHits(input: CompactHit[], context: MoveExpansionContext): MoveExpansion {
+  const coreVariants = new Map<string, { damageId: string; values: number[] }[]>();
   const hits: CompactHit[] = [];
   const attribution = new Map<string, MoveHitRef>();
   const sourceIndex = new Map<string, number>();
@@ -605,9 +608,23 @@ export function expandMoveHits(input: CompactHit[], context: MoveExpansionContex
     for (const [position, index] of selection.entries()) {
       const segment = row.segments.find(item => item.index === index) as MatchedMoveSegment;
       const variant = findMoveVariant(character.id, row.id, index);
+      const automatic =
+        context.actionResources === 'v1' && variant?.parameter.id === 'cores' && raw.damageId === undefined;
+      if (automatic) {
+        const curves = variant.options.flatMap(({ damageId }) => {
+          const entry = matched.entries.find(item => item.id === damageId && item.nodeKey === row.nodeKey);
+          return entry?.curve.length ? [{ damageId, values: entry.curve }] : [];
+        });
+        if (curves.length !== variant.options.length) {
+          issues.push(issue('missing-input', `${path}.move`, 'missing core variant curves'));
+          blocked = true;
+          break;
+        }
+        coreVariants.set(outputs[position], curves);
+      }
       const picked =
         variant !== undefined
-          ? pickVariant(variant, raw.damageId, matched, row.nodeKey)
+          ? pickVariant(variant, automatic ? variant.options[0].damageId : raw.damageId, matched, row.nodeKey)
           : raw.damageId === undefined
             ? pickDamageId(segment)
             : pickExplicit(segment, raw.damageId);
@@ -662,7 +679,9 @@ export function expandMoveHits(input: CompactHit[], context: MoveExpansionContex
     if (blocked) continue;
     hits.push(...expanded);
   }
-  return issues.length > 0 ? { ok: false, issues } : { ok: true, hits, attribution, displayHits, sourceIndex };
+  return issues.length > 0
+    ? { ok: false, issues }
+    : { ok: true, hits, attribution, coreVariants, displayHits, sourceIndex };
 }
 
 function pickVariant(

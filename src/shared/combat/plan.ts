@@ -6,6 +6,7 @@
 // cannot alias another round or the template itself.
 
 import type {
+  CombatCharacter,
   CombatEffect,
   CombatIssue,
   CombatPlan,
@@ -22,6 +23,7 @@ import type {
 } from './contracts.ts';
 import { COMBAT_PLAN_SCHEMA, COMBAT_PLAN_VERSION, effectUnit } from './contracts.ts';
 import { damageTypeOf, ELEMENT_BY_ID } from './units.ts';
+import { evaluatePlanState } from './state.ts';
 import zh from '../../../locale/zh.json' with { type: 'json' };
 
 export const STANDARD_WINDOW_SECONDS = 120;
@@ -68,6 +70,8 @@ export interface PlanExpansion {
 }
 
 export interface PlanContext {
+  characters?: readonly CombatCharacter[];
+  gameData?: { version: string; lang: string };
   characterIds: ReadonlySet<number>;
   enemyIds: ReadonlySet<string>;
 }
@@ -361,6 +365,8 @@ function inspectPlanNodes(
   };
   const inspectPlanState = (value: unknown, at: string): void => {
     if (!objectAt(value, at, 'plan state')) return;
+    if (value.actionResources !== undefined && value.actionResources !== 'v1')
+      bad('unsupported action resource version', `${at}.actionResources`, 'invalid-value');
     if (value.initialResources !== undefined) {
       if (!arrayAt(value.initialResources, `${at}.initialResources`, 'initialResources')) return;
       value.initialResources.forEach((entry, index) => {
@@ -410,6 +416,20 @@ function inspectPlanNodes(
       bad('hit skill {type} is required', `${at}.skill`, 'missing-field');
     }
     if (!isRecord(hit.multiplier)) bad('hit multiplier is required', `${at}.multiplier`, 'missing-field');
+    if (
+      hit.coreVariants !== undefined &&
+      (!Array.isArray(hit.coreVariants) ||
+        hit.coreVariants.length !== 5 ||
+        hit.coreVariants.some(
+          (variant, index) =>
+            !isRecord(variant) ||
+            variant.damageId !== `121110521${index + 1}0` ||
+            !Array.isArray(variant.values) ||
+            !variant.values.length ||
+            !variant.values.every(Number.isFinite),
+        ))
+    )
+      bad('invalid frozen core variants', `${at}.coreVariants`, 'invalid-value');
     if (!isRecord(hit.source)) bad('hit source is required', `${at}.source`, 'missing-field');
     if (hit.triggeredBy !== undefined && !isRecord(hit.triggeredBy))
       bad('triggeredBy must be an object', `${at}.triggeredBy`);
@@ -780,6 +800,40 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
         issues,
       );
     }
+  }
+
+  if (plan.state?.actionResources === 'v1') {
+    if (
+      context.gameData?.version !== '3.8' ||
+      context.gameData.lang !== 'zh' ||
+      allowedEnemies.size !== 1 ||
+      plan.mode !== 'steps'
+    ) {
+      issues.push(
+        issue('state-resource', 'error', 'plan.state.actionResources', '动作账本仅支持 Nanoka 3.8/zh 单目标步骤方案'),
+      );
+    }
+    const ledger = evaluatePlanState(plan, context.characters);
+    issues.push(...ledger.issues.filter(item => item.code === 'state-resource' || item.code === 'state-assumption'));
+    const balances = new Map(ledger.actions?.flatMap(action => action.entryIds.map(id => [id, action] as const)));
+    for (const [index, entry] of entries.entries()) {
+      const { hit } = authored[index];
+      const balance = balances.get(entry.id);
+      if (balance?.resource === '心识锁定' && balance.after !== undefined && entry.attribution)
+        entry.attribution.heartLock = balance.after;
+      if (hit.move?.id !== 'move:1211:2:5' && !hit.coreVariants) continue;
+      if (!balance?.spent || balance.resource !== '黯核' || hit.multiplier.kind !== 'rate_lv') {
+        issues.push(issue('state-resource', 'error', `entries.${entry.id}`, '放逐第二段缺少有效的黯核消耗记录'));
+        continue;
+      }
+      const variant = hit.coreVariants?.[balance.spent - 1];
+      if (!variant) continue;
+      entry.multiplier = { ...hit.multiplier, ...variant };
+      entry.skill = { ...hit.skill, id: variant.damageId };
+      entry.source = { ...hit.source, ref: `skill.damage/${variant.damageId}` };
+    }
+  } else if (authored.some(item => item.hit.coreVariants)) {
+    issues.push(issue('state-resource', 'error', 'plan.state.actionResources', '自动放逐变体需要动作账本'));
   }
 
   resolveTriggers(authored, entries, issues);

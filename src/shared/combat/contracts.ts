@@ -722,6 +722,7 @@ export interface CombatTurn {
 
 /** Where an expanded plan hit sits in the rotation. Damage is counted on `turnId` only. */
 export interface EntryAttribution {
+  heartLock?: number;
   /** Stable id of the hit inside its template or summary line, before round remapping. */
   localHitId: string;
   /** Round whose steps authored the hit. Background damage can differ from the settlement round. */
@@ -807,6 +808,8 @@ export interface PlanHit {
   source: DataSourceRef;
   /** Present when the hit was created from a named move row. */
   move?: MoveHitRef;
+  /** Frozen alternatives for a resource-selected move. Explicit choices keep their original multiplier. */
+  coreVariants?: { damageId: string; values: number[] }[];
   /** Settlement round. Defaults to the round that authors this hit. */
   settleRoundId?: string;
   /** Declared only to split a window boundary. */
@@ -878,6 +881,8 @@ export interface PlanStateLimit {
 }
 
 export interface CombatPlanState {
+  /** Nanoka 3.8 zh ordered action rules. Absent on legacy plans. */
+  actionResources?: 'v1';
   initialResources?: PlanStateCharacterResources[];
   limits?: PlanStateLimit[];
   /** Explicit declarations for state the plan cannot derive. */

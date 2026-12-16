@@ -529,10 +529,14 @@ function compactState(
       issue.detail.includes(String(characterId)));
   const report = (source: PlanStateReport) => {
     const issues = source.issues.filter(matchesIssue);
+    const actions = source.actions?.filter(
+      item => (!roundId || item.roundId === roundId) && (!characterId || item.characterId === characterId),
+    );
     return {
       ok: source.ok,
       ...(source.endSeconds === undefined ? {} : { endSeconds: source.endSeconds }),
       rounds: source.rounds,
+      ...(actions ? { actions: actions.slice(0, STATE_ISSUE_LIMIT), actionCount: actions.length } : {}),
       characters:
         characterId === undefined
           ? source.characters

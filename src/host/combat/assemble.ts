@@ -6,6 +6,7 @@ import type { Character, CharacterEcho } from '../../shared/protocol.ts';
 import type {
   CombatCharacter,
   CombatIssue,
+  CombatPlanState,
   CombatSnapshot,
   EnemyState,
   GameDataRef,
@@ -71,6 +72,7 @@ export interface AssembledPlan {
 }
 
 export interface AssembleInput {
+  state?: CombatPlanState;
   rows: SavedRow[];
   characters: (number | string)[];
   personalIds?: number[];
@@ -273,7 +275,12 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
       }
     }
     const expansion = raw?.some(hit => hit.move !== undefined)
-      ? expandMoveHits(raw, { characters, gameData, nanoka: input.nanoka })
+      ? expandMoveHits(raw, {
+          characters,
+          gameData,
+          nanoka: input.nanoka,
+          actionResources: input.state?.actionResources,
+        })
       : undefined;
     if (expansion?.ok) {
       const seenExpanded = new Set<string>();
@@ -329,6 +336,8 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
         const attribution = expansion.attribution.get(planHit.id);
         if (!attribution) continue;
         planHit.move = attribution;
+        const variants = expansion.coreVariants.get(planHit.id);
+        if (variants) planHit.coreVariants = variants;
         planHit.label ??=
           attribution.segments > 1 ? `${attribution.label} #${attribution.segment + 1}` : attribution.label;
         if (attribution.hitCountSource === 'single' && attribution.displayCount > 1) {
@@ -400,6 +409,7 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     if (rotation.finisher) append(finisher, rotation.finisher);
     plan.timing.windowSeconds = seconds;
   }
+  if (input.state) plan.state = input.state;
   plan.assumptions = planAssumptions(plan);
   const draft: SnapshotDraft = {
     provenance: {

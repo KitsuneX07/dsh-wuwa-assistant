@@ -24,7 +24,7 @@ import { evaluateMechanismEvents } from '../../shared/combat/events.ts';
 import type { MechanismEventHit } from '../../shared/combat/events.ts';
 import { auditMechanismPlan, resolveMechanismPlan } from './mechanisms.ts';
 import type { MechanismSettlementOptions } from './mechanisms.ts';
-import { emptySummary, reportFromResults } from './report.ts';
+import { blockedReport, emptySummary, reportFromResults } from './report.ts';
 import { createSnapshot } from './snapshot.ts';
 import type { SnapshotDraft, SnapshotResult } from './snapshot.ts';
 import { settleSnapshot } from './settle.ts';
@@ -311,9 +311,13 @@ export function settleCombatPlan(
   const plan = snapshot.plan;
   if (!plan) return reportFromResults(snapshot, [], priorIssues);
   const expansion = expandCombatPlan(plan, {
+    characters: snapshot.characters,
+    gameData: snapshot.provenance.gameData,
     characterIds: new Set(snapshot.characters.map(character => character.id)),
     enemyIds: new Set(snapshot.enemies.map(enemy => enemy.id)),
   });
+  if (expansion.issues.some(item => item.code === 'state-resource' && item.severity === 'error'))
+    return blockedReport(snapshot, [...priorIssues, ...expansion.issues]);
   const declared = snapshot.effects.filter(effect => effect.origin !== 'plan');
   const reporting: CombatSnapshot = {
     ...snapshot,
@@ -410,7 +414,9 @@ export function settleCombatPlan(
         'mechanism-condition',
         'assumption',
         `mechanisms.instances.${instanceId}.events`,
-        `${definition.name} 按有序步骤事件推导理想流程，计入 ${count} 个范围内条目；${definition.timing?.durationSeconds ?? '?'} 秒只作资料与诊断，不裁剪覆盖`,
+        definition.timing
+          ? `${definition.name} 按有序步骤事件推导理想流程，计入 ${count} 个范围内条目；${definition.timing.durationSeconds} 秒只作资料与诊断，不裁剪覆盖`
+          : `${definition.name} 按动作账本逐击读取，计入 ${count} 个范围内条目`,
       ),
     );
   }

@@ -2,7 +2,7 @@
 // Nothing here derives costs, gains, durations or cooldowns from game text; declarations come from
 // the plan and missing inputs are reported with paths instead of being guessed as zero.
 
-import type { CombatIssue, CombatPlan, PlanStep, PlanStepState } from './contracts.ts';
+import type { CombatCharacter, CombatIssue, CombatPlan, PlanStep, PlanStepState } from './contracts.ts';
 import { roundSteps } from './plan.ts';
 
 export type SkillStateMetric = 'cooldown' | 'energyCost' | 'concertoGain';
@@ -124,11 +124,24 @@ export interface PlanStateRoundSummary {
 }
 
 export interface PlanStateReport {
+  actions?: ActionBalance[];
   ok: boolean;
   issues: CombatIssue[];
   rounds: PlanStateRoundSummary[];
   characters: PlanStateCharacterSummary[];
   endSeconds?: number;
+}
+
+interface ActionBalance {
+  roundId: string;
+  stepId: string;
+  actionId: string;
+  characterId: number;
+  resource: string;
+  before?: number;
+  spent: number;
+  after?: number;
+  entryIds: string[];
 }
 
 function issue(
@@ -149,7 +162,14 @@ function usableDuration(value: unknown): value is number {
 }
 
 /** Evaluate declared resources and cooldowns across rounds and steps. */
-export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
+export function evaluatePlanState(plan: CombatPlan, members: readonly CombatCharacter[] = []): PlanStateReport {
+  const actions: ActionBalance[] = [];
+  const ordered = plan.state?.actionResources === 'v1';
+  const chains = (id: number) => members.find(member => member.id === id)?.chains ?? 0;
+  const lockChain = ordered && chains(1413) >= 2;
+  const invalidCount = (resource: string, value: number) =>
+    ordered && (resource === '黯核' || resource === '心识锁定') && !Number.isInteger(value);
+  let clearMind = false;
   const issues: CombatIssue[] = [];
   const teamIds: number[] = [];
   const teamSet = new Set<number>();
@@ -175,7 +195,7 @@ export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
       issues.push(issue('state-resource', 'error', `${path}.resource`, '资源上限需要非空资源名'));
       continue;
     }
-    if (!usableAmount(limit.max)) {
+    if (!usableAmount(limit.max) || invalidCount(limit.resource, limit.max)) {
       issues.push(issue('state-resource', 'error', `${path}.max`, `资源 ${limit.resource} 的上限必须是非负有限数字`));
       continue;
     }
@@ -184,6 +204,11 @@ export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
       continue;
     }
     limits.set(limit.resource, limit.max);
+  }
+
+  if (ordered) {
+    if (teamSet.has(1211)) limits.set('黯核', Math.min(limits.get('黯核') ?? Infinity, chains(1211) >= 3 ? 5 : 3));
+    if (teamSet.has(1413)) limits.set('心识锁定', Math.min(limits.get('心识锁定') ?? Infinity, lockChain ? 25 : 15));
   }
 
   for (const [index, entry] of (plan.state?.initialResources ?? []).entries()) {
@@ -206,8 +231,10 @@ export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
         issues.push(issue('state-resource', 'error', field, '资源名不能为空'));
         continue;
       }
-      if (!usableAmount(amount)) {
-        issues.push(issue('state-resource', 'error', field, `资源 ${resource} 的初始值必须是非负有限数字`));
+      if (!usableAmount(amount) || invalidCount(resource, amount)) {
+        issues.push(
+          issue('state-resource', 'error', field, `资源 ${resource} 的初始值必须是非负有限数字，层数需为整数`),
+        );
         continue;
       }
       if (ledger.has(resource)) {
@@ -243,15 +270,26 @@ export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
   const applyGain = (characterId: number, resource: string, amount: number, path: string, source: string): void => {
     const ledger = resources.get(characterId);
     if (!ledger) return;
-    if (!usableAmount(amount)) {
+    if (!usableAmount(amount) || invalidCount(resource, amount)) {
       issues.push(
-        issue('state-resource', 'error', path, `角色 ${characterId} 的资源 ${resource} 变化量必须是非负有限数字`),
+        issue(
+          'state-resource',
+          'error',
+          path,
+          `角色 ${characterId} 的资源 ${resource} 变化量必须是非负有限数字，层数需为整数`,
+        ),
       );
       return;
     }
     if (amount === 0) return;
     let current = ledger.get(resource);
     if (current === undefined) {
+      if (ordered && (resource === '黯核' || resource === '心识锁定')) {
+        issues.push(
+          issue('state-resource', 'assumption', path, `角色 ${characterId} 的 ${resource} 初值未知，获得后余额仍未知`),
+        );
+        return;
+      }
       issues.push(
         issue(
           'state-resource',
@@ -325,8 +363,10 @@ export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
         const ledger = resources.get(actor) as Map<string, number>;
         for (const [resource, amount] of Object.entries(state.spend)) {
           const path = `${basePath}.spend.${resource}`;
-          if (!usableAmount(amount)) {
-            issues.push(issue('state-resource', 'error', path, `资源 ${resource} 的消耗必须是非负有限数字`));
+          if (!usableAmount(amount) || invalidCount(resource, amount)) {
+            issues.push(
+              issue('state-resource', 'error', path, `资源 ${resource} 的消耗必须是非负有限数字，层数需为整数`),
+            );
             continue;
           }
           if (amount === 0) continue;
@@ -354,6 +394,113 @@ export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
             continue;
           }
           ledger.set(resource, current - amount);
+        }
+      }
+
+      if (ordered) {
+        const hits = new Map(step.hits.map(hit => [hit.id, hit]));
+        const seen = new Set<string>();
+        for (const [index, action] of (state.actions ?? []).entries()) {
+          const path = `${basePath}.actions[${index}]`;
+          const owner = action.characterId;
+          const ids = action.hitIds ?? [];
+          if (
+            !teamSet.has(owner) ||
+            ids.some(id => hits.get(id)?.ownerId !== owner || seen.has(id)) ||
+            new Set(ids).size !== ids.length
+          ) {
+            issues.push(issue('state-resource', 'error', path, '动作角色或命中归属不符，命中不能重复使用'));
+            continue;
+          }
+          for (const id of ids) seen.add(id);
+          const move = action.moveId;
+          if (move && (!ids.length || ids.some(id => hits.get(id)?.move?.id !== move))) {
+            issues.push(issue('state-resource', 'error', path, '动作招式与所引用的命中不匹配'));
+            continue;
+          }
+          if (owner === 1211 && move === 'move:1211:2:5' && actor === owner && state.spend?.黯核) {
+            issues.push(issue('state-resource', 'error', path, '放逐第二段自动耗尽黯核，不能重复声明步骤消耗'));
+            continue;
+          }
+          const record = (
+            characterId: number,
+            resource: string,
+            before: number | undefined,
+            spent: number,
+            after: number | undefined,
+          ) => {
+            if (after !== undefined) resources.get(characterId)?.set(resource, after);
+            actions.push({
+              roundId: round.id,
+              stepId: step.id,
+              actionId: action.id,
+              characterId,
+              resource,
+              before,
+              spent,
+              after,
+              entryIds: owner === characterId ? ids.map(id => `${round.id}::${id}`) : [],
+            });
+          };
+          // Nanoka 3.8/zh character/1211 skill_trees.2, .6, .7 and chains.3.
+          if (
+            owner === 1211 &&
+            move &&
+            ['move:1211:6:1', 'move:1211:6:2', 'move:1211:2:4', 'move:1211:2:5'].includes(move)
+          ) {
+            const before = resources.get(owner)?.get('黯核');
+            const max = limits.get('黯核') as number;
+            if (move.startsWith('move:1211:6:')) {
+              if (before === undefined)
+                issues.push(issue('state-resource', 'assumption', path, '黯核初值未知，变奏获得 1 枚后余额仍未知'));
+              record(owner, '黯核', before, 0, before === undefined ? undefined : Math.min(max, before + 1));
+            } else if (before === 0) {
+              issues.push(issue('state-resource', 'error', path, '黯核不足，放逐至少需要 1 枚'));
+            } else if (move === 'move:1211:2:5') {
+              const hit = hits.get(ids[0]);
+              const chosen =
+                hit?.multiplier.kind === 'rate_lv' && !hit.coreVariants ? hit.multiplier.damageId : undefined;
+              const explicit = chosen?.match(/^121110521([1-5])0$/)?.[1];
+              const spent = before ?? Number(explicit);
+              if (
+                ids.length !== 1 ||
+                hit?.move?.id !== move ||
+                !Number.isInteger(spent) ||
+                spent < 1 ||
+                spent > max ||
+                (!hit.coreVariants && Number(explicit) !== spent)
+              ) {
+                issues.push(
+                  issue(
+                    'state-resource',
+                    'error',
+                    path,
+                    `放逐第二段黯核余额 ${before ?? '未知'}，无法匹配手选 ${chosen ?? '未指定'}，上限 ${max}`,
+                  ),
+                );
+                continue;
+              }
+              if (before === undefined)
+                issues.push(issue('state-resource', 'assumption', path, `黯核初值未知，按手选消耗 ${spent} 枚`));
+              record(owner, '黯核', before, spent, 0);
+            }
+          }
+          // Single-target only. No implicit battle entry, elapsed time or enemy-class bonuses.
+          if (!teamSet.has(1413)) continue;
+          if (owner === 1413 && action.mode !== undefined) clearMind = action.mode === '天心空明';
+          if (owner === 1413 && move === 'move:1413:3:18') clearMind = true;
+          const heavy = owner === 1413 && move === 'move:1413:1:5' && clearMind;
+          const interference = action.action === 'apply' && action.effect === '集谐·干涉';
+          if (heavy || interference || (owner === 1413 && ids.length)) {
+            const before = resources.get(1413)?.get('心识锁定');
+            const gain = heavy ? (lockChain ? 6 : 3) : interference ? 1 : 0;
+            const after = before === undefined ? undefined : Math.min(limits.get('心识锁定') as number, before + gain);
+            if (before === undefined)
+              issues.push(issue('state-resource', 'assumption', path, '心识锁定初值未知，不计加深'));
+            if (heavy) issues.push(issue('state-assumption', 'assumption', path, '假定重击·弦剑施放附层先于本次命中'));
+            record(1413, '心识锁定', before, 0, after);
+          }
+          if (owner === 1413 && move === 'move:1413:7:29') clearMind = false;
         }
       }
 
@@ -454,6 +601,7 @@ export function evaluatePlanState(plan: CombatPlan): PlanStateReport {
 
   return {
     ok: !issues.some(item => item.severity === 'error'),
+    ...(ordered ? { actions } : {}),
     issues,
     rounds: summaries,
     characters,
