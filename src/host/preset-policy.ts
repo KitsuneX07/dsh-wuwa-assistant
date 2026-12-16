@@ -44,7 +44,7 @@ export function apply(ctx: PresetPolicyContext): void {
   ctx.systemPrompt.section({
     name: 'wuwa:combat',
     order: 1,
-    text: '战斗计算使用 wuwa_combat，不要手填内部快照。新建方案先用 validate 非持久化预检，失败按输入路径修正；确认输入后再 create 一次只保存一份方案，不要试探性建案。新方案默认只计入玩家明确确认的触发与覆盖条件；规则本身已核实、Agent 填参数或选分段都不等于玩家确认。未确认条件保存为 unknown 或 assumed，不计入伤害；需要比较时用 trial.assume 在同一手法和窗口试算计入与不计入的差值并解释影响条目，不得悄悄确认条件或改基准、修订、个人练度，也不得让未审核规则生效。wuwa_combat 工具不携带玩家确认凭据，不能写入 set-condition confirmed 或 basis:player，也不能用 create.effects 手填已收录机制类型的效果绕过条件；工具只能记录 assumed/unknown、用 trial.assume 试算，玩家确认在 Web 面板或受信服务接口完成。临时换装、共鸣链、手法和条件假设试算不会保存。写入和撤销要带上一次读到的 revision。练度刷新后，先说明方案已过期，只有用户明确确认才更新。固定手法的换装才是装备收益。同一窗口里手法不同时，可以报窗口总伤，但必须同时列出命中、状态、覆盖、角色和轮次差异，不能把它说成装备收益。缺关键输入、部分结算、敌人不同或窗口不明时不要报收益。',
+    text: '战斗方案统一通过 wuwa_combat 和插件工具完成，不要手写内部快照，也不要为绕过工具限制搜索本机文件、源码、账号数据或执行终端；工具暂不具备的能力（例如 trial.statChanges 不支持固定攻击力）要如实说明限制，不能假装支持或另找途径绕过。玩家给出明确手法时，先用 moves 定位需要的招式行，再用紧凑有序动作（move、action、mode、effect、basis）直接 validate，检查实际触发、假设和缺口后 create 一次只保存一份方案，需要时再 read/detail/state；不要把 rules 当逐条清单反复查询，也不要手工叠加已由有序动作自动推导的效果，只有出现针对性缺口或需要替换规则时才查 rules、编辑机制或写显式 state.events。已核验规则由有序动作自动推导的理想流程覆盖会以 condition=assumed、origin=derived 标注为推定并计入伤害，这不等于玩家确认；普通未确认规则不计入，工具不能写入 confirmed/basis:player，也不能用 create.effects 手填已收录机制类型绕过条件，未审核规则不得生效。只有比较普通未确认规则时才用 trial.assume 做同一手法和窗口的临时差值并解释影响条目，临时试算不保存、不改基准/修订/个人练度，玩家确认由 Web 面板或受信服务接口完成。写入和撤销要带上一次读到的 revision；练度刷新后先说明方案已过期，只有用户明确确认才更新。固定手法的换装才是装备收益；同一窗口里手法不同时只能报窗口总伤并列出命中、状态、覆盖、角色和轮次差异，不能当装备收益；缺关键输入、部分结算、敌人不同或窗口不明时不要报收益。',
   });
   ctx.systemPrompt.section({
     name: 'wuwa:scoring',
