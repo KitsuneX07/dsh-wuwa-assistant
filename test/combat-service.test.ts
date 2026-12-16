@@ -12,10 +12,12 @@ import { combatDirectory, parseRecord, readRecord, withRoleLock } from '../src/h
 import { createCombatService, roleKeyFor } from '../src/host/combat/service.ts';
 import { settle } from '../src/host/combat/index.ts';
 import { deserializeSnapshot, serializeSnapshot } from '../src/host/combat/snapshot.ts';
-import type { CombatRole } from '../src/host/combat/service.ts';
+import type { CombatRole, CreatePlanInput } from '../src/host/combat/service.ts';
+import type { CompactHit } from '../src/shared/combat/service.ts';
 import { combatTool, guestKey } from '../src/host/tools/combat.ts';
 import { templates } from '../src/host/combat/templates.ts';
 import { createEditor } from '../src/host/combat/editor.ts';
+import { deriveMechanismFlow } from '../src/host/combat/derive.ts';
 import type { CombatDraft, EditorState, Library } from '../src/shared/combat/editor.ts';
 import { toolText } from '../src/host/tools/common.ts';
 import type { Character } from '../src/shared/protocol.ts';
@@ -443,7 +445,14 @@ test('wuwa_combat creates, edits and trials an event-covered Daniya rotation', a
       round: {
         roundId: 'round-1',
         steps: [
-          step('outro', [], [{ kind: 'cast', characterId: 1211, trigger: 'daniya:outro' }]),
+          step(
+            'outro',
+            [],
+            [
+              { kind: 'mode-change', characterId: 1211, mode: '共鸣模态·集谐' },
+              { kind: 'cast', characterId: 1211, trigger: 'daniya:outro' },
+            ],
+          ),
           step('enter-qingxiao', [entry('before-offset')], [{ kind: 'switch', characterId: 1413 }]),
           step('apply-offset', [], [{ kind: 'apply', characterId: 1413, effect: '集谐·偏移' }]),
           step('enhanced', [entry('after-offset')]),
@@ -1952,4 +1961,1499 @@ test('a role lock keeps two writers from committing the same revision', async ()
     worker.on('error', reject);
   });
   rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Stage 13: compact ordered moves/actions -> derived verified instances (13.1 / 13.2)
+
+const REAL_FLOW_FIXTURE = JSON.parse(
+  readFileSync(new URL('./combat-moves-real-3.8-zh.json', import.meta.url), 'utf8'),
+) as {
+  Qingxiao: { id: number; name: string; version: string; lang: string; data: unknown };
+  Daniya: { id: number; name: string; version: string; lang: string; data: unknown };
+};
+const CHAIN_FLOW_FIXTURE = JSON.parse(
+  readFileSync(new URL('./combat-flow-moves-3.8-zh.json', import.meta.url), 'utf8'),
+) as {
+  Zhezhi: { id: number; name: string; version: string; lang: string; data: unknown };
+  Lingyang: { id: number; name: string; version: string; lang: string; data: unknown };
+};
+const flowNanoka: NanokaLookup = {
+  character(id) {
+    if (id === 1413) return REAL_FLOW_FIXTURE.Qingxiao;
+    if (id === 1211) return REAL_FLOW_FIXTURE.Daniya;
+    if (id === 1105) return CHAIN_FLOW_FIXTURE.Zhezhi;
+    if (id === 1104) return CHAIN_FLOW_FIXTURE.Lingyang;
+    return undefined;
+  },
+  weapon() {
+    return undefined;
+  },
+  sonata() {
+    return undefined;
+  },
+};
+
+function flowRole(name: string): CombatRole {
+  return { roleKey: roleKeyFor(['flow', name]), roleName: '玩家', rows: [] };
+}
+
+function applied(effect: { applied: boolean; rule?: { definitionId: string }; value: number }, definitionId: string) {
+  return effect.applied && effect.rule?.definitionId === definitionId;
+}
+
+function entryEffects(report: ReturnType<typeof settle>, entryId: string, definitionId: string) {
+  const entry = report.entries.find(item => item.entryId === entryId);
+  return entry?.effects.filter(effect => applied(effect, definitionId)) ?? [];
+}
+
+function mainFlowHits(offset: Partial<CompactHit> = {}): CompactHit[] {
+  return [
+    { id: 'daniya-outro', ownerId: 1211, action: 'outro', mode: '共鸣模态·集谐', step: 'daniya-outro' },
+    { id: 'qingxiao-intro', ownerId: 1413, action: 'intro', step: 'qingxiao-intro' },
+    { id: 'hit1', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'hit1' },
+    {
+      id: 'offset',
+      ownerId: 1413,
+      action: 'apply',
+      effect: '集谐·偏移',
+      basis: '清宵技能为敌人附加集谐·偏移',
+      step: 'offset',
+      ...offset,
+    },
+    { id: 'hit2', ownerId: 1413, move: '普攻·弦剑第二段伤害', step: 'hit2' },
+    { id: 'moning-intro', ownerId: 1209, action: 'intro', step: 'moning-intro' },
+    { id: 'qingxiao-reintro', ownerId: 1413, action: 'intro', step: 'qingxiao-reintro' },
+    { id: 'hit3', ownerId: 1413, move: '普攻·弦剑第三段伤害', step: 'hit3' },
+  ];
+}
+
+test('13.1/13.2 template team validates and creates compact ordered flow with auto-derived rules', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('main');
+  const input: CreatePlanInput = {
+    id: 'flow-main',
+    characters: [1211, 1413, 1209],
+    rotation: { cycle: { durationSeconds: 30, repeat: 1, hits: mainFlowHits() } },
+  };
+  const validated = service.validate(role, input);
+  assert.equal(validated.ok, true, validated.ok ? '' : JSON.stringify(validated.issues));
+  if (!validated.ok) return;
+  const listed = service.list(role);
+  assert.equal(listed.ok && listed.value.length, 0, 'validate must not write a plan');
+  const derivedIds = validated.value.plan.mechanisms.map(item => item.id).sort();
+  assert.deepEqual(derivedIds, [
+    'daniya.outro.all-damage:1211',
+    'echo.6000221.offset:1413',
+    'sonata.34.piece5:1413',
+    'weapon.21020106.offset-stack-bonus:1413',
+  ]);
+  assert.ok(
+    validated.value.plan.mechanisms.every(
+      item => item.condition.status === 'assumed' && item.condition.basis === 'agent' && item.active,
+    ),
+  );
+  assert.ok(validated.value.plan.assumptions.some(item => item.id === 'auto-mechanism:daniya.outro.all-damage:1211'));
+  assert.ok(validated.notices.some(item => item.includes('自动推定')));
+
+  const created = service.create(role, input);
+  assert.equal(created.ok, true, created.ok ? '' : JSON.stringify(created.issues));
+  if (!created.ok) return;
+  const record = readRecord(combatDirectory(home), role.roleKey, 'flow-main');
+  assert.ok(record);
+  if (!record) return;
+  const report = settle(record.baseline);
+  const daniya = 'daniya.outro.all-damage';
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit1', daniya).map(effect => effect.value),
+    [15],
+  );
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit2', daniya).map(effect => effect.value),
+    [40],
+  );
+  assert.deepEqual(entryEffects(report, 'round-1::cycle-hit3', daniya), []);
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit2', 'sonata.34.piece5')
+      .map(effect => [effect.kind, effect.value])
+      .sort(),
+    [
+      ['critDamageBonus', 20],
+      ['damageBonus', 30],
+    ],
+  );
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit2', 'echo.6000221.offset').map(effect => [effect.kind, effect.value]),
+    [['damageBonus', 10]],
+  );
+  assert.deepEqual(entryEffects(report, 'round-1::cycle-hit1', 'sonata.34.piece5'), []);
+  assert.deepEqual(entryEffects(report, 'round-1::cycle-hit1', 'echo.6000221.offset'), []);
+  assert.deepEqual(entryEffects(report, 'round-1::cycle-hit1', 'weapon.21020106.offset-stack-bonus'), []);
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit2', 'weapon.21020106.offset-stack-bonus').map(effect => [
+      effect.kind,
+      effect.value,
+    ]),
+    [['damageBonus', 11.2]],
+  );
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit3', 'weapon.21020106.offset-stack-bonus').map(effect => effect.value),
+    [11.2],
+  );
+  assert.ok(entryEffects(report, 'round-1::cycle-hit3', 'sonata.34.piece5').length > 0);
+  assert.ok(entryEffects(report, 'round-1::cycle-hit3', 'echo.6000221.offset').length > 0);
+  const restored = deserializeSnapshot(serializeSnapshot(record.baseline));
+  assert.equal(restored.ok, true);
+  if (restored.ok) assert.deepEqual(settle(restored.snapshot).totals, report.totals);
+
+  // Unknown mode must not trigger; the hint names the missing declaration.
+  const noMode = service.create(role, {
+    id: 'flow-no-mode',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: mainFlowHits().map(item =>
+          item.id === 'daniya-outro'
+            ? { id: 'daniya-outro', ownerId: 1211, action: 'outro', step: 'daniya-outro' }
+            : item,
+        ),
+      },
+    },
+  });
+  assert.equal(noMode.ok, true);
+  if (noMode.ok) {
+    const recordNoMode = readRecord(combatDirectory(home), role.roleKey, 'flow-no-mode');
+    assert.ok(recordNoMode);
+    if (recordNoMode) {
+      const reportNoMode = settle(recordNoMode.baseline);
+      assert.deepEqual(entryEffects(reportNoMode, 'round-1::cycle-hit1', daniya), []);
+      assert.deepEqual(entryEffects(reportNoMode, 'round-1::cycle-hit2', daniya), []);
+      const modeMechanisms = recordNoMode.baseline.mechanisms?.instances ?? [];
+      assert.equal(
+        modeMechanisms.some(item => item.definitionId === 'daniya.outro.all-damage' && item.enabled !== false),
+        false,
+      );
+      assert.equal(
+        recordNoMode.baseline.plan?.assumptions.some(item => item.text.includes('自动推定：达妮娅在共鸣模态·集谐下')),
+        false,
+      );
+      const gap = recordNoMode.baseline.plan?.assumptions.find(item => item.id.includes('daniya.outro.all-damage'));
+      assert.ok(gap?.text.includes('缺少模态声明') && gap.text.includes('共鸣模态·集谐'), JSON.stringify(gap));
+      assert.ok(noMode.notices.some(item => item.includes('缺少模态声明')));
+      assert.equal(
+        noMode.notices.some(item => item.includes('自动推定 未竟的谎言')),
+        false,
+      );
+    }
+  }
+
+  // Wrong mode (聚爆) must not trigger the 集谐 outro or 聚爆 set rules.
+  const wrongMode = service.create(role, {
+    id: 'flow-wrong-mode',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: mainFlowHits().map(item =>
+          item.id === 'daniya-outro'
+            ? { id: 'daniya-outro', ownerId: 1211, action: 'outro', mode: '共鸣模态·聚爆', step: 'daniya-outro' }
+            : item,
+        ),
+      },
+    },
+  });
+  assert.equal(wrongMode.ok, true);
+  if (wrongMode.ok) {
+    const recordWrong = readRecord(combatDirectory(home), role.roleKey, 'flow-wrong-mode');
+    assert.ok(recordWrong);
+    if (recordWrong) {
+      const reportWrong = settle(recordWrong.baseline);
+      assert.deepEqual(entryEffects(reportWrong, 'round-1::cycle-hit1', daniya), []);
+      assert.deepEqual(entryEffects(reportWrong, 'round-1::cycle-hit2', daniya), []);
+      const wrongMechanisms = recordWrong.baseline.mechanisms?.instances ?? [];
+      assert.equal(
+        wrongMechanisms.some(item => item.definitionId === 'daniya.outro.all-damage'),
+        false,
+      );
+      const gap = recordWrong.baseline.plan?.assumptions.find(item => item.id.includes('daniya.outro.all-damage'));
+      assert.ok(gap?.text.includes('不适用') && gap.text.includes('共鸣模态·聚爆'), JSON.stringify(gap));
+      assert.equal(
+        wrongMode.notices.some(item => item.includes('自动推定 未竟的谎言')),
+        false,
+      );
+      const mechanismIds = wrongMechanisms.map(item => item.definitionId);
+      assert.equal(mechanismIds.includes('sonata.28.piece5.self'), false);
+      assert.equal(mechanismIds.includes('weapon.21050076.liberation-bonus'), false);
+    }
+  }
+
+  // An apply without a source basis is rejected instead of guessing the source.
+  const missingBasis = service.validate(role, {
+    id: 'flow-missing-basis',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: mainFlowHits().map(item => {
+          if (item.id !== 'offset') return item;
+          const { basis: _basis, ...rest } = item;
+          return rest;
+        }),
+      },
+    },
+  });
+  assert.equal(missingBasis.ok, false);
+  if (!missingBasis.ok) assert.ok(missingBasis.issues.some(item => item.path.endsWith('.basis')));
+
+  // An offset declared by another character is not reassigned to Qingxiao.
+  const wrongActor = service.create(role, {
+    id: 'flow-wrong-actor',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: mainFlowHits({ ownerId: 1209, basis: '莫宁声明附加集谐·偏移' }),
+      },
+    },
+  });
+  assert.equal(wrongActor.ok, true);
+  if (wrongActor.ok) {
+    const recordActor = readRecord(combatDirectory(home), role.roleKey, 'flow-wrong-actor');
+    assert.ok(recordActor);
+    if (recordActor) {
+      const reportActor = settle(recordActor.baseline);
+      assert.deepEqual(
+        entryEffects(reportActor, 'round-1::cycle-hit2', daniya).map(effect => effect.value),
+        [15],
+      );
+      const mechanismIds = recordActor.baseline.mechanisms?.instances.map(item => item.definitionId) ?? [];
+      assert.equal(mechanismIds.includes('sonata.34.piece5'), false);
+      assert.equal(mechanismIds.includes('echo.6000221.offset'), false);
+    }
+  }
+
+  // A background hit owner never becomes the front character without an explicit switch.
+  const noSwitch = service.create(role, {
+    id: 'flow-no-switch',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'daniya-outro', ownerId: 1211, action: 'outro', mode: '共鸣模态·集谐', step: 'outro' },
+          { id: 'background-hit', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'hit' },
+        ],
+      },
+    },
+  });
+  assert.equal(noSwitch.ok, true);
+  if (noSwitch.ok) {
+    const recordNoSwitch = readRecord(combatDirectory(home), role.roleKey, 'flow-no-switch');
+    assert.ok(recordNoSwitch);
+    if (recordNoSwitch) {
+      const reportNoSwitch = settle(recordNoSwitch.baseline);
+      assert.deepEqual(entryEffects(reportNoSwitch, 'round-1::cycle-hit', daniya), []);
+      assert.ok(reportNoSwitch.issues.some(item => item.detail.includes('没有后续切换')));
+    }
+  }
+
+  // Compare exposes the coverage difference; trials stay temporary.
+  const compared = service.compare(role, 'flow-main', 'flow-no-mode');
+  assert.equal(compared.ok, true);
+  if (compared.ok) {
+    assert.ok(compared.value.differences.length > 0);
+    assert.notEqual(compared.value.baseline.expected, compared.value.alternative.expected);
+  }
+  const trial = service.trial(role, 'flow-main', { character: 1413, echoes: [] });
+  assert.equal(trial.ok, true);
+  if (trial.ok) assert.ok(trial.value.comparison.alternative.expected < trial.value.comparison.baseline.expected);
+  const still = service.calculate(role, 'flow-main');
+  assert.equal(
+    still.ok && still.value.expected,
+    created.value.mechanisms.length > 0 ? (record.baseline.plan ? settle(record.baseline).totals.expected : 0) : 0,
+  );
+});
+
+test('13.2 representative equipment rules trigger only on the matching wearer, effect and hit scope', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-equip-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('equip');
+
+  const daniyaInput: CreatePlanInput = {
+    id: 'flow-daniya-offset',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          {
+            id: 'offset',
+            ownerId: 1211,
+            action: 'apply',
+            effect: '集谐·偏移',
+            basis: '达妮娅武器触发依据',
+            step: 'offset',
+          },
+          { id: 'basic', ownerId: 1211, damageId: '1211000001', hits: 1, step: 'basic' },
+          { id: 'lib', ownerId: 1211, damageId: '1211009001', hits: 1, step: 'lib' },
+        ],
+      },
+    },
+  };
+  const createdDaniya = service.create(role, daniyaInput);
+  assert.equal(createdDaniya.ok, true, createdDaniya.ok ? '' : JSON.stringify(createdDaniya.issues));
+  if (!createdDaniya.ok) return;
+  const daniyaRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-daniya-offset');
+  assert.ok(daniyaRecord);
+  if (!daniyaRecord) return;
+  const daniyaReport = settle(daniyaRecord.baseline);
+  assert.deepEqual(
+    entryEffects(daniyaReport, 'round-1::cycle-lib', 'weapon.21050076.liberation-bonus').map(effect => effect.value),
+    [36],
+  );
+  assert.deepEqual(entryEffects(daniyaReport, 'round-1::cycle-basic', 'weapon.21050076.liberation-bonus'), []);
+  const daniyaOps = daniyaRecord.baseline.mechanisms?.instances.map(item => item.definitionId) ?? [];
+  assert.ok(daniyaOps.includes('weapon.21050076.liberation-bonus'));
+  assert.equal(daniyaOps.includes('sonata.34.piece5'), false);
+  assert.equal(daniyaOps.includes('echo.6000221.offset'), false);
+  assert.equal(daniyaOps.includes('sonata.28.piece5.self'), false);
+
+  const burstInput: CreatePlanInput = {
+    id: 'flow-daniya-burst',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'before', ownerId: 1211, damageId: '1211000001', hits: 1, step: 'before' },
+          {
+            id: 'burst',
+            ownerId: 1211,
+            action: 'apply',
+            effect: '聚爆效应',
+            basis: '达妮娅技能附加聚爆效应',
+            step: 'burst',
+          },
+          { id: 'after', ownerId: 1211, damageId: '1211000001', hits: 1, step: 'after' },
+        ],
+      },
+    },
+  };
+  const createdBurst = service.create(role, burstInput);
+  assert.equal(createdBurst.ok, true);
+  if (createdBurst.ok) {
+    const recordBurst = readRecord(combatDirectory(home), role.roleKey, 'flow-daniya-burst');
+    assert.ok(recordBurst);
+    if (recordBurst) {
+      const reportBurst = settle(recordBurst.baseline);
+      assert.deepEqual(entryEffects(reportBurst, 'round-1::cycle-before', 'sonata.28.piece5.self'), []);
+      assert.deepEqual(
+        entryEffects(reportBurst, 'round-1::cycle-after', 'sonata.28.piece5.self').map(effect => effect.value),
+        [10],
+      );
+      const ids = recordBurst.baseline.mechanisms?.instances.map(item => item.definitionId) ?? [];
+      assert.ok(ids.includes('sonata.28.piece5.self'));
+      assert.ok(ids.includes('weapon.21050076.liberation-bonus'));
+      assert.equal(ids.includes('sonata.34.piece5'), false);
+      assert.equal(ids.includes('echo.6000221.offset'), false);
+    }
+  }
+
+  // Without Qingxiao's set/lead echo on the team, the same offset declaration creates no equipment rules.
+  const wrongTeam = service.create(role, {
+    id: 'flow-wrong-team',
+    characters: [1211, 1105, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          {
+            id: 'offset',
+            ownerId: 1211,
+            action: 'apply',
+            effect: '集谐·偏移',
+            basis: '达妮娅附加集谐·偏移',
+            step: 'offset',
+          },
+          { id: 'hit', ownerId: 1211, damageId: '1211000001', hits: 1, step: 'hit' },
+        ],
+      },
+    },
+  });
+  assert.equal(wrongTeam.ok, true);
+  if (wrongTeam.ok) {
+    const ids = wrongTeam.value.mechanisms.map(item => item.definitionId);
+    assert.equal(ids.includes('sonata.34.piece5'), false);
+    assert.equal(ids.includes('echo.6000221.offset'), false);
+  }
+});
+
+test('13.2 Zhezhi chain 3 stacks per cast entry and Lingyang chain 6 consumes the next basic step', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-chain-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('chain');
+
+  const zhezhiInput: CreatePlanInput = {
+    id: 'flow-zhezhi',
+    characters: [1105, 1104, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: ['c1', 'c2', 'c3', 'c4'].map(id => ({
+          id,
+          ownerId: 1105,
+          move: '短按技能伤害',
+          step: id,
+        })),
+      },
+    },
+  };
+  const zhezhi = service.create(role, zhezhiInput);
+  assert.equal(zhezhi.ok, true, zhezhi.ok ? '' : JSON.stringify(zhezhi.issues));
+  if (!zhezhi.ok) return;
+  assert.equal(zhezhi.value.mechanisms.length, 0, 'zero-chain template does not count chain 3');
+  const zhezhiRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-zhezhi');
+  assert.ok(zhezhiRecord);
+  if (!zhezhiRecord) return;
+  const zhezhiSnapshot = structuredClone(zhezhiRecord.baseline);
+  const zhezhiCharacter = zhezhiSnapshot.characters.find(item => item.id === 1105);
+  assert.ok(zhezhiCharacter);
+  if (!zhezhiCharacter) return;
+  zhezhiCharacter.chains = 3;
+  const zhezhiDerived = deriveMechanismFlow(zhezhiSnapshot).snapshot;
+  const zhezhiReport = settle(zhezhiDerived);
+  assert.deepEqual(
+    ['c1', 'c2', 'c3', 'c4'].map(id =>
+      entryEffects(zhezhiReport, `round-1::cycle-${id}`, 'character.1105.chain3.atkPct').map(effect => effect.value),
+    ),
+    [[15], [30], [45], [45]],
+  );
+
+  const underChained = structuredClone(zhezhiDerived);
+  const underCharacter = underChained.characters.find(item => item.id === 1105);
+  assert.ok(underCharacter);
+  if (underCharacter) {
+    underCharacter.chains = 2;
+    const derivedUnder = deriveMechanismFlow(underChained);
+    assert.equal(
+      derivedUnder.snapshot.mechanisms?.instances.some(item => item.definitionId === 'character.1105.chain3.atkPct'),
+      false,
+    );
+    assert.ok(derivedUnder.notices.some(item => item.includes('需要共鸣链 3')));
+    const underReport = settle(derivedUnder.snapshot);
+    assert.deepEqual(entryEffects(underReport, 'round-1::cycle-c1', 'character.1105.chain3.atkPct'), []);
+  }
+
+  const zhezhiTrial = service.trial(role, 'flow-zhezhi', { character: 1105, chains: 3 });
+  assert.equal(zhezhiTrial.ok, true);
+  if (zhezhiTrial.ok) {
+    assert.ok(zhezhiTrial.value.comparison.alternative.expected > zhezhiTrial.value.comparison.baseline.expected);
+    assert.ok(zhezhiTrial.value.summary.issues.some(item => item.detail.includes('计入 4 个范围内条目')));
+  }
+  const zhezhiBaseline = service.calculate(role, 'flow-zhezhi');
+  assert.equal(zhezhiBaseline.ok, true);
+  if (zhezhiBaseline.ok) {
+    assert.equal(zhezhiBaseline.value.expected, settle(zhezhiRecord.baseline).totals.expected);
+  }
+
+  const lingyangInput: CreatePlanInput = {
+    id: 'flow-lingyang',
+    characters: [1105, 1104, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'mode', ownerId: 1104, action: 'mode', mode: '行狮', step: 'mode' },
+          { id: 'cast', ownerId: 1104, move: '飞身式·翻山越涧伤害', step: 'cast' },
+          { id: 'not-basic', ownerId: 1104, move: '冲掌·势式相承伤害', step: 'not-basic' },
+          { id: 'basic1', ownerId: 1104, damageId: '1104001001', hits: 1, step: 'basic1' },
+          { id: 'basic2', ownerId: 1104, damageId: '1104001001', hits: 1, step: 'basic2' },
+          { id: 'cast2', ownerId: 1104, move: '飞身式·翻山越涧伤害', step: 'cast2' },
+          { id: 'basic3', ownerId: 1104, damageId: '1104001001', hits: 1, step: 'basic3' },
+        ],
+      },
+    },
+  };
+  const lingyang = service.create(role, lingyangInput);
+  assert.equal(lingyang.ok, true, lingyang.ok ? '' : JSON.stringify(lingyang.issues));
+  if (!lingyang.ok) return;
+  const lingyangRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-lingyang');
+  assert.ok(lingyangRecord);
+  if (!lingyangRecord) return;
+  const lingyangSnapshot = structuredClone(lingyangRecord.baseline);
+  const lingyangCharacter = lingyangSnapshot.characters.find(item => item.id === 1104);
+  assert.ok(lingyangCharacter);
+  if (!lingyangCharacter) return;
+  lingyangCharacter.chains = 6;
+  const lingyangDerived = deriveMechanismFlow(lingyangSnapshot).snapshot;
+  const lingyangReport = settle(lingyangDerived);
+  const lingyangRule = 'character.1104.chain6.basic';
+  for (const id of ['cast', 'not-basic', 'basic2']) {
+    assert.deepEqual(entryEffects(lingyangReport, `round-1::cycle-${id}`, lingyangRule), [], id);
+  }
+  assert.deepEqual(
+    entryEffects(lingyangReport, 'round-1::cycle-basic1', lingyangRule).map(effect => [effect.kind, effect.value]),
+    [['damageBonus', 100]],
+  );
+  assert.deepEqual(
+    entryEffects(lingyangReport, 'round-1::cycle-basic3', lingyangRule).map(effect => [effect.kind, effect.value]),
+    [['damageBonus', 100]],
+  );
+
+  const lingyangNoModeInput: CreatePlanInput = {
+    id: 'flow-lingyang-no-mode',
+    characters: [1105, 1104, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'cast', ownerId: 1104, move: '飞身式·翻山越涧伤害', step: 'cast' },
+          { id: 'basic1', ownerId: 1104, damageId: '1104001001', hits: 1, step: 'basic1' },
+        ],
+      },
+    },
+  };
+  const noMode = service.create(role, lingyangNoModeInput);
+  assert.equal(noMode.ok, true);
+  if (noMode.ok) {
+    const noModeRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-lingyang-no-mode');
+    assert.ok(noModeRecord);
+    if (noModeRecord) {
+      const noModeSnapshot = structuredClone(noModeRecord.baseline);
+      const noModeCharacter = noModeSnapshot.characters.find(item => item.id === 1104);
+      assert.ok(noModeCharacter);
+      if (noModeCharacter) {
+        noModeCharacter.chains = 6;
+        const derived = deriveMechanismFlow(noModeSnapshot);
+        assert.equal(
+          derived.snapshot.mechanisms?.instances.some(
+            item => item.definitionId === lingyangRule && item.enabled !== false,
+          ),
+          false,
+        );
+        assert.equal(
+          derived.snapshot.plan?.assumptions.some(item => item.text.includes('自动推定：凌阳在行狮状态下')),
+          false,
+        );
+        assert.ok(
+          derived.snapshot.plan?.assumptions.some(
+            item => item.id.includes(lingyangRule) && item.text.includes('缺少模态声明') && item.text.includes('行狮'),
+          ),
+        );
+        const noModeReport = settle(derived.snapshot);
+        assert.deepEqual(entryEffects(noModeReport, 'round-1::cycle-basic1', lingyangRule), []);
+      }
+    }
+  }
+});
+
+test('13.2 ordered flow works across repeated template rounds and resets at round boundaries', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-rounds-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('rounds');
+  const repeated = service.create(role, {
+    id: 'flow-repeated',
+    characters: [1211, 1413, 1209],
+    rotation: { cycle: { durationSeconds: 30, repeat: 2, hits: mainFlowHits() } },
+  });
+  assert.equal(repeated.ok, true, repeated.ok ? '' : JSON.stringify(repeated.issues));
+  if (!repeated.ok) return;
+  const record = readRecord(combatDirectory(home), role.roleKey, 'flow-repeated');
+  assert.ok(record);
+  if (!record) return;
+  const report = settle(record.baseline);
+  const daniya = 'daniya.outro.all-damage';
+  for (const round of ['round-1', 'round-2']) {
+    assert.deepEqual(
+      entryEffects(report, `${round}::cycle-hit1`, daniya).map(effect => effect.value),
+      [15],
+      round,
+    );
+    assert.deepEqual(
+      entryEffects(report, `${round}::cycle-hit2`, daniya).map(effect => effect.value),
+      [40],
+      round,
+    );
+    assert.deepEqual(entryEffects(report, `${round}::cycle-hit3`, daniya), []);
+  }
+  const restored = deserializeSnapshot(serializeSnapshot(record.baseline));
+  assert.equal(restored.ok, true);
+  if (restored.ok) assert.deepEqual(settle(restored.snapshot).totals, report.totals);
+
+  const openerOnly = service.create(role, {
+    id: 'flow-opener-only',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      opener: {
+        durationSeconds: 30,
+        hits: [
+          { id: 'daniya-outro', ownerId: 1211, action: 'outro', mode: '共鸣模态·集谐', step: 'outro' },
+          { id: 'qingxiao-intro', ownerId: 1413, action: 'intro', step: 'intro' },
+          { id: 'open-hit', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'open-hit' },
+        ],
+      },
+      cycle: {
+        durationSeconds: 20,
+        repeat: 2,
+        hits: [{ id: 'cycle-hit', ownerId: 1413, move: '普攻·弦剑第二段伤害', step: 'cycle-hit' }],
+      },
+    },
+  });
+  assert.equal(openerOnly.ok, true, openerOnly.ok ? '' : JSON.stringify(openerOnly.issues));
+  if (openerOnly.ok) {
+    const openerRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-opener-only');
+    assert.ok(openerRecord);
+    if (openerRecord) {
+      const openerReport = settle(openerRecord.baseline);
+      assert.deepEqual(
+        entryEffects(openerReport, 'round-1::open-open-hit', daniya).map(effect => effect.value),
+        [15],
+      );
+      assert.deepEqual(entryEffects(openerReport, 'round-2::cycle-hit', daniya), []);
+      assert.deepEqual(entryEffects(openerReport, 'round-3::cycle-hit', daniya), []);
+    }
+  }
+});
+
+test('13.2 explicit removals, disabling and equipment trials keep derived rules from leaking or duplicating', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-reconcile-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('reconcile');
+  const input: CreatePlanInput = {
+    id: 'flow-reconcile',
+    characters: [1211, 1413, 1209],
+    rotation: { cycle: { durationSeconds: 30, repeat: 1, hits: mainFlowHits() } },
+  };
+  const created = service.create(role, input);
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const createdCalc = service.calculate(role, 'flow-reconcile');
+  assert.equal(createdCalc.ok, true);
+  const original = createdCalc.ok ? createdCalc.value.expected : 0;
+
+  const removed = service.batch(role, 'flow-reconcile', 1, [
+    { op: 'remove-mechanism', instanceId: 'sonata.34.piece5:1413' },
+  ]);
+  assert.equal(removed.ok, true);
+  if (!removed.ok) return;
+  assert.ok(removed.value.expected < original);
+  const afterRemove = service.batch(role, 'flow-reconcile', removed.value.revision, [
+    { op: 'set-timing', windowSeconds: 45, windowSource: 'stated' },
+  ]);
+  assert.equal(afterRemove.ok, true);
+  const readAfterRemove = service.read(role, 'flow-reconcile');
+  assert.equal(readAfterRemove.ok, true);
+  if (readAfterRemove.ok) {
+    assert.equal(
+      readAfterRemove.value.mechanisms.some(item => item.id === 'sonata.34.piece5:1413'),
+      false,
+      'removed derived rule must not be resurrected by a later edit',
+    );
+  }
+  const removedRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-reconcile');
+  assert.ok(removedRecord);
+  if (removedRecord) {
+    assert.ok(removedRecord.baseline.mechanisms?.suppressions?.some(item => item.definitionId === 'sonata.34.piece5'));
+    const report = settle(removedRecord.baseline);
+    assert.deepEqual(entryEffects(report, 'round-1::cycle-hit2', 'sonata.34.piece5'), []);
+    assert.ok(entryEffects(report, 'round-1::cycle-hit2', 'echo.6000221.offset').length > 0);
+  }
+
+  let revision = afterRemove.ok ? afterRemove.value.revision : 2;
+  const disabled = service.batch(role, 'flow-reconcile', revision, [
+    { op: 'set-enabled', instanceId: 'daniya.outro.all-damage:1211', enabled: false },
+  ]);
+  assert.equal(disabled.ok, true);
+  if (disabled.ok) revision = disabled.value.revision;
+  const afterDisableRead = service.read(role, 'flow-reconcile');
+  assert.equal(afterDisableRead.ok, true);
+  if (afterDisableRead.ok) {
+    assert.equal(
+      afterDisableRead.value.mechanisms.find(item => item.id === 'daniya.outro.all-damage:1211')?.enabled,
+      false,
+    );
+  }
+  const disableRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-reconcile');
+  assert.ok(disableRecord);
+  if (disableRecord) {
+    const report = settle(disableRecord.baseline);
+    assert.deepEqual(entryEffects(report, 'round-1::cycle-hit1', 'daniya.outro.all-damage'), []);
+    assert.deepEqual(entryEffects(report, 'round-1::cycle-hit2', 'daniya.outro.all-damage'), []);
+  }
+  const unrelatedEdit = service.batch(role, 'flow-reconcile', revision, [
+    { op: 'set-timing', windowSeconds: 60, windowSource: 'stated' },
+  ]);
+  assert.equal(unrelatedEdit.ok, true);
+  if (unrelatedEdit.ok) revision = unrelatedEdit.value.revision;
+  const stillDisabled = service.read(role, 'flow-reconcile');
+  assert.equal(
+    stillDisabled.ok &&
+      stillDisabled.value.mechanisms.find(item => item.id === 'daniya.outro.all-damage:1211')?.enabled,
+    false,
+  );
+  const reenabled = service.batch(role, 'flow-reconcile', revision, [
+    { op: 'set-enabled', instanceId: 'daniya.outro.all-damage:1211', enabled: true },
+  ]);
+  assert.equal(reenabled.ok, true);
+  const reenabledRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-reconcile');
+  assert.ok(reenabledRecord);
+  if (reenabledRecord) {
+    const report = settle(reenabledRecord.baseline);
+    assert.deepEqual(
+      entryEffects(report, 'round-1::cycle-hit1', 'daniya.outro.all-damage').map(effect => effect.value),
+      [15],
+    );
+    assert.deepEqual(
+      entryEffects(report, 'round-1::cycle-hit2', 'daniya.outro.all-damage').map(effect => effect.value),
+      [40],
+    );
+  }
+
+  // Equipment trial uses the derived snapshot for the temporary loadout and never writes the plan.
+  const createdEquip = service.create(role, {
+    ...input,
+    id: 'flow-equip-trial',
+    rotation: { cycle: { durationSeconds: 30, repeat: 1, hits: mainFlowHits() } },
+  });
+  assert.equal(createdEquip.ok, true);
+  if (!createdEquip.ok) return;
+  const beforeTrial = service.calculate(role, 'flow-equip-trial');
+  assert.equal(beforeTrial.ok, true);
+  const trial = service.trial(role, 'flow-equip-trial', { character: 1413, echoes: [] });
+  assert.equal(trial.ok, true);
+  if (trial.ok) {
+    assert.ok(trial.value.comparison.alternative.expected < trial.value.comparison.baseline.expected);
+  }
+  const afterTrial = service.calculate(role, 'flow-equip-trial');
+  assert.equal(
+    afterTrial.ok && beforeTrial.ok && afterTrial.value.expected,
+    beforeTrial.ok ? beforeTrial.value.expected : 0,
+  );
+  const savedEquip = readRecord(combatDirectory(home), role.roleKey, 'flow-equip-trial');
+  assert.ok(savedEquip);
+  if (savedEquip) {
+    const ids = savedEquip.baseline.mechanisms?.instances.map(item => item.definitionId) ?? [];
+    assert.ok(ids.includes('sonata.34.piece5'));
+    assert.ok(ids.includes('echo.6000221.offset'));
+  }
+});
+
+test('13.1 wuwa_combat validate/create and moves expose the compact action contract', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-tool-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const roleSession = { id: 'flow-server/role', serverId: 'flow-server', roleId: 'role', roleName: '玩家' };
+  const grant: Grant = {
+    token: 'secret',
+    deviceId: 'flow-device',
+    roles: [roleSession],
+    selected: roleSession.id,
+    account: { id: 'flow-agent' },
+  };
+  const credentials = {
+    async readRecord() {
+      return { kind: 'grant' as const, payload: grant };
+    },
+    async modifyRecord() {
+      throw new Error('unexpected write');
+    },
+    async deleteRecord() {
+      throw new Error('unexpected delete');
+    },
+  };
+  const tool = combatTool(credentials, text, { home, nanoka: flowNanoka });
+  const signal = { signal: new AbortController().signal };
+  const rotation = { cycle: { durationSeconds: 30, repeat: 1, hits: mainFlowHits() } };
+  const validated = await tool.execute(
+    {
+      action: 'validate',
+      planId: 'flow-tool',
+      characters: [1211, 1413, 1209],
+      personalIds: [],
+      rotation,
+    },
+    signal,
+  );
+  assert.equal(validated.ok, true, JSON.stringify(validated).slice(0, 800));
+  const preview = validated.plan as { mechanisms?: { id: string; origin?: string; condition: { status: string } }[] };
+  assert.deepEqual(preview.mechanisms?.map(item => item.id).sort(), [
+    'daniya.outro.all-damage:1211',
+    'echo.6000221.offset:1413',
+    'sonata.34.piece5:1413',
+    'weapon.21020106.offset-stack-bonus:1413',
+  ]);
+  assert.ok(preview.mechanisms?.every(item => item.origin === 'derived' && item.condition.status === 'assumed'));
+  assert.ok((validated.notices as string[]).some(item => item.includes('自动推定')));
+  const listedBefore = await tool.execute({ action: 'list' }, signal);
+  assert.equal((listedBefore.plans as unknown[]).length, 0);
+
+  const created = await tool.execute(
+    {
+      action: 'create',
+      planId: 'flow-tool',
+      characters: [1211, 1413, 1209],
+      personalIds: [],
+      rotation,
+    },
+    signal,
+  );
+  assert.equal(created.ok, true, JSON.stringify(created).slice(0, 800));
+  const createdPlan = created.plan as { mechanisms?: { origin?: string }[] };
+  assert.ok(createdPlan.mechanisms?.every(item => item.origin === 'derived'));
+  const calculated = await tool.execute({ action: 'calculate', planId: 'flow-tool' }, signal);
+  assert.equal(calculated.ok, true, JSON.stringify(calculated).slice(0, 600));
+  assert.ok((calculated.summary as { expected: number }).expected > 0);
+
+  const moves = await tool.execute({ action: 'moves', query: { character: 1104 } }, signal);
+  assert.equal(moves.ok, true, JSON.stringify(moves).slice(0, 600));
+  const detail = moves.detail as { actions?: { type: string; action?: string; damageRows: number }[] };
+  assert.ok(detail.actions?.some(item => item.type === '变奏技能' && item.action === 'intro'));
+  assert.ok(detail.actions?.some(item => item.type === '共鸣回路' && item.damageRows > 0));
+});
+
+test('13.1 one multi-segment move entry triggers its rule once while repeated entries stay separate', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-multiseg-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const base = CHAIN_FLOW_FIXTURE.Zhezhi as {
+    data: {
+      skill_trees: Record<
+        string,
+        { skill: { level?: Record<string, unknown>; damage?: Record<string, { rate_lv?: number[] }> } }
+      >;
+    };
+  };
+  const detail = structuredClone(base.data);
+  const node2 = detail.skill_trees['2'];
+  const curve = node2?.skill.damage?.['110510101']?.rate_lv;
+  assert.ok(node2 && curve);
+  if (!node2 || !curve) return;
+  node2.skill.level = {
+    ...(node2.skill.level ?? {}),
+    '9': {
+      name: '多段测试伤害',
+      param: [curve.map(value => `${(value / 100).toFixed(2)}%+${(value / 100).toFixed(2)}%`)],
+    },
+  };
+  const lookup: NanokaLookup = {
+    ...flowNanoka,
+    character(id) {
+      if (id === 1105) return { ...CHAIN_FLOW_FIXTURE.Zhezhi, data: detail };
+      return flowNanoka.character(id);
+    },
+  };
+  const service = createCombatService({ home, nanoka: lookup });
+  const role = flowRole('multiseg');
+  const created = service.create(role, {
+    id: 'flow-multi',
+    characters: [1105, 1104, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [{ id: 'multi', ownerId: 1105, move: 'move:1105:2:9', step: 'multi' }],
+      },
+    },
+  });
+  assert.equal(created.ok, true, created.ok ? '' : JSON.stringify(created.issues));
+  if (!created.ok) return;
+  const record = readRecord(combatDirectory(home), role.roleKey, 'flow-multi');
+  assert.ok(record);
+  if (!record) return;
+  const snapshot = structuredClone(record.baseline);
+  const zhezhi = snapshot.characters.find(item => item.id === 1105);
+  assert.ok(zhezhi);
+  if (!zhezhi) return;
+  zhezhi.chains = 3;
+  const report = settle(deriveMechanismFlow(snapshot).snapshot);
+  const values = report.entries
+    .filter(entry => entry.entryId.startsWith('round-1::cycle-multi-s'))
+    .map(entry =>
+      entry.effects.filter(effect => applied(effect, 'character.1105.chain3.atkPct')).map(effect => effect.value),
+    );
+  assert.deepEqual(values, [[15], [15]], 'one entry with two segments is one cast, not two stacks');
+});
+
+test('13.1 same-step hit/apply ordering and mixed manual hits stay ordered without loss or duplication', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-order-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('order');
+  const created = service.create(role, {
+    id: 'flow-same-step',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'outro', ownerId: 1211, action: 'outro', mode: '共鸣模态·集谐', step: 'outro' },
+          { id: 'intro', ownerId: 1413, action: 'intro', step: 'intro' },
+          { id: 'hit1', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'middle' },
+          {
+            id: 'raw',
+            ownerId: 1413,
+            multiplierPercent: 100,
+            element: 4,
+            damageType: 4,
+            hits: 1,
+            step: 'middle',
+          },
+          {
+            id: 'offset',
+            ownerId: 1413,
+            action: 'apply',
+            effect: '集谐·偏移',
+            basis: '清宵在中间步骤附加集谐·偏移',
+            step: 'middle',
+          },
+          { id: 'hit2', ownerId: 1413, move: '普攻·弦剑第二段伤害', step: 'middle' },
+          { id: 'moning', ownerId: 1209, action: 'intro', step: 'moning' },
+          { id: 'reintro', ownerId: 1413, action: 'intro', step: 'reintro' },
+          { id: 'hit3', ownerId: 1413, move: '普攻·弦剑第三段伤害', step: 'hit3' },
+        ],
+      },
+    },
+  });
+  assert.equal(created.ok, true, created.ok ? '' : JSON.stringify(created.issues));
+  if (!created.ok) return;
+  const record = readRecord(combatDirectory(home), role.roleKey, 'flow-same-step');
+  assert.ok(record);
+  if (!record) return;
+  const report = settle(record.baseline);
+  const daniya = 'daniya.outro.all-damage';
+  const values = (entryId: string) => entryEffects(report, entryId, daniya).map(effect => effect.value);
+  assert.deepEqual(values('round-1::cycle-hit1'), [15]);
+  assert.deepEqual(values('round-1::cycle-raw'), [15]);
+  assert.deepEqual(values('round-1::cycle-hit2'), [40]);
+  assert.deepEqual(values('round-1::cycle-hit3'), []);
+  assert.equal(entryEffects(report, 'round-1::cycle-raw', 'sonata.34.piece5').length, 0);
+  for (const id of ['hit1', 'raw', 'hit2', 'hit3']) {
+    assert.equal(report.entries.filter(entry => entry.entryId === `round-1::cycle-${id}`).length, 1, id);
+  }
+  assert.equal(report.entries.length, 4, 'no duplicated or lost hits in the mixed step');
+});
+
+test('13.1 two casts sharing one step stay separate while one multi-segment cast triggers once', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-same-step-casts-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('same-step-casts');
+  const created = service.create(role, {
+    id: 'flow-two-casts',
+    characters: [1105, 1104, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'c1', ownerId: 1105, move: '短按技能伤害', step: 'casts' },
+          { id: 'c2', ownerId: 1105, move: '短按技能伤害', step: 'casts' },
+        ],
+      },
+    },
+  });
+  assert.equal(created.ok, true, created.ok ? '' : JSON.stringify(created.issues));
+  if (!created.ok) return;
+  const record = readRecord(combatDirectory(home), role.roleKey, 'flow-two-casts');
+  assert.ok(record);
+  if (!record) return;
+  const snapshot = structuredClone(record.baseline);
+  const zhezhi = snapshot.characters.find(item => item.id === 1105);
+  assert.ok(zhezhi);
+  if (!zhezhi) return;
+  zhezhi.chains = 3;
+  const report = settle(deriveMechanismFlow(snapshot).snapshot);
+  const values = (id: string) =>
+    entryEffects(report, `round-1::cycle-${id}`, 'character.1105.chain3.atkPct').map(effect => effect.value);
+  assert.deepEqual(values('c1'), [15]);
+  assert.deepEqual(values('c2'), [30]);
+});
+
+test('13.1 repeated same mode keeps coverage while a real mode change expires it', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-mode-repeat-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('mode-repeat');
+  const created = service.create(role, {
+    id: 'flow-mode-repeat',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'outro', ownerId: 1211, action: 'outro', mode: '集谐', step: 'outro' },
+          { id: 'intro', ownerId: 1413, action: 'intro', step: 'intro' },
+          { id: 'hit1', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'hit1' },
+          { id: 'same-mode', ownerId: 1211, action: 'mode', mode: '共鸣模态·集谐', step: 'same-mode' },
+          { id: 'hit2', ownerId: 1413, move: '普攻·弦剑第二段伤害', step: 'hit2' },
+          { id: 'real-change', ownerId: 1211, action: 'mode', mode: '共鸣模态·聚爆', step: 'real-change' },
+          { id: 'hit3', ownerId: 1413, move: '普攻·弦剑第三段伤害', step: 'hit3' },
+        ],
+      },
+    },
+  });
+  assert.equal(created.ok, true, created.ok ? '' : JSON.stringify(created.issues));
+  if (!created.ok) return;
+  const record = readRecord(combatDirectory(home), role.roleKey, 'flow-mode-repeat');
+  assert.ok(record);
+  if (!record) return;
+  const report = settle(record.baseline);
+  const daniya = 'daniya.outro.all-damage';
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit1', daniya).map(effect => effect.value),
+    [15],
+  );
+  assert.deepEqual(
+    entryEffects(report, 'round-1::cycle-hit2', daniya).map(effect => effect.value),
+    [15],
+  );
+  assert.deepEqual(entryEffects(report, 'round-1::cycle-hit3', daniya), []);
+
+  const previousMode = service.create(role, {
+    id: 'flow-mode-before-outro',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'declare', ownerId: 1211, action: 'mode', mode: '共鸣模态·集谐', step: 'declare' },
+          { id: 'outro', ownerId: 1211, action: 'outro', step: 'outro' },
+          { id: 'intro', ownerId: 1413, action: 'intro', step: 'intro' },
+          { id: 'hit', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'hit' },
+        ],
+      },
+    },
+  });
+  assert.equal(previousMode.ok, true, previousMode.ok ? '' : JSON.stringify(previousMode.issues));
+  if (previousMode.ok) {
+    const previousRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-mode-before-outro');
+    assert.ok(previousRecord);
+    if (previousRecord) {
+      const report = settle(previousRecord.baseline);
+      assert.deepEqual(
+        entryEffects(report, 'round-1::cycle-hit', daniya).map(effect => effect.value),
+        [15],
+      );
+      assert.ok(
+        previousRecord.baseline.mechanisms?.instances.some(
+          item => item.definitionId === daniya && item.origin === 'derived' && item.enabled !== false,
+        ),
+      );
+    }
+  }
+});
+
+test('13.1 explicit manual steps and stale traces neither trigger nor crash, and invalid actions are structured errors', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-stale-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('stale');
+  const input: CreatePlanInput = {
+    id: 'flow-stale',
+    characters: [1211, 1413, 1209],
+    rotation: { cycle: { durationSeconds: 30, repeat: 1, hits: mainFlowHits() } },
+  };
+  const created = service.create(role, input);
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const daniya = 'daniya.outro.all-damage';
+
+  // Replacing the round with a fresh hand-written step must drop derived instances and stale events.
+  const manualHit: PlanHit = {
+    id: 'manual',
+    ownerId: 1413,
+    skill: { type: '常态攻击', name: '化弦为剑' },
+    formula: 'direct',
+    element: 4,
+    damageType: 0,
+    baseStat: 'atk',
+    multiplier: { kind: 'manual', percent: 100 },
+    hits: 1,
+    canCrit: false,
+    source: { kind: 'manual', note: 'manual replacement test' },
+  };
+  const replaced = service.batch(role, 'flow-stale', 1, [
+    {
+      op: 'round',
+      roundId: 'round-1',
+      steps: [{ id: 'manual', kind: 'combo', hits: [manualHit] }],
+    },
+  ]);
+  assert.equal(replaced.ok, true, replaced.ok ? '' : JSON.stringify(replaced.issues));
+  if (replaced.ok) {
+    const replacedRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-stale');
+    assert.ok(replacedRecord);
+    if (replacedRecord) {
+      const derivedIds = replacedRecord.baseline.mechanisms?.instances.filter(item => item.origin === 'derived') ?? [];
+      assert.deepEqual(derivedIds, []);
+      const report = settle(replacedRecord.baseline);
+      assert.equal(report.entries.length, 1);
+      assert.deepEqual(entryEffects(report, 'round-1::manual', daniya), []);
+    }
+  }
+
+  // An invalid action in an edited step is rejected with a located error, not swallowed by fallback.
+  const invalid = service.batch(role, 'flow-stale', replaced.ok ? replaced.value.revision : 2, [
+    {
+      op: 'set-step-state',
+      roundId: 'round-1',
+      stepId: 'manual',
+      state: {
+        actions: [{ id: 'bad', action: 'bogus', characterId: 1413 }],
+      } as never,
+    },
+  ]);
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) {
+    assert.equal(invalid.code, 'invalid');
+    assert.ok(
+      invalid.issues.some(item => item.path.includes('.actions[0].action')),
+      JSON.stringify(invalid.issues),
+    );
+  }
+  const still = service.read(role, 'flow-stale');
+  assert.equal(still.ok, true);
+  if (still.ok && replaced.ok) assert.equal(still.value.revision, replaced.value.revision);
+
+  // A stale trace hitIds override is skipped by evaluation; remaining hits settle without its trigger.
+  const staleInput: CreatePlanInput = {
+    ...input,
+    id: 'flow-stale-trace',
+  };
+  const second = service.create(role, staleInput);
+  assert.equal(second.ok, true);
+  if (!second.ok) return;
+  const stale = service.batch(role, 'flow-stale-trace', 1, [
+    {
+      op: 'set-step-state',
+      roundId: 'round-1',
+      stepId: 'cycle-cast-4',
+      state: {
+        actions: [
+          {
+            id: 'stale',
+            action: 'apply',
+            characterId: 1413,
+            effect: '集谐·偏移',
+            basis: '已过期来源',
+            hitIds: ['removed-hit'],
+          },
+        ],
+      } as never,
+    },
+  ]);
+  assert.equal(stale.ok, true, stale.ok ? '' : JSON.stringify(stale.issues));
+  if (stale.ok) {
+    const staleRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-stale-trace');
+    assert.ok(staleRecord);
+    if (staleRecord) {
+      const report = settle(staleRecord.baseline);
+      assert.deepEqual(
+        entryEffects(report, 'round-1::cycle-hit1', daniya).map(effect => effect.value),
+        [15],
+      );
+      assert.deepEqual(
+        entryEffects(report, 'round-1::cycle-hit2', daniya).map(effect => effect.value),
+        [15],
+      );
+      assert.deepEqual(entryEffects(report, 'round-1::cycle-hit2', 'sonata.34.piece5'), []);
+    }
+  }
+});
+
+test('13.1 compact entry ids are unique per part, including actions and expanded segments, and step actions reject duplicates', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-ids-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('ids');
+
+  const duplicateHitAction = service.validate(role, {
+    id: 'dup-hit-action',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'first', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'same' },
+          {
+            id: 'first',
+            ownerId: 1413,
+            action: 'apply',
+            effect: '集谐·偏移',
+            basis: '同名动作与命中冲突',
+            step: 'same',
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(duplicateHitAction.ok, false);
+  if (!duplicateHitAction.ok) {
+    assert.ok(
+      duplicateHitAction.issues.some(item => item.code === 'duplicate-id' && item.path.includes('hits.first.id')),
+      JSON.stringify(duplicateHitAction.issues),
+    );
+  }
+  const duplicateAction = service.create(role, {
+    id: 'dup-action',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'same', ownerId: 1211, action: 'mode', mode: '共鸣模态·集谐', step: 's' },
+          { id: 'same', ownerId: 1211, action: 'mode', mode: '共鸣模态·聚爆', step: 's' },
+        ],
+      },
+    },
+  });
+  assert.equal(duplicateAction.ok, false);
+  if (!duplicateAction.ok) {
+    assert.ok(
+      duplicateAction.issues.some(item => item.code === 'duplicate-id' && item.path.includes('hits.same.id')),
+      JSON.stringify(duplicateAction.issues),
+    );
+  }
+
+  const expandedConflict = service.validate(role, {
+    id: 'dup-expanded',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'first', ownerId: 1413, move: '普攻·弦剑第四段伤害', step: 'a' },
+          {
+            id: 'first-s1',
+            ownerId: 1413,
+            action: 'apply',
+            effect: '集谐·偏移',
+            basis: '展开段与动作同名冲突',
+            step: 'b',
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(expandedConflict.ok, false);
+  if (!expandedConflict.ok) {
+    assert.ok(
+      expandedConflict.issues.some(
+        item =>
+          item.code === 'duplicate-id' && item.path.includes('hits.first-s1.id') && item.detail.includes('expanded'),
+      ),
+      JSON.stringify(expandedConflict.issues),
+    );
+  }
+
+  const expandedDamageConflict = service.validate(role, {
+    id: 'dup-expanded-damage',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'first', ownerId: 1413, move: '普攻·弦剑第四段伤害', step: 'a' },
+          { id: 'first-s2', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'b' },
+        ],
+      },
+    },
+  });
+  assert.equal(expandedDamageConflict.ok, false);
+  if (!expandedDamageConflict.ok) {
+    assert.ok(
+      expandedDamageConflict.issues.some(
+        item => item.code === 'duplicate-id' && item.path.includes('hits.first-s2.id'),
+      ),
+      JSON.stringify(expandedDamageConflict.issues),
+    );
+  }
+
+  const acrossParts = service.create(role, {
+    id: 'reuse-across-parts',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      opener: {
+        durationSeconds: 30,
+        hits: [
+          { id: 'same', ownerId: 1211, action: 'outro', mode: '共鸣模态·集谐', step: 'outro' },
+          { id: 'intro', ownerId: 1413, action: 'intro', step: 'intro' },
+        ],
+      },
+      cycle: {
+        durationSeconds: 20,
+        repeat: 2,
+        hits: [{ id: 'same', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'same-hit' }],
+      },
+    },
+  });
+  assert.equal(acrossParts.ok, true, acrossParts.ok ? '' : JSON.stringify(acrossParts.issues));
+  if (acrossParts.ok) {
+    const record = readRecord(combatDirectory(home), role.roleKey, 'reuse-across-parts');
+    assert.ok(record);
+    if (record) {
+      const report = settle(record.baseline);
+      assert.ok(report.entries.some(entry => entry.entryId === 'round-2::cycle-same'));
+      assert.ok(report.entries.some(entry => entry.entryId === 'round-3::cycle-same'));
+    }
+  }
+
+  const created = service.create(role, {
+    id: 'manual-action-dup',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [{ id: 'hit', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'hit' }],
+      },
+    },
+  });
+  assert.equal(created.ok, true);
+  if (!created.ok) return;
+  const duplicateActions = service.batch(role, 'manual-action-dup', 1, [
+    {
+      op: 'set-step-state',
+      roundId: 'round-1',
+      stepId: 'cycle-cast',
+      state: {
+        actions: [
+          { id: 'dup', action: 'mode', characterId: 1211, mode: '共鸣模态·集谐' },
+          { id: 'dup', action: 'mode', characterId: 1211, mode: '共鸣模态·聚爆' },
+        ],
+      } as never,
+    },
+  ]);
+  assert.equal(duplicateActions.ok, false);
+  if (!duplicateActions.ok) {
+    assert.equal(duplicateActions.code, 'invalid');
+    assert.ok(
+      duplicateActions.issues.some(item => item.code === 'duplicate-id' && item.path.includes('.actions[1].id')),
+      JSON.stringify(duplicateActions.issues),
+    );
+  }
+  const unchanged = service.read(role, 'manual-action-dup');
+  assert.equal(unchanged.ok && unchanged.value.revision, 1);
+});
+
+test('13.2 Yunlang stacks only on its wearer explicit offset trigger and caps at five without default full stacks', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-flow-yunlang-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const service = createCombatService({ home, nanoka: flowNanoka });
+  const role = flowRole('yunlang');
+  const hits: CompactHit[] = [{ id: 'pre', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'pre' }];
+  for (let index = 1; index <= 6; index++) {
+    hits.push(
+      {
+        id: `apply${index}`,
+        ownerId: 1413,
+        action: 'apply',
+        effect: '集谐·偏移',
+        basis: `清宵第 ${index} 次明确附加集谐·偏移`,
+        step: `apply${index}`,
+      },
+      { id: `hit${index}`, ownerId: 1413, move: '普攻·弦剑第一段伤害', step: `hit${index}` },
+    );
+  }
+  const created = service.create(role, {
+    id: 'flow-yunlang',
+    characters: [1211, 1413, 1209],
+    rotation: { cycle: { durationSeconds: 30, repeat: 1, hits } },
+  });
+  assert.equal(created.ok, true, created.ok ? '' : JSON.stringify(created.issues));
+  if (!created.ok) return;
+  const record = readRecord(combatDirectory(home), role.roleKey, 'flow-yunlang');
+  assert.ok(record);
+  if (!record) return;
+  const weaponId = 'weapon.21020106.offset-stack-bonus';
+  const instance = record.baseline.mechanisms?.instances.find(item => item.definitionId === weaponId);
+  assert.ok(instance, 'the equipped Yunlang must be auto-derived once');
+  assert.equal(instance?.parameters.stacks, 0, 'derived rule starts from zero stacks, not the manual default five');
+  const definition = record.baseline.mechanisms?.definitions.find(item => item.id === weaponId);
+  assert.ok(definition?.assumptions.some(text => text.includes('0.5 秒') && text.includes('理想间隔')));
+  assert.equal(
+    record.baseline.mechanisms?.instances.some(
+      item => item.definitionId === 'weapon.21020106.max-stack-defense-ignore',
+    ),
+    false,
+  );
+  const report = settle(record.baseline);
+  const values = (id: string) =>
+    entryEffects(report, `round-1::cycle-${id}`, weaponId).map(effect => Number(effect.value.toFixed(4)));
+  assert.deepEqual(values('pre'), []);
+  assert.deepEqual(['hit1', 'hit2', 'hit3', 'hit4', 'hit5', 'hit6'].map(values), [
+    [11.2],
+    [22.4],
+    [33.6],
+    [44.8],
+    [56],
+    [56],
+  ]);
+
+  const wrongActor = service.create(role, {
+    id: 'flow-yunlang-wrong-actor',
+    characters: [1211, 1413, 1209],
+    rotation: {
+      cycle: {
+        durationSeconds: 30,
+        repeat: 1,
+        hits: [
+          { id: 'intro', ownerId: 1413, action: 'intro', step: 'intro' },
+          {
+            id: 'apply-other',
+            ownerId: 1209,
+            action: 'apply',
+            effect: '集谐·偏移',
+            basis: '莫宁声明附加集谐·偏移',
+            step: 'apply',
+          },
+          { id: 'hit', ownerId: 1413, move: '普攻·弦剑第一段伤害', step: 'hit' },
+        ],
+      },
+    },
+  });
+  assert.equal(wrongActor.ok, true);
+  if (wrongActor.ok) {
+    assert.equal(
+      wrongActor.value.mechanisms.some(item => item.definitionId === weaponId),
+      false,
+      'another character applying offset must not trigger Qingxiao weapon stacks',
+    );
+  }
+
+  const disabled = service.batch(role, 'flow-yunlang', 1, [
+    { op: 'set-enabled', instanceId: `${weaponId}:1413`, enabled: false },
+  ]);
+  assert.equal(disabled.ok, true);
+  if (disabled.ok) {
+    const disabledRecord = readRecord(combatDirectory(home), role.roleKey, 'flow-yunlang');
+    assert.ok(disabledRecord);
+    if (disabledRecord) {
+      const disabledReport = settle(disabledRecord.baseline);
+      assert.deepEqual(entryEffects(disabledReport, 'round-1::cycle-hit1', weaponId), []);
+    }
+  }
 });

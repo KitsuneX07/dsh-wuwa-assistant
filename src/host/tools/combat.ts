@@ -293,7 +293,7 @@ function run(
       ...(typeof args.lang === 'string' ? { lang: args.lang } : {}),
     });
     if (!result.ok || !compact) return result;
-    const { characterId, characterName, gameData, levelBasis, moves, links, hints, checklist, truncated } =
+    const { characterId, characterName, gameData, levelBasis, moves, links, hints, checklist, actions, truncated } =
       result.value;
     return {
       ...result,
@@ -306,6 +306,7 @@ function run(
         ...(truncated.links ? { linksTruncated: true } : {}),
         ...(truncated.hints ? { hintsTruncated: true } : {}),
         skills: result.value.skills,
+        actions,
         moves: moves.map(({ id, label, nodeKey, status, segments, links: rowLinks }) => ({
           id,
           label,

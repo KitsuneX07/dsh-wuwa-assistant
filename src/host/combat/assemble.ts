@@ -14,6 +14,7 @@ import type {
   RebuildInput,
   WeaponBuildInput,
 } from '../../shared/combat/contracts.ts';
+import type { CompactActionTrace, PlanStepState } from '../../shared/combat/contracts.ts';
 import { BOSS_TUNE_COEFFICIENT, isCoefficientFormula } from '../../shared/combat/contracts.ts';
 import { planAssumptions, standardFourRoundPlan } from '../../shared/combat/plan.ts';
 import type { CompactHit } from '../../shared/combat/service.ts';
@@ -34,6 +35,13 @@ import type { NanokaCharacterDetail, NanokaDamageRecord, NanokaWeaponDetail } fr
 import { buildFromPanel, buildFromRebuild, characterFromBuild, resolveBreakList } from './build.ts';
 import { expandMoveHits, moveSequenceNotices } from './moves.ts';
 import type { NanokaHit, NanokaLookup } from './nanoka-read.ts';
+import {
+  hasCompactActionFields,
+  inferredCompactAction,
+  inspectCompactEntries,
+  isCompactActionOnly,
+  normalizeCompactEffect,
+} from './compact.ts';
 import { createSnapshot } from './snapshot.ts';
 import type { SnapshotDraft, SnapshotResult } from './snapshot.ts';
 import type { SavedRow } from '../snapshot.ts';
@@ -250,17 +258,62 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
         (!Array.isArray(raw) || raw.length > HIT_LIMIT || raw.some(hit => !hit || typeof hit !== 'object')))
     )
       return invalid(`${path}hits`, `expected 1 to ${HIT_LIMIT} input hits per part`);
+    if (raw !== undefined) {
+      const compactIssues = inspectCompactEntries(raw, characters);
+      if (compactIssues.length > 0) {
+        return {
+          result: {
+            ok: false,
+            issues: compactIssues.map(item => ({ ...item, path: path + item.path })),
+          },
+          notices,
+          characterIds: ids,
+          gameData,
+        };
+      }
+    }
     const expansion = raw?.some(hit => hit.move !== undefined)
       ? expandMoveHits(raw, { characters, gameData, nanoka: input.nanoka })
       : undefined;
+    if (expansion?.ok) {
+      const seenExpanded = new Set<string>();
+      const duplicates = new Set<string>();
+      for (const hit of expansion.hits) {
+        if (seenExpanded.has(hit.id)) duplicates.add(hit.id);
+        seenExpanded.add(hit.id);
+      }
+      if (duplicates.size > 0) {
+        return {
+          result: {
+            ok: false,
+            issues: [...duplicates].map(id =>
+              issue(
+                'duplicate-id',
+                `${path}hits.${id}.id`,
+                `id "${id}" conflicts between an expanded move segment and another entry or action in this part`,
+              ),
+            ),
+          },
+          notices,
+          characterIds: ids,
+          gameData,
+        };
+      }
+    }
     const callerHits = expansion?.ok ? expansion.hits : raw;
+    const sourceIndexOf = new Map<string, number>();
+    if (expansion?.ok) {
+      for (const [id, index] of expansion.sourceIndex) sourceIndexOf.set(id, index);
+    } else if (callerHits !== undefined) {
+      for (const [index, hit] of callerHits.entries()) sourceIndexOf.set(hit.id, index);
+    }
     const resolved =
       expansion && !expansion.ok
         ? expansion
         : callerHits?.length
-          ? hitsFromCaller(callerHits, characters, seeds, levels, gameData, notices)
+          ? hitsFromCaller(callerHits, characters, seeds, levels, gameData, notices, sourceIndexOf)
           : allowDraft
-            ? { ok: true as const, hits: [] }
+            ? { ok: true as const, hits: [], sources: [] }
             : missingHits(characters, seeds, notices);
     if (!resolved.ok) {
       return {
@@ -288,9 +341,9 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
         if (!notices.includes(notice)) notices.push(notice);
       }
     }
-    if (!rotation || key === 'opener') parts.opener = cloneSteps('open', resolved.hits, callerHits);
-    if (key === 'cycle') parts.cycle = cloneSteps('cycle', resolved.hits, callerHits);
-    if (!rotation || key === 'finisher') parts.finisher = cloneSteps('end', resolved.hits, callerHits);
+    if (!rotation || key === 'opener') parts.opener = cloneSteps('open', raw ?? [], resolved);
+    if (key === 'cycle') parts.cycle = cloneSteps('cycle', raw ?? [], resolved);
+    if (!rotation || key === 'finisher') parts.finisher = cloneSteps('end', raw ?? [], resolved);
   }
   const level = input.enemyLevel ?? 100;
   const resistance = input.resistance ?? 20;
@@ -759,7 +812,8 @@ function hitsFromCaller(
   levels: Map<number, Character>,
   gameData: GameDataRef,
   notices: string[],
-): { ok: true; hits: PlanHit[] } | { ok: false; issues: CombatIssue[] } {
+  sourceIndexOf?: ReadonlyMap<string, number>,
+): { ok: true; hits: PlanHit[]; sources: number[] } | { ok: false; issues: CombatIssue[] } {
   if (compact.length > EXPANDED_HIT_LIMIT) {
     return {
       ok: false,
@@ -767,8 +821,10 @@ function hitsFromCaller(
     };
   }
   const hits: PlanHit[] = [];
+  const sources: number[] = [];
   const seen = new Set<string>();
-  for (const input of compact) {
+  for (const [inputIndex, input] of compact.entries()) {
+    if (isCompactActionOnly(input)) continue;
     if (input.step !== undefined && (typeof input.step !== 'string' || !input.step.trim()))
       return { ok: false, issues: [issue('invalid-value', `hits.${input.id}.step`, 'expected a step label')] };
     let hit = input;
@@ -858,6 +914,7 @@ function hitsFromCaller(
       if (hit.element !== undefined) planHit.element = hit.element;
       if (hit.damageType !== undefined) planHit.damageType = hit.damageType;
       hits.push(planHit);
+      sources.push(sourceIndexOf?.get(input.id) ?? inputIndex);
       continue;
     }
     const damageType = isCoefficientFormula(hit.formula) ? 0 : hit.damageType;
@@ -894,8 +951,9 @@ function hitsFromCaller(
       canCrit,
       source: { kind: 'manual', note: 'caller-supplied hit', version: gameData.version, lang: gameData.lang },
     });
+    sources.push(sourceIndexOf?.get(input.id) ?? inputIndex);
   }
-  return { ok: true, hits };
+  return { ok: true, hits, sources };
 }
 
 function skillLevelOf(character: Pick<Character, 'skills'> | undefined, type?: string, name?: string): number {
@@ -933,19 +991,66 @@ function entryToHit(entry: {
   };
 }
 
-function cloneSteps(prefix: string, hits: PlanHit[], inputs?: CompactHit[]): PlanStep[] {
-  const steps: PlanStep[] = [];
-  for (const [index, hit] of hits.entries()) {
-    const label = inputs?.[index]?.step;
-    let step = steps.at(-1);
-    if (!step || step.label !== label) {
-      step = { id: steps.length ? `${prefix}-cast-${steps.length + 1}` : `${prefix}-cast`, kind: 'combo', hits: [] };
-      if (label !== undefined) step.label = label;
-      steps.push(step);
-    }
-    step.hits.push({ ...hit, id: `${prefix}-${hit.id}` });
+function cloneSteps(prefix: string, raw: CompactHit[], resolved: { hits: PlanHit[]; sources: number[] }): PlanStep[] {
+  const hitsBySource = new Map<number, PlanHit[]>();
+  for (const [index, hit] of resolved.hits.entries()) {
+    const source = resolved.sources[index] ?? index;
+    const list = hitsBySource.get(source) ?? [];
+    list.push(hit);
+    hitsBySource.set(source, list);
   }
-  return steps;
+  interface Group {
+    label?: string;
+    hits: PlanHit[];
+    traces: CompactActionTrace[];
+  }
+  const groups: Group[] = [];
+  for (const [source, input] of raw.entries()) {
+    const structured = hasCompactActionFields(input);
+    const label = input.step;
+    const current = groups.at(-1);
+    const canJoin =
+      current !== undefined &&
+      (label !== undefined ? current.label === label : current.label === undefined && !structured);
+    const group: Group = canJoin
+      ? (current as Group)
+      : label === undefined
+        ? { hits: [], traces: [] }
+        : { label, hits: [], traces: [] };
+    if (!canJoin) groups.push(group);
+    const localHits = (hitsBySource.get(source) ?? []).map(hit => ({ ...hit, id: `${prefix}-${hit.id}` }));
+    group.hits.push(...localHits);
+    if (!structured && localHits.length === 0) continue;
+    const moveRef = localHits[0]?.move;
+    const explicit = inferredCompactAction(input);
+    const action: CompactActionTrace['action'] =
+      explicit ?? ((moveRef?.skill.type ?? localHits[0]?.skill.type) === '变奏技能' ? 'intro' : 'skill');
+    const characterId = localHits[0]?.ownerId ?? input.ownerId;
+    if (characterId === undefined) continue;
+    const skill = moveRef?.skill ?? localHits[0]?.skill;
+    const trace: CompactActionTrace = {
+      id: input.id,
+      action,
+      characterId,
+      ...(input.mode === undefined ? {} : { mode: input.mode.trim() }),
+      ...(input.effect === undefined ? {} : { effect: normalizeCompactEffect(input.effect) }),
+      ...(input.basis === undefined ? {} : { basis: input.basis.trim() }),
+      ...(moveRef === undefined ? {} : { moveId: moveRef.id }),
+      ...(skill === undefined ? {} : { skill: { ...skill } }),
+      ...(localHits.length === 0 ? {} : { hitIds: localHits.map(hit => hit.id) }),
+    };
+    group.traces.push(trace);
+  }
+  return groups.map((group, index) => {
+    const state: PlanStepState = group.traces.length > 0 ? { actions: group.traces } : {};
+    return {
+      id: index === 0 ? `${prefix}-cast` : `${prefix}-cast-${index + 1}`,
+      kind: group.hits.length > 0 ? 'combo' : 'event',
+      ...(group.label === undefined ? {} : { label: group.label }),
+      hits: group.hits,
+      ...(group.traces.length > 0 ? { state } : {}),
+    };
+  });
 }
 
 function defaultEnemy(level: number, resistance: number): EnemyState {

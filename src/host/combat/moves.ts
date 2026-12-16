@@ -107,6 +107,15 @@ export interface MoveCatalogUnreachable {
   relatedProperty: string;
 }
 
+export interface MoveCatalogAction {
+  nodeKey: string;
+  type: string;
+  name?: string;
+  damageRows: number;
+  /** Suggested compact action for a no-damage or entry skill, when the skill type is unambiguous. */
+  action?: 'outro' | 'intro';
+}
+
 export interface MoveCatalog {
   characterId: number;
   characterName?: string;
@@ -115,6 +124,8 @@ export interface MoveCatalog {
   levelBasis: 'frozen' | 'default';
   coverage: MatchedMoveTree['coverage'];
   skills: MatchedMoveTree['nodes'];
+  /** All skill-tree entries including no-damage actions such as outro/intro skills. */
+  actions: MoveCatalogAction[];
   moves: MoveCatalogRow[];
   unreachable: MoveCatalogUnreachable[];
   /** Versioned textual linkage hints resolved against this character's displayed rows. */
@@ -273,6 +284,34 @@ export function moveCatalogView(source: MatchedMoveSource, options: MoveCatalogV
       relatedProperty: entry.relatedProperty,
     });
   }
+  const actionTypes = new Set([
+    '常态攻击',
+    '共鸣技能',
+    '共鸣解放',
+    '固有技能',
+    '变奏技能',
+    '共鸣回路',
+    '延奏技能',
+    '谐度破坏',
+  ]);
+  const actions: MoveCatalogAction[] = matched.nodes
+    .filter(node => actionTypes.has(node.skillType))
+    .map(node => {
+      const damageRows = matched.rows.filter(row => row.kind === 'damage' && row.nodeKey === node.key).length;
+      const action =
+        node.skillType === '延奏技能'
+          ? ('outro' as const)
+          : node.skillType === '变奏技能'
+            ? ('intro' as const)
+            : undefined;
+      return {
+        nodeKey: node.key,
+        type: node.skillType,
+        ...(node.skillName === undefined ? {} : { name: node.skillName }),
+        damageRows,
+        ...(action === undefined ? {} : { action }),
+      };
+    });
   return {
     characterId: matched.characterId,
     ...(matched.characterName === undefined ? {} : { characterName: matched.characterName }),
@@ -284,6 +323,7 @@ export function moveCatalogView(source: MatchedMoveSource, options: MoveCatalogV
     levelBasis: options.levelFor === undefined ? 'default' : 'frozen',
     coverage: matched.coverage,
     skills: matched.nodes.filter(node => moves.some(row => row.nodeKey === node.key)),
+    actions,
     moves,
     unreachable,
     links,
@@ -421,7 +461,13 @@ export interface MoveExpansionContext {
 }
 
 export type MoveExpansion =
-  | { ok: true; hits: CompactHit[]; attribution: Map<string, MoveHitRef>; displayHits: boolean }
+  | {
+      ok: true;
+      hits: CompactHit[];
+      attribution: Map<string, MoveHitRef>;
+      displayHits: boolean;
+      sourceIndex: Map<string, number>;
+    }
   | { ok: false; issues: CombatIssue[] };
 
 const MOVE_OVERRIDE_FIELDS = [
@@ -443,6 +489,7 @@ const MOVE_OVERRIDE_FIELDS = [
 export function expandMoveHits(input: CompactHit[], context: MoveExpansionContext): MoveExpansion {
   const hits: CompactHit[] = [];
   const attribution = new Map<string, MoveHitRef>();
+  const sourceIndex = new Map<string, number>();
   const issues: CombatIssue[] = [];
   let displayHits = false;
   const seen = new Set<string>();
@@ -461,9 +508,10 @@ export function expandMoveHits(input: CompactHit[], context: MoveExpansionContex
     return value;
   };
 
-  for (const raw of input) {
+  for (const [inputIndex, raw] of input.entries()) {
     if (raw.move === undefined) {
       hits.push(raw);
+      sourceIndex.set(raw.id, inputIndex);
       continue;
     }
     const path = `hits.${raw.id}`;
@@ -582,6 +630,7 @@ export function expandMoveHits(input: CompactHit[], context: MoveExpansionContex
         break;
       }
       seen.add(id);
+      sourceIndex.set(id, inputIndex);
       const compact: CompactHit = { id, ownerId: character.id, damageId: picked.value, hits: count.hits };
       if (raw.step !== undefined) compact.step = raw.step;
       if (raw.canCrit !== undefined) compact.canCrit = raw.canCrit;
@@ -609,7 +658,7 @@ export function expandMoveHits(input: CompactHit[], context: MoveExpansionContex
     if (blocked) continue;
     hits.push(...expanded);
   }
-  return issues.length > 0 ? { ok: false, issues } : { ok: true, hits, attribution, displayHits };
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, hits, attribution, displayHits, sourceIndex };
 }
 
 function pickVariant(

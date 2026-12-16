@@ -160,7 +160,10 @@ test('Daniya outro follows ordered events without seconds, upgrades on offset an
         id: 'round-1',
         role: 'opener',
         steps: [
-          eventStep('outro', [{ kind: 'cast', characterId: 1211, trigger: 'daniya:outro' }]),
+          eventStep('outro', [
+            { kind: 'mode-change', characterId: 1211, mode: '共鸣模态·集谐' },
+            { kind: 'cast', characterId: 1211, trigger: 'daniya:outro' },
+          ]),
           eventStep('enter-qingxiao', [{ kind: 'switch', characterId: 1413 }], [hitFor('base-15')]),
           eventStep('offset-hit', [], [hitFor('offset-hit')]),
           eventStep('apply-offset', [{ kind: 'apply', characterId: 1413, effect: '集谐·偏移' }]),
@@ -342,7 +345,7 @@ test('Daniya outro follows ordered events without seconds, upgrades on offset an
   const wrongOwnerSteps = wrongOwnerRound.steps ?? [];
   const wrongOwnerStep = wrongOwnerSteps.find(item => item.id === 'outro');
   if (!wrongOwnerStep) throw new Error('missing Daniya outro step');
-  const wrongOwnerEvent = wrongOwnerStep?.state?.events?.[0];
+  const wrongOwnerEvent = wrongOwnerStep?.state?.events?.find(item => item.kind === 'cast');
   if (wrongOwnerEvent?.kind !== 'cast') throw new Error('missing Daniya outro event');
   wrongOwnerEvent.characterId = 1413;
   const wrongOwnerEnterStep = wrongOwnerSteps[1];

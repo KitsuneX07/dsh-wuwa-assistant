@@ -394,11 +394,18 @@ export interface MechanismTiming {
 }
 
 export type PlanEvent =
-  | { kind: 'switch'; characterId: number }
-  | { kind: 'cast'; characterId: number; trigger: string }
-  | { kind: 'hit'; characterId: number; hitIds: string[]; trigger?: string }
-  | { kind: 'apply'; characterId: number; effect: string }
-  | { kind: 'mode-change'; characterId: number; mode?: string };
+  | { kind: 'switch'; characterId: number; origin?: 'compact' | 'derived'; traceId?: string }
+  | { kind: 'cast'; characterId: number; trigger: string; origin?: 'compact' | 'derived'; traceId?: string }
+  | {
+      kind: 'hit';
+      characterId: number;
+      hitIds: string[];
+      trigger?: string;
+      origin?: 'compact' | 'derived';
+      traceId?: string;
+    }
+  | { kind: 'apply'; characterId: number; effect: string; origin?: 'compact' | 'derived'; traceId?: string }
+  | { kind: 'mode-change'; characterId: number; mode?: string; origin?: 'compact' | 'derived'; traceId?: string };
 
 export interface MechanismEventTransition {
   when: { kind: 'cast'; trigger?: string } | { kind: 'hit'; trigger?: string } | { kind: 'apply'; effect?: string };
@@ -544,11 +551,20 @@ export interface MechanismInstance {
   assumptions: string[];
   /** Trigger/coverage state. Missing on old snapshots, which are replayed as confirmed. */
   condition?: MechanismCondition;
+  /** Auto-derived from ordered compact moves/actions; manual instances omit this field. */
+  origin?: 'derived';
   /** Dependency digest for a player confirmation; it is never refreshed by Agent edits. */
   confirmedDependency?: string;
   confirmedAt?: string;
   review?: MechanismReview;
   notes?: string;
+}
+
+export interface MechanismSuppression {
+  definitionId: string;
+  version?: string;
+  characterId: number;
+  reason?: string;
 }
 
 export interface MechanismPlan {
@@ -557,6 +573,8 @@ export interface MechanismPlan {
   /** Definitions copied into the plan; keyed by id + version at lookup time. */
   definitions: MechanismDefinition[];
   instances: MechanismInstance[];
+  /** Explicit removals that must not be resurrected by later auto-derivation. */
+  suppressions?: MechanismSuppression[];
 }
 
 export interface MechanismRef {
@@ -813,8 +831,24 @@ export interface PlanStepState {
   triggers?: string[];
   /** Ordered, explicit combat events. Damage hits not named here occur after these events. */
   events?: PlanEvent[];
+  /** Compact move/action declarations kept so ordered events can be re-derived after edits. */
+  actions?: CompactActionTrace[];
   /** Explicit notes about state that could not be derived. */
   assumptions?: string[];
+}
+
+/** One authored compact move/action entry, kept for ordered-event derivation and display. */
+export interface CompactActionTrace {
+  id: string;
+  action: 'skill' | 'outro' | 'intro' | 'switch' | 'apply' | 'mode';
+  characterId: number;
+  mode?: string;
+  effect?: string;
+  basis?: string;
+  moveId?: string;
+  skill?: { type: string; name?: string; id?: string };
+  /** Local step hit ids produced by this action (one action can expand to several segments). */
+  hitIds?: string[];
 }
 
 export interface PlanStateCooldown {

@@ -56,6 +56,17 @@ export interface CompactHit {
   damageType?: number;
   baseStat?: 'atk' | 'hp' | 'def';
   formula?: PlanHit['formula'];
+  /**
+   * No-damage/state action in the ordered flow: `outro`, `intro`/`switch`, `apply` or `mode`.
+   * An action-only entry needs `ownerId` and produces no damage hit of its own.
+   */
+  action?: 'outro' | 'intro' | 'switch' | 'apply' | 'mode';
+  /** Declare the owner's resonance mode at this entry (for example `共鸣模态·集谐` or `行狮`). */
+  mode?: string;
+  /** Effect applied by this entry; requires an apply action and an explicit basis. */
+  effect?: string;
+  /** Short evidence/source statement for a declared state action (required for `apply`). */
+  basis?: string;
 }
 
 /** Query contract for the read-only move map of one resonator. */
@@ -164,6 +175,8 @@ export interface PlanMechanismView {
   selectedEntryIds: string[];
   targetCharacterIds?: number[];
   condition: MechanismCondition;
+  /** Present when the Host created this instance from compact ordered moves/actions. */
+  origin?: 'derived';
   /** Effective active state after condition, verification and dependency checks. */
   active: boolean;
   needsReconfirmation: boolean;
@@ -444,6 +457,7 @@ export type PlanEdit =
       parameters?: Record<string, number>;
     }
   | { op: 'remove-mechanism'; instanceId: string }
+  | { op: 'set-enabled'; instanceId: string; enabled: boolean }
   | { op: 'review'; instanceId: string; reviewer: string; accept: boolean; notes?: string }
   | { op: 'set-conditions'; conditions: string[] }
   | { op: 'set-state-model'; state: CombatPlanState | null }

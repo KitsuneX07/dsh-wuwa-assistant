@@ -334,8 +334,11 @@ export function evaluateMechanismEvents(
         return;
       }
       if (event.kind === 'mode-change' && event.characterId === instance.characterId) {
+        const previousMode = ownerMode;
+        const sameMode =
+          previousMode !== undefined && event.mode !== undefined && modeKey(previousMode) === modeKey(event.mode);
         ownerMode = event.mode;
-        if (definition.eventBehavior?.expiresOnOwnerModeChange) {
+        if (definition.eventBehavior?.expiresOnOwnerModeChange && !sameMode) {
           active = undefined;
           pending = undefined;
         }
@@ -372,31 +375,76 @@ export function evaluateMechanismEvents(
       const template = round.templateId === undefined ? undefined : templates.get(round.templateId);
       for (const step of roundSteps(round, template)) {
         const declaredActor = step.state?.characterId;
+        const stepEvents = step.state?.events ?? [];
+        const traces = step.state?.actions ?? [];
+        const hasManualEvents = stepEvents.some(event => event.origin !== 'compact' && event.origin !== 'derived');
+        const traceMode = traces.length > 0 && !hasManualEvents;
+        const stepHitIds = new Set(step.hits.map(hit => hit.id));
+        const staleTraceIds = new Set(
+          traceMode ? traces.filter(trace => trace.hitIds?.some(id => !stepHitIds.has(id))).map(trace => trace.id) : [],
+        );
         for (const eventTrigger of step.state?.triggers ?? []) {
           if (eventTrigger === trigger && declaredActor === instance.characterId) {
             foundTrigger = true;
             startOnDeclaredTrigger(round.id, step.id, eventTrigger, declaredActor);
           }
         }
-        for (const event of step.state?.events ?? []) {
+        for (const event of stepEvents) {
           if (
             (event.kind === 'cast' || event.kind === 'hit') &&
             event.trigger === trigger &&
-            event.characterId === instance.characterId
+            event.characterId === instance.characterId &&
+            !(event.traceId !== undefined && staleTraceIds.has(event.traceId))
           ) {
             foundTrigger = true;
           }
-          processEvent(event, round.id, step.id, step.hits);
+          if (!traceMode) processEvent(event, round.id, step.id, step.hits);
         }
-        const handled = new Set(
-          (step.state?.events ?? []).flatMap(event => (event.kind === 'hit' ? event.hitIds : [])),
-        );
-        for (const entry of outputEntries(
-          step.hits.filter(hit => !handled.has(hit.id)),
-          round.id,
-          entryMap,
-        )) {
-          recordHit(active, entry, round.id, step.id);
+        if (traceMode) {
+          const tracesById = new Map(traces.map(trace => [trace.id, trace]));
+          const eventsByTrace = new Map<string, PlanEvent[]>();
+          const untracedEvents: PlanEvent[] = [];
+          for (const event of stepEvents) {
+            if (event.traceId !== undefined && tracesById.has(event.traceId)) {
+              const list = eventsByTrace.get(event.traceId) ?? [];
+              list.push(event);
+              eventsByTrace.set(event.traceId, list);
+            } else {
+              untracedEvents.push(event);
+            }
+          }
+          for (const event of untracedEvents) processEvent(event, round.id, step.id, step.hits);
+          const processed = new Set<string>();
+          const processHits = (hitIds: readonly string[]): void => {
+            const selected = step.hits.filter(hit => hitIds.includes(hit.id) && !processed.has(hit.id));
+            for (const entry of outputEntries(selected, round.id, entryMap)) {
+              recordHit(active, entry, round.id, step.id);
+            }
+            for (const hit of selected) processed.add(hit.id);
+          };
+          for (const trace of traces) {
+            if (staleTraceIds.has(trace.id)) continue;
+            for (const event of eventsByTrace.get(trace.id) ?? []) {
+              processEvent(event, round.id, step.id, step.hits);
+            }
+            if (trace.hitIds !== undefined && trace.hitIds.length > 0) processHits(trace.hitIds);
+          }
+          for (const entry of outputEntries(
+            step.hits.filter(hit => !processed.has(hit.id)),
+            round.id,
+            entryMap,
+          )) {
+            recordHit(active, entry, round.id, step.id);
+          }
+        } else {
+          const handled = new Set(stepEvents.flatMap(event => (event.kind === 'hit' ? event.hitIds : [])));
+          for (const entry of outputEntries(
+            step.hits.filter(hit => !handled.has(hit.id)),
+            round.id,
+            entryMap,
+          )) {
+            recordHit(active, entry, round.id, step.id);
+          }
         }
         const stepKey = `${round.id}::${step.id}`;
         const maxCoveredSteps = definition.eventBehavior?.maxCoveredSteps;

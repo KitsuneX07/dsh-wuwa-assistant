@@ -304,6 +304,52 @@ function inspectPlanNodes(
           if (event.kind === 'mode-change' && event.mode !== undefined && typeof event.mode !== 'string') {
             bad('mode must be a string', `${eventPath}.mode`, 'invalid-value');
           }
+          if (event.origin !== undefined && event.origin !== 'compact' && event.origin !== 'derived') {
+            bad('event origin must be compact or derived', `${eventPath}.origin`, 'invalid-value');
+          }
+          if (event.traceId !== undefined && (typeof event.traceId !== 'string' || event.traceId.trim() === '')) {
+            bad('event traceId must be a non-empty string', `${eventPath}.traceId`, 'invalid-value');
+          }
+        });
+      }
+    }
+    if (value.actions !== undefined) {
+      if (!Array.isArray(value.actions)) {
+        bad('step actions must be an array', `${at}.actions`, 'invalid-value');
+      } else {
+        const seenActionIds = new Set<string>();
+        value.actions.forEach((action, index) => {
+          const actionPath = `${at}.actions[${index}]`;
+          if (!objectAt(action, actionPath, 'compact action')) return;
+          if (typeof action.id !== 'string' || action.id === '') {
+            bad('compact action id is required', `${actionPath}.id`, 'missing-field');
+          } else if (seenActionIds.has(action.id)) {
+            bad('compact action ids must be unique within one step', `${actionPath}.id`, 'duplicate-id');
+          } else {
+            seenActionIds.add(action.id);
+          }
+          const kinds = ['skill', 'outro', 'intro', 'switch', 'apply', 'mode'];
+          if (typeof action.action !== 'string' || !kinds.includes(action.action)) {
+            bad('unknown compact action kind', `${actionPath}.action`, 'invalid-value');
+          }
+          if (typeof action.characterId !== 'number' || !Number.isInteger(action.characterId)) {
+            bad('compact action needs an integer characterId', `${actionPath}.characterId`, 'invalid-value');
+          }
+          for (const key of ['mode', 'effect', 'basis', 'moveId'] as const) {
+            if (action[key] !== undefined && typeof action[key] !== 'string') {
+              bad(`${key} must be a string`, `${actionPath}.${key}`, 'invalid-value');
+            }
+          }
+          if (action.skill !== undefined) {
+            if (!objectAt(action.skill, `${actionPath}.skill`, 'skill') || typeof action.skill.type !== 'string') {
+              bad('compact action skill needs a string type', `${actionPath}.skill`, 'invalid-value');
+            }
+          }
+          if (action.hitIds !== undefined) {
+            if (!Array.isArray(action.hitIds) || action.hitIds.some(id => typeof id !== 'string')) {
+              bad('compact action hitIds must be a string array', `${actionPath}.hitIds`, 'invalid-value');
+            }
+          }
         });
       }
     }

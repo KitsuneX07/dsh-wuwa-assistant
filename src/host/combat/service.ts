@@ -101,6 +101,7 @@ import { evaluateMechanismTimeline } from '../../shared/combat/timeline.ts';
 import type { MechanismTimelineReport } from '../../shared/combat/timeline.ts';
 import { extractSkillStateProfile, suggestStepStates } from './skill-state.ts';
 import { combatDirectory, isPlanId, readRecord, withRoleLock, writeRecord } from './record-store.ts';
+import { deriveMechanismFlow, recordMechanismSuppression } from './derive.ts';
 import type { CombatRecord } from './record-store.ts';
 import type { SavedRow } from '../snapshot.ts';
 
@@ -479,7 +480,13 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         snapshot = applied.snapshot;
       }
     }
-    return { ok: true, value: snapshot, notices: assembled.notices };
+    const frozen = freeze(snapshot);
+    if (!frozen.ok) return fail('invalid', 'the plan snapshot was rejected', 'snapshot', frozen.issues);
+    return {
+      ok: true,
+      value: frozen.snapshot,
+      notices: [...assembled.notices, ...frozen.notices],
+    };
   }
 
   function previewRecord(role: CombatRole, snapshot: CombatSnapshot, id: string, name: string): CombatRecord {
@@ -1157,6 +1164,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
                 ? {}
                 : { targetCharacterIds: [...instance.targetCharacterIds] }),
               condition: state.condition,
+              ...(instance.origin === 'derived' ? { origin: 'derived' } : {}),
               active: state.active,
               needsReconfirmation: state.needsReconfirmation,
             };
@@ -1612,6 +1620,7 @@ function mechanismViews(snapshot: CombatSnapshot): PlanMechanismView[] {
       selectedEntryIds: instance.selectedEntryIds ?? [],
       ...(instance.targetCharacterIds === undefined ? {} : { targetCharacterIds: [...instance.targetCharacterIds] }),
       condition: state.condition,
+      ...(instance.origin === 'derived' ? { origin: 'derived' as const } : {}),
       active: state.active,
       needsReconfirmation: state.needsReconfirmation,
       changes: state.changes,
@@ -1621,8 +1630,8 @@ function mechanismViews(snapshot: CombatSnapshot): PlanMechanismView[] {
 
 function freeze(
   snapshot: CombatSnapshot,
-): { ok: true; snapshot: CombatSnapshot } | { ok: false; issues: CombatIssue[] } {
-  const created = createSnapshot({
+): { ok: true; snapshot: CombatSnapshot; notices: string[] } | { ok: false; issues: CombatIssue[] } {
+  const preflight = createSnapshot({
     provenance: snapshot.provenance,
     characters: snapshot.characters,
     enemies: snapshot.enemies,
@@ -1631,10 +1640,25 @@ function freeze(
     mechanisms: snapshot.mechanisms,
     plan: snapshot.plan,
   });
+  if (!preflight.ok) return preflight;
+  const preflightErrors = preflight.issues.filter(item => item.severity === 'error');
+  if (preflightErrors.length > 0) return { ok: false, issues: preflightErrors };
+  const result = deriveMechanismFlow(preflight.snapshot);
+  const derived = result.snapshot;
+  const notices = result.notices;
+  const created = createSnapshot({
+    provenance: derived.provenance,
+    characters: derived.characters,
+    enemies: derived.enemies,
+    turns: derived.turns,
+    conditions: derived.conditions,
+    mechanisms: derived.mechanisms,
+    plan: derived.plan,
+  });
   if (!created.ok) return created;
   const errors = created.issues.filter(item => item.severity === 'error');
   if (errors.length > 0) return { ok: false, issues: errors };
-  return { ok: true, snapshot: created.snapshot };
+  return { ok: true, snapshot: created.snapshot, notices };
 }
 
 function applyEdit(
@@ -1690,8 +1714,22 @@ function applyEdit(
     return edited.ok ? freeze(edited.snapshot) : { ok: false, issues: edited.issues };
   }
   if (edit.op === 'remove-mechanism') {
+    const removed = snapshot.mechanisms?.instances.find(item => item.id === edit.instanceId);
     const edited = removeMechanism(snapshot, edit.instanceId);
-    return edited.ok ? freeze(edited.snapshot) : { ok: false, issues: edited.issues };
+    if (!edited.ok) return { ok: false, issues: edited.issues };
+    return freeze(removed ? recordMechanismSuppression(edited.snapshot, removed) : edited.snapshot);
+  }
+  if (edit.op === 'set-enabled') {
+    const next = structuredClone(snapshot);
+    const instance = next.mechanisms?.instances.find(item => item.id === edit.instanceId);
+    if (!instance) {
+      return {
+        ok: false,
+        issues: [issue('mechanism-unknown', 'mechanisms.instances', `机制实例 ${edit.instanceId} 不在方案中`)],
+      };
+    }
+    instance.enabled = edit.enabled;
+    return freeze(next);
   }
   if (edit.op === 'review') {
     const edited = reviewMechanismCandidate(snapshot, edit.instanceId, {
@@ -2853,6 +2891,7 @@ const EDIT_OPS = new Set([
   'set-condition',
   'add-mechanism',
   'remove-mechanism',
+  'set-enabled',
   'review',
   'set-conditions',
   'set-state-model',
@@ -2986,6 +3025,15 @@ function parseEdit(
       return { ok: false, issues: [issue('invalid-value', `${path}.instanceId`, 'remove-mechanism needs instanceId')] };
     }
     return { ok: true, edit: { op: 'remove-mechanism', instanceId: edit.instanceId } };
+  }
+  if (edit.op === 'set-enabled') {
+    if (typeof edit.instanceId !== 'string' || typeof edit.enabled !== 'boolean') {
+      return {
+        ok: false,
+        issues: [issue('invalid-value', path, 'set-enabled needs instanceId and boolean enabled')],
+      };
+    }
+    return { ok: true, edit: { op: 'set-enabled', instanceId: edit.instanceId, enabled: edit.enabled } };
   }
   if (edit.op === 'review') {
     if (typeof edit.instanceId !== 'string' || typeof edit.reviewer !== 'string' || typeof edit.accept !== 'boolean') {

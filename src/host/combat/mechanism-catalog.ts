@@ -639,7 +639,7 @@ const QINGXIAO_ILLUSION_DODGE_MULTIPLIER: MechanismDefinition = {
 /** 达妮娅：延奏让下一个登场角色全伤害加深，附加偏移后提升。 */
 const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
   id: 'daniya.outro.all-damage',
-  version: '3.1.0',
+  version: '3.2.0',
   name: '未竟的谎言全伤害加深',
   aliases: ['延奏加深', '未竟的谎言', '谨此致访'],
   kind: 'outro-skill',
@@ -651,6 +651,7 @@ const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
   eventBehavior: {
     initialParameters: { enhanced: 0 },
     ownerModeForTrigger: '共鸣模态·集谐',
+    requiresExplicitMode: true,
     expiresOnOwnerModeChange: true,
     expiresOnTargetSwitch: true,
     transitions: [
@@ -693,10 +694,10 @@ const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
     fetchedAt: '2026-12-14',
   },
   assumptions: [
-    'daniya:outro 表示达妮娅在共鸣模态·集谐下施放延奏；事件可推导下一位登场角色，离场或达妮娅切换模态后结束。附加集谐·偏移的事件将加深提升到 40%。持续秒数仅作资料与诊断；自动状态不跨轮延伸。',
+    'daniya:outro 表示达妮娅在共鸣模态·集谐下施放延奏；未声明模态或处于其他模态时不触发。事件可推导下一位登场角色，离场或达妮娅切换模态后结束。附加集谐·偏移的事件将加深提升到 40%。持续秒数仅作资料与诊断；自动状态不跨轮延伸。',
   ],
   verification: 'verified',
-  notes: '{2}=15%，{3}=16 秒，{4}=40%。',
+  notes: '{2}=15%，{3}=16 秒，{4}=40%；3.2.0 起缺少明确模态声明时不触发。',
 };
 
 /** 达妮娅：熵变强化·幻灭之形期间自身攻击提升 30%。 */
