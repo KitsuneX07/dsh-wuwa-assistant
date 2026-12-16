@@ -393,6 +393,35 @@ export interface MechanismTiming {
   durationSeconds: number;
 }
 
+export type PlanEvent =
+  | { kind: 'switch'; characterId: number }
+  | { kind: 'cast'; characterId: number; trigger: string }
+  | { kind: 'hit'; characterId: number; hitIds: string[]; trigger?: string }
+  | { kind: 'apply'; characterId: number; effect: string }
+  | { kind: 'mode-change'; characterId: number; mode?: string };
+
+export interface MechanismEventTransition {
+  when: { kind: 'cast'; trigger?: string } | { kind: 'hit'; trigger?: string } | { kind: 'apply'; effect?: string };
+  actor?: 'owner' | 'target' | 'team' | 'any';
+  changes: { parameter: string; action: 'set' | 'add' | 'consume'; value: number }[];
+}
+
+export interface MechanismEventBehavior {
+  initialParameters?: Record<string, number>;
+  /** A mode-specific trigger may itself declare this mode unless separate evidence is required. */
+  ownerModeForTrigger?: string;
+  requiresExplicitMode?: boolean;
+  expiresOnOwnerModeChange?: boolean;
+  expiresOnTargetSwitch?: boolean;
+  /** Event-derived state ends at the authored round boundary unless the evidence says it carries farther. */
+  persistsAcrossRounds?: boolean;
+  /** Repeated triggers either refresh state or retain it for stacking transitions. */
+  retrigger?: 'reset' | 'stack';
+  /** Number of eligible output steps before this activation is consumed. */
+  maxCoveredSteps?: number;
+  transitions?: MechanismEventTransition[];
+}
+
 export interface MechanismEvidence {
   /** Original Nanoka clause with markup removed; never a paraphrase. */
   quote: string;
@@ -457,6 +486,8 @@ export interface MechanismDefinition {
   equipment?: MechanismEquipmentBinding;
   /** Declared trigger window used by timeline coverage reports. */
   timing?: MechanismTiming;
+  /** State changes supported by ordered plan events. */
+  eventBehavior?: MechanismEventBehavior;
   /** Player-declared states this rule needs. */
   requiresConditions?: string[];
   scope: MechanismScope;
@@ -505,6 +536,8 @@ export interface MechanismInstance {
   parameters: Record<string, number>;
   verification: MechanismVerification;
   enabled: boolean;
+  /** New timed instances use ordered events and ideal-flow coverage, saved for offline replay. */
+  coverageMode?: 'ideal-flow';
   /** Evidence copy for plan-local candidates; verified instances keep the definition copy. */
   evidence?: MechanismEvidence;
   source: DataSourceRef;
@@ -541,6 +574,7 @@ export interface MechanismDecision {
   operationId: string;
   kind: MechanismOperation['kind'];
   characterId?: number;
+  entryId?: string;
   applied: boolean;
   value: number;
   detail: string;
@@ -777,6 +811,8 @@ export interface PlanStepState {
   cooldowns?: PlanStateCooldown[];
   /** Condition/trigger ids activated at this step (matched against mechanism timing). */
   triggers?: string[];
+  /** Ordered, explicit combat events. Damage hits not named here occur after these events. */
+  events?: PlanEvent[];
   /** Explicit notes about state that could not be derived. */
   assumptions?: string[];
 }

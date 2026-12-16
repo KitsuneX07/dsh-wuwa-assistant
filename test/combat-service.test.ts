@@ -364,6 +364,260 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
   );
 });
 
+test('wuwa_combat creates, edits and trials an event-covered Daniya rotation', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-event-agent-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const roleSession = { id: 'server/role', serverId: 'server', roleId: 'role', roleName: '玩家' };
+  const grant: Grant = {
+    token: 'secret',
+    deviceId: 'device',
+    roles: [roleSession],
+    selected: roleSession.id,
+    account: { id: 'agent-events' },
+  };
+  const role: CombatRole = {
+    roleKey: roleKeyFor(['agent-events', 'server', 'role']),
+    roleName: roleSession.roleName,
+    rows: [],
+  };
+  const credentials = {
+    async readRecord() {
+      return { kind: 'grant' as const, payload: grant };
+    },
+    async modifyRecord() {
+      throw new Error('unexpected write');
+    },
+    async deleteRecord() {
+      throw new Error('unexpected delete');
+    },
+  };
+  const tool = combatTool(credentials, text, { home });
+  const signal = { signal: new AbortController().signal };
+  const created = await tool.execute(
+    {
+      action: 'create',
+      planId: 'daniya-events',
+      characters: [1413, 1211, 1209],
+      personalIds: [],
+      hits: [
+        {
+          id: 'base',
+          ownerId: 1413,
+          multiplierPercent: 100,
+          element: 4,
+          damageType: 4,
+          hits: 1,
+          canCrit: false,
+        },
+      ],
+      edits: [{ op: 'add-mechanism', definitionId: 'daniya.outro.all-damage', characterId: 1211 }],
+    },
+    signal,
+  );
+  assert.equal(created.ok, true, JSON.stringify(created).slice(0, 600));
+
+  const entry = (id: string, ownerId = 1413): PlanHit => ({
+    id,
+    ownerId,
+    skill: { type: '共鸣技能', name: '测试技能' },
+    formula: 'direct',
+    element: ownerId === 1413 ? 4 : 2,
+    damageType: 4,
+    baseStat: 'atk',
+    multiplier: { kind: 'manual', percent: 100 },
+    hits: 1,
+    canCrit: false,
+    source: { kind: 'manual', note: 'wuwa_combat event test' },
+  });
+  const step = (id: string, hits: PlanHit[] = [], events: object[] = []) => ({
+    id,
+    kind: 'event',
+    hits,
+    state: events.length > 0 ? { events } : undefined,
+  });
+  const editedFirst = await tool.execute(
+    {
+      action: 'round',
+      planId: 'daniya-events',
+      revision: 1,
+      round: {
+        roundId: 'round-1',
+        steps: [
+          step('outro', [], [{ kind: 'cast', characterId: 1211, trigger: 'daniya:outro' }]),
+          step('enter-qingxiao', [entry('before-offset')], [{ kind: 'switch', characterId: 1413 }]),
+          step('apply-offset', [], [{ kind: 'apply', characterId: 1413, effect: '集谐·偏移' }]),
+          step('enhanced', [entry('after-offset')]),
+          step('second-outro', [], [{ kind: 'cast', characterId: 1211, trigger: 'daniya:outro' }]),
+          step('enter-moning', [entry('moning-empowered', 1209)], [{ kind: 'switch', characterId: 1209 }]),
+          step('daniya-mode-change', [], [{ kind: 'mode-change', characterId: 1211, mode: '共鸣模态·衍射' }]),
+          step('expired', [entry('after-mode-change')]),
+        ],
+      },
+    },
+    signal,
+  );
+  assert.equal(editedFirst.ok, true, JSON.stringify(editedFirst).slice(0, 600));
+  const editedSecond = await tool.execute(
+    {
+      action: 'round',
+      planId: 'daniya-events',
+      revision: 2,
+      round: {
+        roundId: 'round-2',
+        steps: [
+          step('leave-qingxiao', [entry('moning-hit', 1209)], [{ kind: 'switch', characterId: 1209 }]),
+          step('return-qingxiao', [entry('return-unbuffed')], [{ kind: 'switch', characterId: 1413 }]),
+        ],
+      },
+    },
+    signal,
+  );
+  assert.equal(editedSecond.ok, true, JSON.stringify(editedSecond).slice(0, 600));
+
+  const service = createCombatService({ home });
+  const state = service.state(role, 'daniya-events');
+  assert.equal(state.ok, true, state.ok ? '' : state.issues.map(item => item.detail).join('; '));
+  if (state.ok) {
+    const timeline = state.value.timeline.entries.find(item => item.definitionId === 'daniya.outro.all-damage');
+    assert.deepEqual(timeline?.coveredEntryIds, [
+      'round-1::before-offset',
+      'round-1::after-offset',
+      'round-1::moning-empowered',
+    ]);
+  }
+  const opened = service.editor(role, { action: 'open', id: 'daniya-events' });
+  assert.equal(opened.ok, true, opened.ok ? '' : opened.issues.map(item => item.detail).join('; '));
+  if (opened.ok) {
+    const instanceId = 'daniya.outro.all-damage:1211';
+    assert.equal(opened.value.mechanisms?.find(item => item.id === instanceId)?.active, true);
+    assert.equal(
+      opened.value.pending?.some(
+        item => item.instanceId === instanceId && item.gaps.some(gap => gap.kind === 'selection'),
+      ),
+      false,
+    );
+  }
+  const calculation = service.calculate(role, 'daniya-events');
+  assert.equal(calculation.ok, true);
+  if (calculation.ok) {
+    assert.equal(calculation.value.blocked, false);
+    assert.equal(calculation.value.completeness, 'estimated');
+    assert.equal(
+      calculation.value.issues.some(item => item.code === 'mechanism-target'),
+      false,
+    );
+  }
+  const detail = (id: string) => {
+    const result = service.detail(role, 'daniya-events', id);
+    assert.equal(result.ok, true, result.ok ? '' : result.issues.map(item => item.detail).join('; '));
+    if (!result.ok) throw new Error('event entry detail was not available');
+    return result.value as {
+      perHit?: { expected?: number };
+      parameters?: {
+        mechanisms: { active: boolean; parameters: { parameterId: string; current: number }[] }[];
+      };
+    };
+  };
+  const baseline = detail('round-1::before-offset').perHit?.expected ?? 0;
+  const enhanced = detail('round-1::after-offset').perHit?.expected ?? 0;
+  const moningEnhanced = detail('round-1::moning-empowered').perHit?.expected ?? 0;
+  const moningBaseline = detail('round-2::moning-hit').perHit?.expected ?? 0;
+  const expired = detail('round-1::after-mode-change').perHit?.expected ?? 0;
+  const returned = detail('round-2::return-unbuffed').perHit?.expected ?? 0;
+  assert.ok(Math.abs(baseline / expired - 1.15) < 0.01);
+  assert.ok(Math.abs(enhanced / expired - 1.4) < 0.01);
+  assert.ok(Math.abs(moningEnhanced / moningBaseline - 1.15) < 0.01);
+  assert.ok(Math.abs(returned / expired - 1) < 1e-9);
+  const enhancedDetail = detail('round-1::after-offset');
+  assert.equal(enhancedDetail.parameters?.mechanisms[0]?.active, true);
+  assert.equal(
+    enhancedDetail.parameters?.mechanisms[0]?.parameters.find(item => item.parameterId === 'enhanced')?.current,
+    1,
+  );
+  assert.equal(detail('round-1::after-mode-change').parameters?.mechanisms[0]?.active, false);
+
+  const trial = await tool.execute(
+    {
+      action: 'trial',
+      planId: 'daniya-events',
+      trial: { character: 1413, statChanges: [{ stat: 'elementDmg:气动', amount: 10 }] },
+    },
+    signal,
+  );
+  assert.equal(trial.ok, true, JSON.stringify(trial).slice(0, 600));
+  const comparison = trial.comparison as { comparable: boolean; gain?: { expected?: number } | null };
+  assert.equal(comparison.comparable, true);
+  assert.ok((comparison.gain?.expected ?? 0) > 0);
+  const samePlan = await tool.execute({ action: 'compare', planId: 'daniya-events', compare: 'daniya-events' }, signal);
+  assert.equal(samePlan.ok, true, JSON.stringify(samePlan).slice(0, 600));
+  const sameComparison = samePlan.comparison as {
+    comparable: boolean;
+    checks: { coverage: { match: boolean } };
+  };
+  assert.equal(sameComparison.comparable, true);
+  assert.equal(sameComparison.checks.coverage.match, true);
+  const replay = createCombatService({ home }).calculate(role, 'daniya-events');
+  assert.equal(replay.ok, true);
+  if (replay.ok && calculation.ok) assert.ok(Math.abs(replay.value.expected - calculation.value.expected) < 1e-9);
+
+  const manualPlan = await tool.execute(
+    {
+      action: 'create',
+      planId: 'daniya-manual',
+      characters: [1413, 1211, 1209],
+      personalIds: [],
+      hits: [
+        {
+          id: 'manual-hit',
+          ownerId: 1413,
+          multiplierPercent: 100,
+          element: 4,
+          damageType: 4,
+          hits: 1,
+          canCrit: false,
+        },
+      ],
+      edits: [
+        { op: 'add-mechanism', definitionId: 'daniya.outro.all-damage', characterId: 1211 },
+        {
+          op: 'set-targets',
+          instanceId: 'daniya.outro.all-damage:1211',
+          targetCharacterIds: [1413],
+        },
+      ],
+    },
+    signal,
+  );
+  assert.equal(manualPlan.ok, true, JSON.stringify(manualPlan).slice(0, 600));
+  const assumed = await tool.execute(
+    {
+      action: 'trial',
+      planId: 'daniya-manual',
+      trial: {
+        assume: [
+          {
+            mechanism: 'daniya.outro.all-damage',
+            character: 1211,
+            statement: '在没有事件步骤的旧方案中显式试算延奏覆盖',
+          },
+        ],
+      },
+    },
+    signal,
+  );
+  assert.equal(assumed.ok, true, JSON.stringify(assumed).slice(0, 600));
+  const assumedComparison = assumed.comparison as { comparable: boolean; gain?: { expected?: number } | null };
+  assert.equal(assumedComparison.comparable, true);
+  assert.ok((assumedComparison.gain?.expected ?? 0) > 0);
+  const manualAfterTrial = service.editor(role, { action: 'open', id: 'daniya-manual' });
+  assert.equal(manualAfterTrial.ok, true);
+  if (manualAfterTrial.ok)
+    assert.equal(
+      manualAfterTrial.value.mechanisms?.find(item => item.id === 'daniya.outro.all-damage:1211')?.condition.status,
+      'unknown',
+    );
+});
+
 test('skill-level trial shifts frozen rate indices and keeps the baseline unchanged', () => {
   const { home, role, service } = harness({ rate: [10000, 20000, 30000] });
   const created = service.create(role, {

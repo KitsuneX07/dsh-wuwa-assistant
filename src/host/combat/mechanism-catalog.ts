@@ -639,7 +639,7 @@ const QINGXIAO_ILLUSION_DODGE_MULTIPLIER: MechanismDefinition = {
 /** 达妮娅：延奏让下一个登场角色全伤害加深，附加偏移后提升。 */
 const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
   id: 'daniya.outro.all-damage',
-  version: '2.0.0',
+  version: '3.1.0',
   name: '未竟的谎言全伤害加深',
   aliases: ['延奏加深', '未竟的谎言', '谨此致访'],
   kind: 'outro-skill',
@@ -648,6 +648,19 @@ const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
   requiresChain: 0,
   scope: { selectedTargets: true, nextCharacter: true },
   timing: { trigger: 'daniya:outro', durationSeconds: 16 },
+  eventBehavior: {
+    initialParameters: { enhanced: 0 },
+    ownerModeForTrigger: '共鸣模态·集谐',
+    expiresOnOwnerModeChange: true,
+    expiresOnTargetSwitch: true,
+    transitions: [
+      {
+        when: { kind: 'apply', effect: '集谐·偏移' },
+        actor: 'target',
+        changes: [{ parameter: 'enhanced', action: 'set', value: 1 }],
+      },
+    ],
+  },
   parameters: [
     {
       id: 'enhanced',
@@ -679,7 +692,9 @@ const DANIYA_OUTRO_ALL_DMG: MechanismDefinition = {
     lang: 'zh',
     fetchedAt: '2026-12-14',
   },
-  assumptions: ['指定下一个登场角色，确认集谐模态与 16 秒内覆盖的命中。切人或达妮娅切换模态即结束。'],
+  assumptions: [
+    'daniya:outro 表示达妮娅在共鸣模态·集谐下施放延奏；事件可推导下一位登场角色，离场或达妮娅切换模态后结束。附加集谐·偏移的事件将加深提升到 40%。持续秒数仅作资料与诊断；自动状态不跨轮延伸。',
+  ],
   verification: 'verified',
   notes: '{2}=15%，{3}=16 秒，{4}=40%。',
 };

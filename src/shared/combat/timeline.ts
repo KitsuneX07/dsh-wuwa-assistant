@@ -1,7 +1,17 @@
-// Step-timeline coverage for declared mechanism durations.
-// Durations and triggers are explicit metadata; missing time inputs are reported, never inferred.
+// Step-timeline coverage for event-driven ideal flows and legacy duration windows.
+// Missing events or time inputs are reported; seconds are never inferred.
 
-import type { CombatIssue, CombatPlan, MechanismDefinition, MechanismPlan, PlanStep } from './contracts.ts';
+import type {
+  CombatCharacter,
+  CombatIssue,
+  CombatPlan,
+  DamageEntry,
+  MechanismDefinition,
+  MechanismPlan,
+  PlanStep,
+} from './contracts.ts';
+import { evaluateMechanismEvents, mechanismEventReadinessIssue } from './events.ts';
+import { mechanismScopeMatchesEntry } from './mechanics.ts';
 import { roundSteps } from './plan.ts';
 
 export interface TimelineCoveredStep {
@@ -17,6 +27,7 @@ export interface MechanismTimelineWindow {
   startSeconds?: number;
   endSeconds?: number;
   coveredSteps: TimelineCoveredStep[];
+  coveredEntryIds?: string[];
 }
 
 export interface MechanismTimelineEntry {
@@ -27,7 +38,7 @@ export interface MechanismTimelineEntry {
   durationSeconds: number;
   windows: MechanismTimelineWindow[];
   coveredSteps: TimelineCoveredStep[];
-  /** Host views fill these from the rule's selected scope entries and timed hit window. */
+  /** Filled from the rule's selected scope entries and computed event or legacy time coverage. */
   coveredEntryIds?: string[];
   uncoveredEntryIds?: string[];
 }
@@ -58,9 +69,75 @@ function usableDuration(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
+function manuallyCoveredEntries(
+  plan: CombatPlan,
+  instance: MechanismPlan['instances'][number],
+  definition: MechanismDefinition,
+  entries: readonly DamageEntry[],
+): DamageEntry[] {
+  const scope = definition.scope;
+  const targets = scope.selectedTargets
+    ? (instance.targetCharacterIds ?? [])
+    : scope.team
+      ? plan.team.map(slot => slot.characterId)
+      : scope.characterIds?.length
+        ? scope.characterIds
+        : [instance.characterId];
+  const selected = instance.selectedEntryIds;
+  return entries.filter(entry => {
+    if (!targets.includes(entry.ownerId) || !mechanismScopeMatchesEntry(scope, entry)) return false;
+    if (
+      selected !== undefined &&
+      !selected.includes(entry.id) &&
+      !selected.includes(entry.attribution?.localHitId ?? '')
+    )
+      return false;
+    const roundSelection = plan.rounds
+      .find(round => round.id === entry.turnId)
+      ?.mechanismOverrides?.find(item => item.instanceId === instance.id)?.hitIds;
+    return (
+      roundSelection === undefined ||
+      roundSelection.includes(entry.id) ||
+      roundSelection.includes(entry.attribution?.localHitId ?? '')
+    );
+  });
+}
+
 /** Compute trigger windows for mechanism instances whose definition carries `timing`. */
-export function evaluateMechanismTimeline(plan: CombatPlan, mechanismPlan?: MechanismPlan): MechanismTimelineReport {
+export function evaluateMechanismTimeline(
+  plan: CombatPlan,
+  mechanismPlan?: MechanismPlan,
+  damageEntries: readonly DamageEntry[] = [],
+  conditions: readonly string[] = [],
+  characters: readonly CombatCharacter[] = [],
+): MechanismTimelineReport {
   const issues: CombatIssue[] = [];
+  const eventReport = evaluateMechanismEvents(
+    plan,
+    mechanismPlan,
+    damageEntries,
+    conditions,
+    new Map(),
+    new Set(),
+    characters,
+  );
+  issues.push(...eventReport.issues);
+  const damageEntryById = new Map(damageEntries.map(item => [item.id, item]));
+  const eligibleEventEntryIds = new Set(
+    eventReport.hits
+      .filter(hit => {
+        const override = plan.rounds
+          .find(round => round.id === hit.roundId)
+          ?.mechanismOverrides?.find(item => item.instanceId === hit.instanceId);
+        if (override?.hitIds === undefined) return true;
+        const entry = damageEntryById.get(hit.entryId);
+        return (
+          entry !== undefined &&
+          (override.hitIds.includes(entry.id) || override.hitIds.includes(entry.attribution?.localHitId ?? ''))
+        );
+      })
+      .map(hit => hit.entryId),
+  );
   const templates = new Map(plan.templates.map(template => [template.id, template]));
   const clockSteps: ClockStep[] = [];
   const rounds: MechanismTimelineReport['rounds'] = [];
@@ -131,6 +208,143 @@ export function evaluateMechanismTimeline(plan: CombatPlan, mechanismPlan?: Mech
         windows: [],
         coveredSteps: [],
       });
+      continue;
+    }
+    const manualCoverage = instance.condition?.status === 'confirmed' && instance.condition.basis === 'player';
+    const readiness = mechanismEventReadinessIssue(instance, definition, characters);
+    if (readiness !== undefined) {
+      const path = `mechanisms.instances.${instance.id}.events`;
+      if (!issues.some(item => item.path === path))
+        issues.push(issue('mechanism-condition', 'assumption', path, readiness));
+      entries.push({
+        instanceId: instance.id,
+        definitionId: definition.id,
+        name: definition.name,
+        trigger,
+        durationSeconds: timing.durationSeconds,
+        windows: [],
+        coveredSteps: [],
+        coveredEntryIds: [],
+      });
+      continue;
+    }
+    const eventDriven = instance.coverageMode === 'ideal-flow' && !manualCoverage;
+    if (instance.coverageMode === 'ideal-flow' && manualCoverage) {
+      const covered = manuallyCoveredEntries(plan, instance, definition, damageEntries);
+      const stepOrder = new Map(clockSteps.map((item, index) => [`${item.roundId}::${item.step.id}`, index]));
+      const coveredByStep = new Map<string, TimelineCoveredStep>();
+      for (const entry of covered) {
+        const roundId = entry.attribution?.authorRoundId ?? entry.turnId;
+        const stepId = entry.attribution?.stepId;
+        if (!stepId) continue;
+        const key = `${roundId}::${stepId}`;
+        const prior = coveredByStep.get(key);
+        const hitId = entry.attribution?.localHitId ?? entry.id;
+        if (prior) {
+          if (!prior.hitIds.includes(hitId)) prior.hitIds.push(hitId);
+        } else {
+          coveredByStep.set(key, { roundId, stepId, hitIds: [hitId] });
+        }
+      }
+      const coveredSteps = [...coveredByStep.values()].sort(
+        (left, right) =>
+          (stepOrder.get(`${left.roundId}::${left.stepId}`) ?? Number.MAX_SAFE_INTEGER) -
+          (stepOrder.get(`${right.roundId}::${right.stepId}`) ?? Number.MAX_SAFE_INTEGER),
+      );
+      entries.push({
+        instanceId: instance.id,
+        definitionId: definition.id,
+        name: definition.name,
+        trigger,
+        durationSeconds: timing.durationSeconds,
+        windows: [],
+        coveredSteps,
+        coveredEntryIds: covered.map(entry => entry.id),
+      });
+      continue;
+    }
+    if (eventDriven) {
+      const activations = eventReport.activations.filter(
+        item => item.instanceId === instance.id && item.coveredEntryIds.some(id => eligibleEventEntryIds.has(id)),
+      );
+      const stepOrder = new Map(clockSteps.map((item, index) => [`${item.roundId}::${item.step.id}`, index]));
+      const windows = activations.map(activation => {
+        const activationEntryIds = activation.coveredEntryIds.filter(entryId => eligibleEventEntryIds.has(entryId));
+        const triggerStep = clockSteps.find(
+          item => item.roundId === activation.triggerRoundId && item.step.id === activation.triggerStepId,
+        );
+        const covered = new Map<string, TimelineCoveredStep>();
+        for (const entryId of activationEntryIds) {
+          const damageEntry = damageEntryById.get(entryId);
+          const stepId = damageEntry?.attribution?.stepId;
+          const roundId = damageEntry?.turnId;
+          if (!damageEntry || !stepId || !roundId) continue;
+          const key = `${roundId}::${stepId}`;
+          const item = clockSteps.find(candidate => candidate.roundId === roundId && candidate.step.id === stepId);
+          const hitId = damageEntry.attribution?.localHitId ?? damageEntry.id;
+          const prior = covered.get(key);
+          if (prior) {
+            if (!prior.hitIds.includes(hitId)) prior.hitIds.push(hitId);
+          } else {
+            covered.set(key, {
+              roundId,
+              stepId,
+              hitIds: [hitId],
+              ...(item?.absoluteSeconds === undefined ? {} : { absoluteSeconds: item.absoluteSeconds }),
+            });
+          }
+        }
+        const coveredSteps = [...covered.values()].sort(
+          (left, right) =>
+            (stepOrder.get(`${left.roundId}::${left.stepId}`) ?? Number.MAX_SAFE_INTEGER) -
+            (stepOrder.get(`${right.roundId}::${right.stepId}`) ?? Number.MAX_SAFE_INTEGER),
+        );
+        return {
+          triggerRoundId: activation.triggerRoundId,
+          triggerStepId: activation.triggerStepId,
+          ...(triggerStep?.absoluteSeconds === undefined
+            ? {}
+            : {
+                startSeconds: triggerStep.absoluteSeconds,
+                endSeconds: triggerStep.absoluteSeconds + timing.durationSeconds,
+              }),
+          coveredSteps,
+          coveredEntryIds: activationEntryIds,
+        };
+      });
+      const coveredMap = new Map<string, TimelineCoveredStep>();
+      for (const window of windows) {
+        for (const step of window.coveredSteps) coveredMap.set(`${step.roundId}::${step.stepId}`, step);
+      }
+      const coveredSteps = [...coveredMap.values()].sort(
+        (left, right) =>
+          (stepOrder.get(`${left.roundId}::${left.stepId}`) ?? Number.MAX_SAFE_INTEGER) -
+          (stepOrder.get(`${right.roundId}::${right.stepId}`) ?? Number.MAX_SAFE_INTEGER),
+      );
+      const coveredEntryIds = [...new Set(windows.flatMap(window => window.coveredEntryIds ?? []))];
+      entries.push({
+        instanceId: instance.id,
+        definitionId: definition.id,
+        name: definition.name,
+        trigger,
+        durationSeconds: timing.durationSeconds,
+        windows,
+        coveredSteps,
+        coveredEntryIds,
+      });
+      if (
+        coveredEntryIds.length > 0 &&
+        !(instance.condition?.status === 'confirmed' && instance.condition.basis === 'player')
+      ) {
+        issues.push(
+          issue(
+            'mechanism-condition',
+            'assumption',
+            `mechanisms.instances.${instance.id}.events`,
+            `${definition.name} 按有序步骤事件推导理想流程，计入 ${coveredEntryIds.length} 个范围内条目；${timing.durationSeconds} 秒只作资料与诊断，不裁剪覆盖`,
+          ),
+        );
+      }
       continue;
     }
     const triggerSteps = clockSteps.filter(item => item.step.state?.triggers?.includes(trigger));

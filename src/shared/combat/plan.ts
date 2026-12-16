@@ -205,6 +205,11 @@ function inspectPlanNodes(
   path: string,
   bad: (detail: string, at?: string, code?: CombatIssue['code']) => void,
 ): void {
+  const teamIds = new Set<number>(
+    Array.isArray(input.team)
+      ? input.team.flatMap(slot => (isRecord(slot) && typeof slot.characterId === 'number' ? [slot.characterId] : []))
+      : [],
+  );
   const objectAt = (value: unknown, at: string, label: string): value is Record<string, unknown> => {
     if (!isRecord(value)) {
       bad(`${label} must be an object`, at);
@@ -257,6 +262,49 @@ function inspectPlanNodes(
     if (value.triggers !== undefined) {
       if (!Array.isArray(value.triggers) || value.triggers.some(item => typeof item !== 'string')) {
         bad('step triggers must be a string array', `${at}.triggers`, 'invalid-value');
+      }
+    }
+    if (value.events !== undefined) {
+      if (!Array.isArray(value.events)) {
+        bad('step events must be an array', `${at}.events`, 'invalid-value');
+      } else {
+        value.events.forEach((event, index) => {
+          const eventPath = `${at}.events[${index}]`;
+          if (!objectAt(event, eventPath, 'plan event')) return;
+          if (!['switch', 'cast', 'hit', 'apply', 'mode-change'].includes(String(event.kind))) {
+            bad('unknown plan event kind', `${eventPath}.kind`, 'invalid-value');
+          }
+          if (typeof event.characterId !== 'number' || !Number.isInteger(event.characterId)) {
+            bad('plan event needs an integer characterId', `${eventPath}.characterId`, 'invalid-value');
+          } else if (teamIds.size > 0 && !teamIds.has(event.characterId)) {
+            bad('plan event characterId must be on the team', `${eventPath}.characterId`, 'unknown-reference');
+          }
+          if (
+            (event.kind === 'cast' || event.kind === 'hit') &&
+            typeof event.trigger !== 'undefined' &&
+            typeof event.trigger !== 'string'
+          ) {
+            bad('event trigger must be a string', `${eventPath}.trigger`, 'invalid-value');
+          }
+          if (event.kind === 'cast' && (typeof event.trigger !== 'string' || event.trigger.trim() === '')) {
+            bad('cast event needs a non-empty trigger', `${eventPath}.trigger`, 'missing-field');
+          }
+          if (event.kind === 'hit') {
+            if (
+              !Array.isArray(event.hitIds) ||
+              event.hitIds.length === 0 ||
+              event.hitIds.some(id => typeof id !== 'string')
+            ) {
+              bad('hit event needs one or more hitIds', `${eventPath}.hitIds`, 'invalid-value');
+            }
+          }
+          if (event.kind === 'apply' && (typeof event.effect !== 'string' || event.effect.trim() === '')) {
+            bad('apply event needs a non-empty effect', `${eventPath}.effect`, 'missing-field');
+          }
+          if (event.kind === 'mode-change' && event.mode !== undefined && typeof event.mode !== 'string') {
+            bad('mode must be a string', `${eventPath}.mode`, 'invalid-value');
+          }
+        });
       }
     }
     if (value.assumptions !== undefined) {
@@ -320,6 +368,23 @@ function inspectPlanNodes(
     if (hit.triggeredBy !== undefined && !isRecord(hit.triggeredBy))
       bad('triggeredBy must be an object', `${at}.triggeredBy`);
   };
+  const inspectEventHits = (state: unknown, hits: unknown, at: string): void => {
+    if (!isRecord(state) || !Array.isArray(state.events) || !Array.isArray(hits)) return;
+    const owners = new Map(hits.filter(isRecord).map(hit => [hit.id, hit.ownerId]));
+    const seen = new Set<string>();
+    state.events.forEach((event, eventIndex) => {
+      if (!isRecord(event) || event.kind !== 'hit' || !Array.isArray(event.hitIds)) return;
+      for (const [hitIndex, id] of event.hitIds.entries()) {
+        if (typeof id !== 'string') continue;
+        const ref = `${at}.state.events[${eventIndex}].hitIds[${hitIndex}]`;
+        if (!owners.has(id)) bad(`event hitId ${id} is not a hit in this step`, ref, 'unknown-reference');
+        else if (owners.get(id) !== event.characterId)
+          bad('hit owner must match event characterId', ref, 'invalid-value');
+        else if (seen.has(id)) bad('a hit can only be ordered once', ref, 'invalid-value');
+        else seen.add(id);
+      }
+    });
+  };
   const inspectStep = (step: unknown, at: string): void => {
     if (!objectAt(step, at, 'step')) return;
     if (typeof step.id !== 'string' || step.id === '') bad('step id is required', `${at}.id`, 'missing-field');
@@ -328,7 +393,10 @@ function inspectPlanNodes(
     step.hits.forEach((hit, index) => {
       inspectHit(hit, `${at}.hits[${index}]`);
     });
-    if (step.state !== undefined) inspectStepState(step.state, `${at}.state`);
+    if (step.state !== undefined) {
+      inspectStepState(step.state, `${at}.state`);
+      inspectEventHits(step.state, step.hits, at);
+    }
   };
   const inspectEffect = (effect: unknown, at: string): void => {
     if (!objectAt(effect, at, 'effect')) return;
@@ -426,6 +494,13 @@ function inspectPlanNodes(
             });
           }
           if (override.state !== undefined) inspectStepState(override.state, `${overridePath}.state`);
+          if (override.omit !== true && Array.isArray(input.templates)) {
+            const template = input.templates.find(item => isRecord(item) && item.id === round.templateId);
+            const step = Array.isArray(template?.steps)
+              ? template.steps.find((item: unknown) => isRecord(item) && item.id === override.stepId)
+              : undefined;
+            if (step) inspectEventHits(override.state ?? step.state, override.hits ?? step.hits, overridePath);
+          }
         });
       }
       if (round.mechanismOverrides !== undefined) {

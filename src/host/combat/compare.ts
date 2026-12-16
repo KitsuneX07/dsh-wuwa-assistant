@@ -234,7 +234,13 @@ function coverageKeys(snapshot: CombatSnapshot): string[] {
   const timelineLines =
     snapshot.plan === undefined
       ? []
-      : evaluateMechanismTimeline(snapshot.plan, snapshot.mechanisms).entries.map(
+      : evaluateMechanismTimeline(
+          snapshot.plan,
+          snapshot.mechanisms,
+          snapshot.entries,
+          snapshot.conditions,
+          snapshot.characters,
+        ).entries.map(
           item =>
             `timeline:${item.instanceId}:${item.trigger ?? ''}:${item.durationSeconds}:${item.coveredSteps
               .map(step => `${step.roundId}.${step.stepId}`)

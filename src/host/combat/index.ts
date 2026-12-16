@@ -18,6 +18,8 @@ export * from './snapshot.ts';
 export * from './mechanism-catalog.ts';
 export * from './mechanisms.ts';
 export * from '../../shared/combat/plan.ts';
+export * from '../../shared/combat/events.ts';
+export * from '../../shared/combat/timeline.ts';
 export * from './plan.ts';
 
 /** Validate and settle a snapshot. Blocking structure/version issues never produce damage. */

@@ -29,6 +29,7 @@ import type {
 import { readableMechanismEvidence } from '../../shared/combat/mechanics.ts';
 import { roundSteps } from '../../shared/combat/plan.ts';
 import { mechanismConditionState, mechanismPlanOf, mechanismScopeEntryIds } from './mechanisms.ts';
+import { evaluateMechanismEvents } from '../../shared/combat/events.ts';
 
 export type PendingEstimator = (
   input: MechanismAssumptionInput,
@@ -227,6 +228,18 @@ export function buildPendingMechanisms(
   const results = new Map(report.entries.map(entry => [entry.entryId, entry]));
   const totalExpected = report.totals.expected;
   const pending: PendingMechanismView[] = [];
+  const eventHits =
+    snapshot.plan === undefined
+      ? []
+      : evaluateMechanismEvents(
+          snapshot.plan,
+          snapshot.mechanisms,
+          snapshot.entries,
+          snapshot.conditions,
+          new Map(),
+          new Set(),
+          snapshot.characters,
+        ).hits;
 
   for (const instance of plan.instances) {
     if (instance.enabled === false) continue;
@@ -239,6 +252,11 @@ export function buildPendingMechanisms(
     const condition: MechanismCondition = state.condition;
     const status = condition.status === 'confirmed' && state.needsReconfirmation ? 'stale' : condition.status;
     const character = snapshot.characters.find(item => item.id === instance.characterId);
+    const instanceEventHits = eventHits.filter(hit => hit.instanceId === instance.id);
+    const eventDerived = instanceEventHits.length > 0;
+    const trigger =
+      definition.timing?.trigger ??
+      (definition.requiresConditions?.length === 1 ? definition.requiresConditions[0] : undefined);
     const gaps: PendingMechanismGap[] = [];
 
     if (instance.verification !== 'verified' || definition.verification !== 'verified') {
@@ -268,7 +286,12 @@ export function buildPendingMechanisms(
       });
     }
     for (const required of definition.requiresConditions ?? []) {
-      if (snapshot.conditions.includes(required)) continue;
+      if (
+        snapshot.conditions.includes(required) ||
+        (required === trigger && (eventDerived || (condition.status === 'confirmed' && condition.basis === 'player')))
+      ) {
+        continue;
+      }
       gaps.push({
         kind: 'state',
         detail: `${definition.name} 还需要在配置中声明状态：${required}`,
@@ -276,7 +299,11 @@ export function buildPendingMechanisms(
         conditionId: required,
       });
     }
-    if (definition.scope.selectedTargets && (instance.targetCharacterIds?.length ?? 0) === 0) {
+    if (
+      definition.scope.selectedTargets &&
+      (instance.targetCharacterIds?.length ?? 0) === 0 &&
+      !(definition.scope.nextCharacter && eventDerived)
+    ) {
       gaps.push({
         kind: 'selection',
         detail: `${definition.name} 需要指定受益角色`,
@@ -288,13 +315,16 @@ export function buildPendingMechanisms(
 
     const hasDamageEffect = definition.operations.some(operation => operation.kind === 'damageEffect');
     const selectable = hasDamageEffect && definition.operations.every(operation => operation.kind === 'damageEffect');
-    const scopeEntryIds = mechanismScopeEntryIds(snapshot, definition, instance.characterId, instance);
+    const scopeEntryIds =
+      eventDerived && definition.scope.nextCharacter
+        ? [...new Set(instanceEventHits.map(hit => hit.entryId))]
+        : mechanismScopeEntryIds(snapshot, definition, instance.characterId, instance);
     const rawSelected = instance.selectedEntryIds ?? [];
     const inScopeSelected = rawSelected.filter(entryId => scopeEntryIds.includes(entryId));
     const outside = rawSelected.filter(entryId => !scopeEntryIds.includes(entryId));
     const selectionRequired =
       definition.entrySelection === 'explicit' ||
-      (definition.entrySelection === 'single-when-ambiguous' && scopeEntryIds.length > 1);
+      (definition.entrySelection === 'single-when-ambiguous' && scopeEntryIds.length > 1 && !eventDerived);
     if (outside.length > 0) {
       gaps.push({
         kind: 'selection',

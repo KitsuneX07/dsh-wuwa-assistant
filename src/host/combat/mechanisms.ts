@@ -42,6 +42,7 @@ import type {
   SupportedEffectKind,
 } from '../../shared/combat/contracts.ts';
 import { effectUnit, isCoefficientFormula, SUPPORTED_EFFECT_KINDS } from '../../shared/combat/contracts.ts';
+import { evaluateMechanismEvents } from '../../shared/combat/events.ts';
 import {
   evaluateMechanismAmount,
   mechanismConditionOf,
@@ -54,6 +55,7 @@ import {
   supportedOperation,
 } from '../../shared/combat/mechanics.ts';
 import { damageTypeOf, DAMAGE_TYPE_STAT, ELEMENTS, ELEMENT_BY_ID } from '../../shared/combat/units.ts';
+import type { MechanismEventHit } from '../../shared/combat/events.ts';
 import { MECHANISM_CATALOG } from './mechanism-catalog.ts';
 
 const PARAMETER_PATH = (index: number, id: string): string => `mechanisms.instances[${index}].parameters.${id}`;
@@ -200,6 +202,8 @@ export interface MechanismSettlementOptions {
   skipAudit?: boolean;
   /** Per-round slices suppress duplicate condition/stale issues. */
   quietStatus?: boolean;
+  /** Ordered-event coverage for event-scoped, per-entry operations. */
+  eventCoverage?: ReadonlyMap<string, ReadonlyMap<string, MechanismEventHit>>;
 }
 
 export interface MechanismSettlementContext {
@@ -210,7 +214,7 @@ export interface MechanismSettlementContext {
   issues: CombatIssue[];
   audits: MechanismAuditEntry[];
   /** Every prepared instance, including candidates that were not applied. */
-  instances: { instance: MechanismInstance; definition: MechanismDefinition }[];
+  instances: { instance: MechanismInstance; definition: MechanismDefinition; eventEntryIds?: Set<string> }[];
 }
 
 interface PreparedInstance {
@@ -223,6 +227,7 @@ interface PreparedInstance {
   selectedEntryIds: string[];
   operations: MechanismOperation[];
   conflictKeys: Map<string, string>;
+  eventEntryIds?: Set<string>;
 }
 
 function sharedParameterConflicts(plan: MechanismPlan): { key: string; instanceIds: string[]; values: number[] }[] {
@@ -301,9 +306,10 @@ function checkConditions(
   definition: MechanismDefinition,
   index: number,
   issues: CombatIssue[],
+  eventTrigger?: string,
 ): boolean {
   const required = definition.requiresConditions ?? [];
-  const missing = required.filter(condition => !snapshot.conditions.includes(condition));
+  const missing = required.filter(condition => condition !== eventTrigger && !snapshot.conditions.includes(condition));
   if (missing.length === 0) return true;
   issues.push(
     issue(
@@ -357,7 +363,12 @@ function prepareInstance(
     );
     return undefined;
   }
-  if (definition.entrySelection === 'single-when-ambiguous' && (instance.selectedEntryIds?.length ?? 0) === 0) {
+  const eventEntries = options.eventCoverage?.get(instance.id);
+  if (
+    eventEntries === undefined &&
+    definition.entrySelection === 'single-when-ambiguous' &&
+    (instance.selectedEntryIds?.length ?? 0) === 0
+  ) {
     const candidates = selectedEntryCandidates(snapshot, definition, instance);
     if (candidates.length > 1) {
       issues.push(
@@ -432,7 +443,8 @@ function prepareInstance(
   }
   if (definition.scope.selectedTargets) {
     const selected = instance.targetCharacterIds;
-    if (!Array.isArray(selected) || selected.length === 0) {
+    const eventTargetAvailable = definition.scope.nextCharacter === true && (eventEntries?.size ?? 0) > 0;
+    if ((!Array.isArray(selected) || selected.length === 0) && !eventTargetAvailable) {
       issues.push(
         issue(
           'mechanism-target',
@@ -445,9 +457,11 @@ function prepareInstance(
     }
     const known = new Set(snapshot.characters.map(character => character.id));
     if (
-      invalidTransfer(definition.scope, instance.characterId, selected) ||
-      selected.some(id => !Number.isInteger(id) || !known.has(id)) ||
-      new Set(selected).size !== selected.length
+      Array.isArray(selected) &&
+      selected.length > 0 &&
+      (invalidTransfer(definition.scope, instance.characterId, selected) ||
+        selected.some(id => !Number.isInteger(id) || !known.has(id)) ||
+        new Set(selected).size !== selected.length)
     ) {
       issues.push(
         issue(
@@ -472,7 +486,17 @@ function prepareInstance(
     );
     return undefined;
   }
-  if (!checkConditions(snapshot, definition, index, issues)) return undefined;
+  const declaredTrigger =
+    definition.timing?.trigger ??
+    (definition.requiresConditions?.length === 1 ? definition.requiresConditions[0] : undefined);
+  const manualTriggerDeclared = instance.condition?.status === 'confirmed' && instance.condition.basis === 'player';
+  const eventTrigger =
+    instance.coverageMode === 'ideal-flow' &&
+    declaredTrigger !== undefined &&
+    (eventEntries !== undefined || manualTriggerDeclared || options.assumeActive?.has(instance.id))
+      ? declaredTrigger
+      : undefined;
+  if (!checkConditions(snapshot, definition, index, issues, eventTrigger)) return undefined;
   const parameters = validateParameters(instance, definition, index, issues);
   if (!parameters) return undefined;
   const targets = mechanismTargets(snapshot, definition, instance.characterId, instance);
@@ -504,7 +528,7 @@ function prepareInstance(
       );
       return undefined;
     }
-    if (definition.operations.some(operation => operation.kind !== 'damageEffect')) {
+    if (eventEntries === undefined && definition.operations.some(operation => operation.kind !== 'damageEffect')) {
       issues.push(
         issue(
           'mechanism-unsupported',
@@ -517,6 +541,7 @@ function prepareInstance(
     }
   }
   if (
+    eventEntries === undefined &&
     definition.entrySelection === 'single-when-ambiguous' &&
     scopedEntries.length > 1 &&
     requestedEntryIds.length !== 1
@@ -617,6 +642,7 @@ function prepareInstance(
     operations: definition.operations,
     conflictKeys: new Map(),
     resonanceLevel: definition.equipment?.kind === 'weapon' ? character.rebuild?.weapon?.resonanceLevel : undefined,
+    ...(eventEntries === undefined ? {} : { eventEntryIds: new Set(eventEntries.keys()) }),
   };
 }
 
@@ -727,6 +753,7 @@ function applyStatModifier(
 }
 
 function statAffectsEntry(stat: string, entry: DamageEntry): boolean {
+  if (stat === 'breakBonus') return entry.formula === 'tune';
   if (isCoefficientFormula(entry.formula)) return false;
   if (stat === 'atkPct') return entry.baseStat === 'atk';
   if (stat === 'hpPct') return entry.baseStat === 'hp';
@@ -804,6 +831,109 @@ function synthesizeEffects(prepared: PreparedInstance, issues: CombatIssue[]): C
   return effects;
 }
 
+function statEffectKind(stat: string, entry: DamageEntry): SupportedEffectKind | undefined {
+  if (stat === 'atkPct') return 'atkPercent';
+  if (stat === 'hpPct') return 'hpPercent';
+  if (stat === 'defPct') return 'defPercent';
+  if (stat === 'critRate') return 'critRateBonus';
+  if (stat === 'critDmg') return 'critDamageBonus';
+  if (stat === 'breakBonus') return entry.formula === 'tune' ? 'tuneBreakBoost' : undefined;
+  if (stat === 'allDmg' || stat.endsWith('Dmg') || stat.startsWith('elementDmg:')) return 'damageBonus';
+  return undefined;
+}
+
+function synthesizeEventEffects(
+  prepared: PreparedInstance,
+  coverage: ReadonlyMap<string, MechanismEventHit>,
+  allPrepared: PreparedInstance[],
+  allCoverage: ReadonlyMap<string, ReadonlyMap<string, MechanismEventHit>> | undefined,
+  stats: Map<number, Record<string, number>>,
+  snapshot: CombatSnapshot,
+  context: MechanismSettlementContext,
+): CombatEffect[] {
+  const effects: CombatEffect[] = [];
+  const trigger =
+    prepared.definition.timing?.trigger ??
+    (prepared.definition.requiresConditions?.length === 1 ? prepared.definition.requiresConditions[0] : undefined);
+  for (const [entryId, eventHit] of coverage) {
+    const entry = snapshot.entries.find(item => item.id === entryId);
+    if (!entry) continue;
+    for (const operation of prepared.operations) {
+      let kind: SupportedEffectKind | undefined;
+      let value: number;
+      let detail: string;
+      if (operation.kind === 'damageEffect' || operation.kind === 'statModifier') {
+        const amount = evaluateMechanismAmount(operation.amount, eventHit.parameters, prepared.resonanceLevel);
+        if (!amount.ok) {
+          context.issues.push(
+            issue(
+              'mechanism-range',
+              'error',
+              `mechanisms.instances.${prepared.instance.id}.operations.${operation.id}`,
+              `${prepared.definition.name}: ${amount.reason}`,
+              entryId,
+            ),
+          );
+          continue;
+        }
+        value = amount.value;
+        kind = operation.kind === 'damageEffect' ? operation.effectKind : statEffectKind(operation.stat, entry);
+        if (operation.kind === 'statModifier' && !statAffectsEntry(operation.stat, entry)) continue;
+        if (!kind) {
+          addDecision(
+            context,
+            prepared,
+            operation,
+            false,
+            value,
+            `无法将 ${operation.kind === 'statModifier' ? operation.stat : operation.id} 限定到单条伤害`,
+            entry.ownerId,
+            entryId,
+          );
+          continue;
+        }
+        detail = `${prepared.definition.name} 根据有序事件按条目应用 ${value}${operation.kind === 'statModifier' ? `pp ${operation.stat}` : ''}`;
+      } else {
+        if (!entry.canCrit) continue;
+        const baseStats = stats.get(entry.ownerId) ?? {};
+        let source = baseStats[operation.fromStat] ?? 0;
+        for (const candidate of allPrepared) {
+          const candidateHit = allCoverage?.get(candidate.instance.id)?.get(entryId);
+          if (!candidateHit || !candidate.targets.includes(entry.ownerId)) continue;
+          for (const candidateOperation of candidate.operations) {
+            if (candidateOperation.kind !== 'statModifier' || candidateOperation.stat !== operation.fromStat) continue;
+            const amount = evaluateMechanismAmount(
+              candidateOperation.amount,
+              candidateHit.parameters,
+              candidate.resonanceLevel,
+            );
+            if (amount.ok) source += amount.value;
+          }
+        }
+        const surplus = Math.max(0, source - operation.threshold);
+        value = Math.min(operation.cap, surplus * operation.perPoint);
+        kind = 'critDamageBonus';
+        detail = `${operation.fromStat} ${source.toFixed(2)}pp 高于 ${operation.threshold}pp 的部分 ${surplus.toFixed(2)}pp × ${operation.perPoint} = ${value.toFixed(2)}pp，上限 ${operation.cap}pp`;
+      }
+      addDecision(context, prepared, operation, true, value, detail, entry.ownerId, entryId);
+      const effect: CombatEffect = {
+        id: `mechanism:${prepared.instance.id}:${operation.id}:${entryId}`,
+        label: `${prepared.definition.name} · ${operation.id}`,
+        kind,
+        value,
+        unit: effectUnit(kind),
+        scope: { kind: 'entry', entryId },
+        source: prepared.instance.source,
+        rule: mechanismRef(prepared.instance),
+      };
+      const otherConditions = (prepared.definition.requiresConditions ?? []).filter(item => item !== trigger);
+      if (otherConditions.length > 0) effect.requires = otherConditions;
+      effects.push(effect);
+    }
+  }
+  return effects;
+}
+
 function addDecision(
   context: MechanismSettlementContext,
   prepared: PreparedInstance,
@@ -812,6 +942,7 @@ function addDecision(
   value: number,
   detail: string,
   characterId?: number,
+  entryId?: string,
 ): void {
   context.decisions.push({
     instanceId: prepared.instance.id,
@@ -820,6 +951,7 @@ function addDecision(
     operationId: operation.id,
     kind: operation.kind,
     ...(characterId === undefined ? {} : { characterId }),
+    ...(entryId === undefined ? {} : { entryId }),
     applied,
     value,
     detail,
@@ -903,7 +1035,12 @@ export function resolveMechanismPlan(
   const addedPercent = new Map<string, number>();
 
   for (const item of prepared) {
-    context.instances.push({ instance: item.instance, definition: item.definition });
+    context.instances.push({
+      instance: item.instance,
+      definition: item.definition,
+      ...(item.eventEntryIds === undefined ? {} : { eventEntryIds: item.eventEntryIds }),
+    });
+    if (options.eventCoverage?.has(item.instance.id)) continue;
     for (const operation of item.operations) {
       if (operation.kind !== 'statModifier') continue;
       const amount = evaluateMechanismAmount(operation.amount, item.parameters, item.resonanceLevel);
@@ -950,6 +1087,7 @@ export function resolveMechanismPlan(
   }
 
   for (const item of prepared) {
+    if (options.eventCoverage?.has(item.instance.id)) continue;
     for (const operation of item.operations) {
       if (operation.kind !== 'attributeConversion') continue;
       for (const target of item.targets) {
@@ -975,7 +1113,12 @@ export function resolveMechanismPlan(
   }
 
   for (const item of prepared) {
-    context.effects.push(...synthesizeEffects(item, context.issues));
+    const eventEntries = options.eventCoverage?.get(item.instance.id);
+    context.effects.push(
+      ...(eventEntries
+        ? synthesizeEventEffects(item, eventEntries, prepared, options.eventCoverage, context.stats, snapshot, context)
+        : synthesizeEffects(item, context.issues)),
+    );
     if (!options.skipAudit && !options.assumeActive?.has(item.instance.id)) {
       const audit = auditInstance(snapshot, item.instance, item.definition);
       if (audit.needsReconfirmation) context.audits.push(audit);
@@ -991,9 +1134,12 @@ export function mechanismDecisionsForEntry(
 ): MechanismDecision[] {
   const decisions: MechanismDecision[] = [];
   for (const item of context.instances) {
+    const eventScoped = item.eventEntryIds !== undefined;
     if (
-      !item.definition.scope.team &&
-      !mechanismTargetsForEntry(item.definition, item.instance.characterId, item.instance).includes(entry.ownerId)
+      (eventScoped && !item.eventEntryIds?.has(entry.id)) ||
+      (!eventScoped &&
+        !item.definition.scope.team &&
+        !mechanismTargetsForEntry(item.definition, item.instance.characterId, item.instance).includes(entry.ownerId))
     )
       continue;
     for (const operation of item.definition.operations) {
@@ -1007,6 +1153,7 @@ export function mechanismDecisionsForEntry(
         candidate =>
           candidate.instanceId === item.instance.id &&
           candidate.operationId === operation.id &&
+          (candidate.entryId === undefined || candidate.entryId === entry.id) &&
           candidate.characterId === entry.ownerId,
       );
       if (decision) decisions.push(decision);
@@ -1288,22 +1435,44 @@ export function mechanismConditionState(
   const audit = auditInstance(snapshot, instance, definition);
   const needsReconfirmation = condition.status === 'confirmed' && audit.needsReconfirmation;
   const owner = snapshot.characters.find(character => character.id === instance.characterId);
+  const applicabilityReady =
+    owner !== undefined && applicabilityIssue(owner, definition, 'mechanisms.instances') === undefined;
   const chainReady = definition.requiresChain === undefined || (owner?.chains ?? 0) >= definition.requiresChain;
-  const conditionsReady = (definition.requiresConditions ?? []).every(conditionId =>
-    snapshot.conditions.includes(conditionId),
+  const eventHits =
+    instance.coverageMode === 'ideal-flow' && snapshot.plan !== undefined && snapshot.mechanisms !== undefined
+      ? evaluateMechanismEvents(
+          snapshot.plan,
+          snapshot.mechanisms,
+          snapshot.entries,
+          snapshot.conditions,
+          new Map(),
+          new Set(),
+          snapshot.characters,
+        ).hits.filter(hit => hit.instanceId === instance.id)
+      : [];
+  const eventDerived = eventHits.length > 0;
+  const trigger =
+    definition.timing?.trigger ??
+    (definition.requiresConditions?.length === 1 ? definition.requiresConditions[0] : undefined);
+  const manuallyConfirmed = condition.status === 'confirmed' && condition.basis === 'player';
+  const conditionsReady = (definition.requiresConditions ?? []).every(
+    conditionId =>
+      snapshot.conditions.includes(conditionId) || (conditionId === trigger && (eventDerived || manuallyConfirmed)),
   );
-  const targetsReady = definition.scope.selectedTargets !== true || (instance.targetCharacterIds?.length ?? 0) > 0;
+  const targetsReady =
+    definition.scope.selectedTargets !== true || (instance.targetCharacterIds?.length ?? 0) > 0 || eventDerived;
   const selectionReady = !(definition.entrySelection === 'explicit' && (instance.selectedEntryIds?.length ?? 0) === 0);
   const active =
     instance.enabled !== false &&
     instance.verification === 'verified' &&
     definition.verification === 'verified' &&
     definition.unsupported === undefined &&
+    applicabilityReady &&
     chainReady &&
     conditionsReady &&
     targetsReady &&
     selectionReady &&
-    condition.status === 'confirmed' &&
+    (condition.status === 'confirmed' || eventDerived) &&
     !needsReconfirmation;
   return { condition, active, needsReconfirmation, changes: audit.changes };
 }
@@ -1312,6 +1481,13 @@ function staleDetail(name: string, changes: MechanismAuditChange[]): string {
   return `${name} 的已确认条件已变化：${changes
     .map(change => `${change.field}:${change.label} ${change.before}→${change.after}`)
     .join('; ')}；请重新确认状态、次数或覆盖条件`;
+}
+
+function isEventDrivenInstance(instance: MechanismInstance): boolean {
+  return (
+    instance.coverageMode === 'ideal-flow' &&
+    !(instance.condition?.status === 'confirmed' && instance.condition.basis === 'player')
+  );
 }
 
 /** Top-level plan audit: emit condition/stale issues once and return instances the per-round slices must skip. */
@@ -1331,6 +1507,7 @@ export function auditMechanismPlan(
     if (definition.verification !== 'verified' || instance.verification !== 'verified' || definition.unsupported) {
       continue;
     }
+    if (isEventDrivenInstance(instance)) continue;
     if (options.assumeActive?.has(instance.id)) continue;
     const condition = mechanismConditionOf(instance);
     if (condition.status !== 'confirmed') {
@@ -1666,14 +1843,64 @@ export function inspectDamageParameters(
       issues: [issue('unknown-reference', 'error', `entries.${entryId}`, `伤害条目 ${entryId} 不在方案中`)],
     };
   }
-  const context = resolveMechanismPlan(snapshot);
   const plan = mechanismPlanOf(snapshot);
+  const eventCoverage = new Map<string, Map<string, MechanismEventHit>>();
+  const eventIssues = snapshot.plan
+    ? evaluateMechanismEvents(
+        snapshot.plan,
+        snapshot.mechanisms,
+        snapshot.entries,
+        snapshot.conditions,
+        new Map(),
+        new Set(),
+        snapshot.characters,
+      )
+    : undefined;
+  if (eventIssues && snapshot.plan) {
+    const roundOverrides = new Map(
+      snapshot.plan.rounds.map(round => [
+        round.id,
+        new Map((round.mechanismOverrides ?? []).map(override => [override.instanceId, override.hitIds])),
+      ]),
+    );
+    for (const hit of eventIssues.hits) {
+      if (hit.entryId !== entry.id) continue;
+      const instance = plan.instances.find(item => item.id === hit.instanceId);
+      const definition = instance ? definitionFor(instance, plan) : undefined;
+      if (!instance || !definition || mechanismConditionState(snapshot, instance, definition).needsReconfirmation)
+        continue;
+      const selected = roundOverrides.get(hit.roundId)?.get(hit.instanceId);
+      if (
+        selected !== undefined &&
+        !selected.includes(entry.id) &&
+        !selected.includes(entry.attribution?.localHitId ?? '')
+      ) {
+        continue;
+      }
+      const coverage = eventCoverage.get(hit.instanceId) ?? new Map<string, MechanismEventHit>();
+      coverage.set(entry.id, hit);
+      eventCoverage.set(hit.instanceId, coverage);
+    }
+  }
+  const context =
+    eventCoverage.size === 0
+      ? resolveMechanismPlan(snapshot)
+      : resolveMechanismPlan(snapshot, {
+          assumeActive: new Set(eventCoverage.keys()),
+          eventCoverage,
+        });
   const mechanisms: DamageMechanismView[] = [];
   for (const instance of plan.instances) {
     if (instance.enabled === false) continue;
     const definition = definitionFor(instance, plan);
     if (!definition) continue;
-    if (!instanceMatchesEntry(snapshot, instance, definition, entry)) continue;
+    const eventHit = eventCoverage.get(instance.id)?.get(entry.id);
+    const eventTargetKnown =
+      definition.scope.nextCharacter === true &&
+      eventIssues?.activations.some(
+        activation => activation.instanceId === instance.id && activation.targetCharacterId === entry.ownerId,
+      ) === true;
+    if (!eventHit && !eventTargetKnown && !instanceMatchesEntry(snapshot, instance, definition, entry)) continue;
     const state = mechanismConditionState(snapshot, instance, definition);
     mechanisms.push({
       instanceId: instance.id,
@@ -1690,14 +1917,20 @@ export function inspectDamageParameters(
           (definition.entrySelection === 'single-when-ambiguous' &&
             affectedEntriesFor(snapshot, instance, definition).length > 1)),
       condition: state.condition,
-      active: state.active,
+      active: instance.coverageMode === 'ideal-flow' ? eventHit !== undefined : state.active,
       needsReconfirmation: state.needsReconfirmation,
-      parameters: parameterViews(snapshot, context, instance, definition),
+      parameters: parameterViews(snapshot, context, instance, definition).map(parameter => ({
+        ...parameter,
+        ...(eventHit === undefined ? {} : { affectedEntries: [...new Set([...parameter.affectedEntries, entry.id])] }),
+        ...(eventHit?.parameters[parameter.parameterId] === undefined
+          ? {}
+          : { current: eventHit.parameters[parameter.parameterId] }),
+      })),
     });
   }
   return {
     ok: true,
-    issues: context.issues,
+    issues: [...(eventIssues?.issues ?? []), ...context.issues],
     value: {
       entryId: entry.id,
       ownerId: entry.ownerId,
@@ -2096,6 +2329,7 @@ export function addMechanism(snapshot: CombatSnapshot, request: AddMechanismRequ
     parameters,
     verification: 'verified',
     enabled: true,
+    ...(definition.timing === undefined ? {} : { coverageMode: 'ideal-flow' as const }),
     source: structuredClone(definition.source),
     assumptions: [...definition.assumptions],
     condition: { status: 'unknown', basis: 'agent', recordedAt: new Date().toISOString() },
@@ -3215,6 +3449,103 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
           }
         }
       }
+      if (definition.eventBehavior !== undefined) {
+        const behavior = definition.eventBehavior;
+        if (!record(behavior)) {
+          bad('schema', 'eventBehavior 必须是对象', `${at}.eventBehavior`);
+        } else {
+          if (
+            behavior.ownerModeForTrigger !== undefined &&
+            (typeof behavior.ownerModeForTrigger !== 'string' || behavior.ownerModeForTrigger.trim() === '')
+          ) {
+            bad('schema', 'ownerModeForTrigger 必须是非空字符串', `${at}.eventBehavior.ownerModeForTrigger`);
+          }
+          if (behavior.initialParameters !== undefined) {
+            if (!record(behavior.initialParameters)) {
+              bad('schema', 'initialParameters 必须是对象', `${at}.eventBehavior.initialParameters`);
+            } else {
+              for (const [parameter, value] of Object.entries(behavior.initialParameters)) {
+                if (typeof value !== 'number' || !Number.isFinite(value)) {
+                  bad(
+                    'schema',
+                    'initialParameters 必须是有限数字',
+                    `${at}.eventBehavior.initialParameters.${parameter}`,
+                  );
+                }
+              }
+            }
+          }
+          if (
+            behavior.expiresOnOwnerModeChange !== undefined &&
+            typeof behavior.expiresOnOwnerModeChange !== 'boolean'
+          ) {
+            bad('schema', 'expiresOnOwnerModeChange 必须是布尔值', `${at}.eventBehavior.expiresOnOwnerModeChange`);
+          }
+          for (const key of ['expiresOnTargetSwitch', 'persistsAcrossRounds', 'requiresExplicitMode']) {
+            if (behavior[key] !== undefined && typeof behavior[key] !== 'boolean') {
+              bad('schema', `${key} 必须是布尔值`, `${at}.eventBehavior.${key}`);
+            }
+          }
+          if (behavior.retrigger !== undefined && behavior.retrigger !== 'reset' && behavior.retrigger !== 'stack') {
+            bad('schema', 'retrigger 必须是 reset 或 stack', `${at}.eventBehavior.retrigger`);
+          }
+          if (
+            behavior.maxCoveredSteps !== undefined &&
+            (typeof behavior.maxCoveredSteps !== 'number' ||
+              !Number.isInteger(behavior.maxCoveredSteps) ||
+              behavior.maxCoveredSteps < 1)
+          ) {
+            bad('schema', 'maxCoveredSteps 必须是正整数', `${at}.eventBehavior.maxCoveredSteps`);
+          }
+          if (behavior.transitions !== undefined) {
+            if (!Array.isArray(behavior.transitions)) {
+              bad('schema', 'transitions 必须是数组', `${at}.eventBehavior.transitions`);
+            } else {
+              behavior.transitions.forEach((transition, transitionIndex) => {
+                const transitionPath = `${at}.eventBehavior.transitions[${transitionIndex}]`;
+                if (!record(transition)) {
+                  bad('schema', 'transition 必须是对象', transitionPath);
+                  return;
+                }
+                if (!record(transition.when) || !['cast', 'hit', 'apply'].includes(String(transition.when.kind))) {
+                  bad('schema', 'when.kind 必须是 cast、hit 或 apply', `${transitionPath}.when`);
+                } else {
+                  const field = transition.when.kind === 'apply' ? 'effect' : 'trigger';
+                  if (transition.when[field] !== undefined && typeof transition.when[field] !== 'string') {
+                    bad('schema', `${field} 必须是字符串`, `${transitionPath}.when.${field}`);
+                  }
+                }
+                if (
+                  transition.actor !== undefined &&
+                  !['owner', 'target', 'team', 'any'].includes(String(transition.actor))
+                ) {
+                  bad('schema', 'actor 必须是 owner、target、team 或 any', `${transitionPath}.actor`);
+                }
+                if (!Array.isArray(transition.changes)) {
+                  bad('schema', 'changes 必须是数组', `${transitionPath}.changes`);
+                } else {
+                  transition.changes.forEach((change, changeIndex) => {
+                    const changePath = `${transitionPath}.changes[${changeIndex}]`;
+                    if (!record(change)) {
+                      bad('schema', 'parameter change 必须是对象', changePath);
+                      return;
+                    }
+                    if (typeof change.parameter !== 'string' || change.parameter.trim() === '') {
+                      bad('schema', 'parameter 必须是非空字符串', `${changePath}.parameter`);
+                    }
+                    if (!['set', 'add', 'consume'].includes(String(change.action))) {
+                      bad('schema', 'action 必须是 set、add 或 consume', `${changePath}.action`);
+                    }
+                    if (typeof change.value !== 'number' || !Number.isFinite(change.value)) {
+                      bad('schema', 'value 必须是有限数字', `${changePath}.value`);
+                    }
+                  });
+                }
+              });
+            }
+          }
+        }
+      }
       if (definition.equipment !== undefined) {
         const equipment = definition.equipment;
         if (!record(equipment)) {
@@ -3410,6 +3741,9 @@ export function inspectMechanismPlan(input: unknown, path: string): CombatIssue[
       }
       if (instance.enabled === undefined || typeof instance.enabled !== 'boolean')
         bad('missing-field', 'enabled 必须是布尔值', `${at}.enabled`);
+      if (instance.coverageMode !== undefined && instance.coverageMode !== 'ideal-flow') {
+        bad('schema', 'coverageMode 仅支持 ideal-flow', `${at}.coverageMode`);
+      }
       if (instance.source === undefined || !record(instance.source) || typeof instance.source.kind !== 'string') {
         bad('missing-field', '实例 source 必须是带 kind 的对象', `${at}.source`);
       }

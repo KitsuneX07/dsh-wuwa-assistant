@@ -11,6 +11,7 @@ import type {
   CombatSnapshot,
   CombatSummary,
   DamageResult,
+  MechanismInstance,
   MechanismPlan,
   RotationHitView,
   RotationReport,
@@ -19,6 +20,8 @@ import type {
 } from '../../shared/combat/contracts.ts';
 import { classifyPlacement, expandCombatPlan, planAssumptions } from '../../shared/combat/plan.ts';
 import type { PlanExpansion } from '../../shared/combat/plan.ts';
+import { evaluateMechanismEvents } from '../../shared/combat/events.ts';
+import type { MechanismEventHit } from '../../shared/combat/events.ts';
 import { auditMechanismPlan, resolveMechanismPlan } from './mechanisms.ts';
 import type { MechanismSettlementOptions } from './mechanisms.ts';
 import { emptySummary, reportFromResults } from './report.ts';
@@ -52,42 +55,88 @@ function take(results: DamageResult[]): CombatSummary {
   return summary;
 }
 
+interface RoundMechanisms {
+  plan?: MechanismPlan;
+  eventCoverage: ReadonlyMap<string, ReadonlyMap<string, MechanismEventHit>>;
+  eventActive: Set<string>;
+}
+
+function isEventDriven(instance: MechanismInstance, options: MechanismSettlementOptions = {}): boolean {
+  return (
+    instance.coverageMode === 'ideal-flow' &&
+    !(instance.condition?.status === 'confirmed' && instance.condition.basis === 'player') &&
+    !options.assumeActive?.has(instance.id)
+  );
+}
+
+function remapSelection(ids: string[], roundId: string, entries: CombatSnapshot['entries']): string[] {
+  return ids.flatMap(id =>
+    entries
+      .filter(entry => entry.turnId === roundId && (entry.attribution?.localHitId === id || entry.id === id))
+      .map(entry => entry.id),
+  );
+}
+
 function mechanismsForRound(
   plan: MechanismPlan | undefined,
   round: CombatRound,
   entries: CombatSnapshot['entries'],
   options: MechanismSettlementOptions = {},
-): MechanismPlan | undefined {
-  if (!plan) return undefined;
-  return {
-    ...plan,
-    instances: plan.instances.map(instance => {
-      const clone = structuredClone(instance);
-      clone.id = `${round.id}::${instance.id}`;
-      const settlement = options.overrides?.get(instance.id);
-      if (settlement?.parameters) clone.parameters = { ...clone.parameters, ...settlement.parameters };
-      const override = round.mechanismOverrides?.find(item => item.instanceId === instance.id);
-      if (override?.parameters) clone.parameters = { ...clone.parameters, ...override.parameters };
-      const hasSettlementSelection = settlement?.selectedEntryIds !== undefined;
-      const hasRoundSelection = override?.hitIds !== undefined;
-      const selected = hasRoundSelection
-        ? override?.hitIds
-        : hasSettlementSelection
-          ? settlement?.selectedEntryIds
-          : instance.selectedEntryIds;
-      if (hasRoundSelection || hasSettlementSelection) {
-        if (selected !== undefined && selected.length > 0) {
-          const remapped = selected.flatMap(id =>
-            entries
-              .filter(entry => entry.turnId === round.id && (entry.attribution?.localHitId === id || entry.id === id))
-              .map(entry => entry.id),
-          );
-          if (remapped.length === 0) clone.enabled = false;
-          else clone.selectedEntryIds = [...new Set(remapped)];
-        } else {
-          delete clone.selectedEntryIds;
+  eventHits: readonly MechanismEventHit[] = [],
+  inactive: ReadonlySet<string> = new Set(),
+): RoundMechanisms {
+  const eventCoverage = new Map<string, ReadonlyMap<string, MechanismEventHit>>();
+  const eventActive = new Set<string>();
+  if (!plan) return { eventCoverage, eventActive };
+  const instances = plan.instances.map(instance => {
+    const clone = structuredClone(instance);
+    clone.id = `${round.id}::${instance.id}`;
+    const settlement = options.overrides?.get(instance.id);
+    if (settlement?.parameters) clone.parameters = { ...clone.parameters, ...settlement.parameters };
+    const override = round.mechanismOverrides?.find(item => item.instanceId === instance.id);
+    if (override?.parameters) clone.parameters = { ...clone.parameters, ...override.parameters };
+    if (isEventDriven(instance, options)) {
+      const selections = [instance.selectedEntryIds, settlement?.selectedEntryIds, override?.hitIds].filter(
+        (ids): ids is string[] => ids !== undefined,
+      );
+      let selected: string[] | undefined;
+      if (selections.length > 0) {
+        selected = remapSelection(selections[0] ?? [], round.id, entries);
+        for (const ids of selections.slice(1)) {
+          const allowed = new Set(remapSelection(ids, round.id, entries));
+          selected = selected.filter(id => allowed.has(id));
         }
-      } else if (selected !== undefined && selected.length > 0) {
+        selected = [...new Set(selected)];
+        if (selected.length === 0) clone.enabled = false;
+        else clone.selectedEntryIds = selected;
+      }
+      const allowed = selected === undefined ? undefined : new Set(selected);
+      const hits = new Map<string, MechanismEventHit>();
+      for (const hit of eventHits) {
+        if (hit.instanceId !== instance.id || hit.roundId !== round.id || (allowed && !allowed.has(hit.entryId)))
+          continue;
+        hits.set(hit.entryId, {
+          ...hit,
+          parameters: { ...hit.parameters, ...settlement?.parameters, ...override?.parameters },
+        });
+      }
+      if (hits.size > 0 && clone.enabled !== false && !inactive.has(instance.id)) {
+        eventCoverage.set(clone.id, hits);
+        eventActive.add(clone.id);
+      } else {
+        clone.enabled = false;
+      }
+      return clone;
+    }
+    const hasSettlementSelection = settlement?.selectedEntryIds !== undefined;
+    const hasRoundSelection = override?.hitIds !== undefined;
+    const selected = hasRoundSelection
+      ? override?.hitIds
+      : hasSettlementSelection
+        ? settlement?.selectedEntryIds
+        : instance.selectedEntryIds;
+    if (hasRoundSelection || hasSettlementSelection) {
+      if (selected !== undefined && selected.length > 0) {
         const remapped = selected.flatMap(id =>
           entries
             .filter(entry => entry.turnId === round.id && (entry.attribution?.localHitId === id || entry.id === id))
@@ -95,10 +144,17 @@ function mechanismsForRound(
         );
         if (remapped.length === 0) clone.enabled = false;
         else clone.selectedEntryIds = [...new Set(remapped)];
+      } else {
+        delete clone.selectedEntryIds;
       }
-      return clone;
-    }),
-  };
+    } else if (selected !== undefined && selected.length > 0) {
+      const remapped = remapSelection(selected, round.id, entries);
+      if (remapped.length === 0) clone.enabled = false;
+      else clone.selectedEntryIds = [...new Set(remapped)];
+    }
+    return clone;
+  });
+  return { plan: { ...plan, instances }, eventCoverage, eventActive };
 }
 
 function auditMechanisms(snapshot: CombatSnapshot, entries: CombatSnapshot['entries'], issues: CombatIssue[]): void {
@@ -282,29 +338,81 @@ export function settleCombatPlan(
     }
   }
   auditMechanisms(snapshot, expansion.entries, issues);
+  const selectionOverrides = new Map(
+    [...(options.overrides ?? [])].flatMap(([id, override]) =>
+      override.selectedEntryIds === undefined ? [] : [[id, override.selectedEntryIds] as const],
+    ),
+  );
+  const eventReport = evaluateMechanismEvents(
+    plan,
+    snapshot.mechanisms,
+    expansion.entries,
+    reporting.conditions,
+    selectionOverrides,
+    options.assumeActive,
+    snapshot.characters,
+  );
+  issues.push(...eventReport.issues);
   const inactive = auditMechanismPlan(reporting, options, issues);
+  const eventCoverageCounts = new Map<string, number>();
   const results: DamageResult[] = [];
   for (const round of plan.rounds) {
     const roundEntries = expansion.entries.filter(entry => entry.turnId === round.id);
+    const roundMechanisms = mechanismsForRound(
+      snapshot.mechanisms,
+      round,
+      expansion.entries,
+      options,
+      eventReport.hits,
+      inactive,
+    );
     const slice: CombatSnapshot = {
       ...reporting,
       entries: roundEntries,
       plan: undefined,
-      mechanisms: mechanismsForRound(snapshot.mechanisms, round, expansion.entries, options),
+      mechanisms: roundMechanisms.plan,
     };
-    const roundAssumed =
-      options.assumeActive === undefined
-        ? undefined
-        : new Set([...options.assumeActive].map(id => `${round.id}::${id}`));
+    const roundAssumed = new Set([...(options.assumeActive ?? []).values()].map(id => `${round.id}::${id}`));
+    for (const id of roundMechanisms.eventActive) roundAssumed.add(id);
     const roundInactive = new Set([...inactive].map(id => `${round.id}::${id}`));
     const context = resolveMechanismPlan(slice, {
-      ...(roundAssumed === undefined ? {} : { assumeActive: roundAssumed }),
+      ...(roundAssumed.size === 0 ? {} : { assumeActive: roundAssumed }),
+      ...(roundMechanisms.eventCoverage.size === 0 ? {} : { eventCoverage: roundMechanisms.eventCoverage }),
       ...(roundInactive.size === 0 ? {} : { inactive: roundInactive }),
       skipAudit: true,
       quietStatus: true,
     });
     issues.push(...context.issues);
-    results.push(...settleSnapshot(slice, context, knownEntries));
+    const settledRound = settleSnapshot(slice, context, knownEntries);
+    results.push(...settledRound);
+    const settledById = new Map(settledRound.map(result => [result.entryId, result]));
+    for (const [roundInstanceId, hits] of roundMechanisms.eventCoverage) {
+      const instanceId = roundInstanceId.slice(`${round.id}::`.length);
+      const appliedCount = [...hits.keys()].filter(entryId => {
+        const result = settledById.get(entryId);
+        return (
+          result?.mechanisms?.some(decision => decision.instanceId === roundInstanceId && decision.applied) ||
+          result?.effects.some(decision => decision.rule?.instanceId === roundInstanceId && decision.applied)
+        );
+      }).length;
+      eventCoverageCounts.set(instanceId, (eventCoverageCounts.get(instanceId) ?? 0) + appliedCount);
+    }
+  }
+  for (const [instanceId, count] of eventCoverageCounts) {
+    const instance = snapshot.mechanisms?.instances.find(item => item.id === instanceId);
+    if (count === 0 || (instance?.condition?.status === 'confirmed' && instance.condition.basis === 'player')) continue;
+    const definition = snapshot.mechanisms?.definitions.find(
+      item => item.id === instance?.definitionId && item.version === instance.definitionVersion,
+    );
+    if (!definition) continue;
+    issues.push(
+      issue(
+        'mechanism-condition',
+        'assumption',
+        `mechanisms.instances.${instanceId}.events`,
+        `${definition.name} 按有序步骤事件推导理想流程，计入 ${count} 个范围内条目；${definition.timing?.durationSeconds ?? '?'} 秒只作资料与诊断，不裁剪覆盖`,
+      ),
+    );
   }
   const report = reportFromResults(reporting, results, issues);
   report.turns = plan.rounds.map(round => ({

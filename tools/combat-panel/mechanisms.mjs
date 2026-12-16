@@ -280,7 +280,8 @@ function compile(key, spec) {
     ...(kind === 'chain' && { requiresChain: tier }),
     ...(!character && { equipment: { kind, id: owner, ...(kind === 'sonata' && { pieces: tier }) } }),
     ...(!spec.always && { requiresConditions: [trigger] }),
-    ...(duration && { timing: { durationSeconds: duration } }),
+    ...(duration && { timing: { durationSeconds: duration, ...(spec.eventBehavior && { trigger }) } }),
+    eventBehavior: spec.eventBehavior,
     scope,
     entrySelection: spec.selection,
     parameters,
@@ -298,9 +299,9 @@ function compile(key, spec) {
       lang,
     },
     assumptions: [
-      spec.always
+      !spec.eventBehavior && (spec.always
         ? '仅计所列条款，确认解锁及适用范围后生效。'
-        : '仅计所列条款，需声明触发和实际覆盖，切人、互斥、消耗与刷新按原文确认。',
+        : '仅计所列条款，需声明触发和实际覆盖，切人、互斥、消耗与刷新按原文确认。'),
       spec.assumption,
     ].filter(Boolean),
     verification: 'verified',

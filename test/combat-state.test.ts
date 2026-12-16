@@ -330,6 +330,50 @@ test('mechanism timeline computes trigger windows from step triggers and declare
   assert.ok(untimedReport.issues.some(item => item.code === 'state-timing' && item.detail.includes('缺少可计算时间')));
 });
 
+test('ordered events require a team member and unique hits belonging to that actor and step', () => {
+  const input = plan([
+    {
+      id: 'round-1',
+      role: 'opener',
+      steps: [
+        step(
+          'events',
+          {
+            events: [
+              { kind: 'switch', characterId: 9999 },
+              { kind: 'hit', characterId: 1413, hitIds: ['missing-hit'] },
+              { kind: 'hit', characterId: 1209, hitIds: ['declared-hit'] },
+              { kind: 'hit', characterId: 1413, hitIds: ['declared-hit'] },
+              { kind: 'hit', characterId: 1413, hitIds: ['declared-hit'] },
+            ],
+          },
+          [planHit('declared-hit', 1413)],
+        ),
+      ],
+    },
+  ]);
+  const issues = inspectCombatPlan(input);
+  assert.ok(issues.some(item => item.path.endsWith('events[0].characterId') && item.code === 'unknown-reference'));
+  assert.ok(issues.some(item => item.path.endsWith('events[1].hitIds[0]') && item.code === 'unknown-reference'));
+  assert.ok(issues.some(item => item.path.endsWith('events[2].hitIds[0]') && item.code === 'invalid-value'));
+  assert.ok(issues.some(item => item.path.endsWith('events[4].hitIds[0]') && item.code === 'invalid-value'));
+
+  const cycle = plan([
+    {
+      id: 'cycle-1',
+      role: 'cycle',
+      templateId: 'cycle',
+      overrides: [
+        { stepId: 'events', state: { events: [{ kind: 'hit', characterId: 1209, hitIds: ['declared-hit'] }] } },
+      ],
+    },
+  ]);
+  cycle.templates = [
+    { id: 'cycle', label: '循环', steps: [step('events', undefined, [planHit('declared-hit', 1413)])] },
+  ];
+  assert.ok(inspectCombatPlan(cycle).some(item => item.path.endsWith('overrides[0].state.events[0].hitIds[0]')));
+});
+
 test('skill state extraction reads cooldown, energy cost and concerto rows at the requested level', () => {
   const data = {
     id: 1413,

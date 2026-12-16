@@ -264,7 +264,16 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       report: evaluatePlanState(plan),
       stepStateSuggestions,
       suggestedState: evaluatePlanState(applyStepStateSuggestions(plan, stepStateSuggestions.suggestions)),
-      timeline: timelineWithEntryCoverage(snapshot, evaluateMechanismTimeline(plan, snapshot.mechanisms)),
+      timeline: timelineWithEntryCoverage(
+        snapshot,
+        evaluateMechanismTimeline(
+          plan,
+          snapshot.mechanisms,
+          snapshot.entries,
+          snapshot.conditions,
+          snapshot.characters,
+        ),
+      ),
     };
   }
 
@@ -1115,6 +1124,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
             ...(item.definition.requiresConditions && { requiresConditions: item.definition.requiresConditions }),
             ...(item.definition.requiresChain && { requiresChain: item.definition.requiresChain }),
             ...(item.definition.timing && { timing: item.definition.timing }),
+            ...(item.definition.eventBehavior && { eventBehavior: item.definition.eventBehavior }),
             ...(item.definition.notes && { notes: item.definition.notes }),
             ...(item.definition.entrySelection && {
               entrySelection: item.definition.entrySelection,
@@ -2444,14 +2454,19 @@ function timelineWithEntryCoverage(
         item => item.id === instance.definitionId && item.version === instance.definitionVersion,
       );
       if (!definition) return entry;
-      const scoped = mechanismScopeEntryIds(snapshot, definition, instance.characterId, instance);
+      const scoped =
+        instance.coverageMode === 'ideal-flow' && entry.coveredEntryIds !== undefined
+          ? [...new Set(entry.coveredEntryIds)]
+          : mechanismScopeEntryIds(snapshot, definition, instance.characterId, instance);
       const selected =
         instance.selectedEntryIds === undefined
           ? scoped
           : scoped.filter(entryId => instance.selectedEntryIds?.includes(entryId));
-      const covered = new Set<string>();
-      for (const step of entry.coveredSteps) {
-        for (const hitId of step.hitIds) covered.add(`${step.roundId}::${hitId}`);
+      const covered = new Set(entry.coveredEntryIds ?? []);
+      if (entry.coveredEntryIds === undefined) {
+        for (const step of entry.coveredSteps) {
+          for (const hitId of step.hitIds) covered.add(`${step.roundId}::${hitId}`);
+        }
       }
       return {
         ...entry,
