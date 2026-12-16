@@ -141,9 +141,9 @@ export interface SkillLevelTrialInput {
 }
 
 export interface StatChangeTrialInput {
-  /** Final build stat key, e.g. critRate, critDmg, skillDmg, elementDmg:热熔. */
+  /** atkFlat or a final percentage stat such as critRate, skillDmg or elementDmg:热熔. */
   stat: string;
-  /** Additive percentage-point change applied only in the temporary trial copy. */
+  /** Additive attack points for atkFlat, percentage points otherwise. */
   amount: number;
 }
 
@@ -155,7 +155,7 @@ export interface TrialSpec {
   chains?: number;
   /** Temporarily shift frozen rate_lv indices for this character's matching hits. */
   skillLevels?: SkillLevelTrialInput[];
-  /** Temporarily add final stat deltas (percent points) to this character's build. */
+  /** Temporary deltas applied after any equipment rebuild. */
   statChanges?: StatChangeTrialInput[];
   round?: { roundId: string } & RoundPatch;
   plan?: CombatPlan;

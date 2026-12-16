@@ -926,7 +926,17 @@ test('the tool exposes the moves action and keeps read-back hits addressable', a
         [ROW.compoundB[9] / 100, 4],
       ],
     );
-    assert.equal(JSON.stringify(short.detail).match(/落地后接第3段/g)?.length, 1);
+    const skill = await tool.execute({ action: 'moves', query: { character: 9001, skill: '常态攻击' } }, exec);
+    assert.match(JSON.stringify(skill.detail), /落地后接第3段/);
+    const passive = await tool.execute({ action: 'moves', query: { character: 9001, skill: '固有技能' } }, exec);
+    const passiveDetail = passive.detail;
+    assert.ok(passiveDetail && typeof passiveDetail === 'object' && 'skills' in passiveDetail);
+    assert.ok(Array.isArray(passiveDetail.skills));
+    assert.deepEqual(
+      passiveDetail.skills.map(node => node.skillName),
+      ['测试固有'],
+    );
+    assert.doesNotMatch(JSON.stringify(short.detail), /落地后接第3段/);
     assert.doesNotMatch(JSON.stringify(short.detail), /"candidates"/);
     assert.match(JSON.stringify(full.detail), /"candidates"/);
     const tune = { id: 'tune', ownerId: 1413, formula: 'tune' };
@@ -1124,26 +1134,31 @@ test('real move links reach the tool and validate diagnoses an early segment wit
     const exec = { signal: new AbortController().signal };
     const compact = await tool.execute({ action: 'moves', query: { character: 1413 } }, exec);
     assert.equal(compact.ok, true);
+    assert.deepEqual(JSON.parse(JSON.stringify(compact)), compact, 'DSH requires lossless JSON for move links');
     const detail = compact.detail as {
-      links: { kind: string; quote: string }[];
+      links: { id: string; kind: string; quote: string; to: { label: string }[] }[];
       hints: { quote: string }[];
-      checklist: string[];
-      moves: { label: string; links?: { kind: string }[] }[];
+      skillsOmitted: number;
+      moves: { label: string; links?: { kind: string; linkId: string }[] }[];
     };
     assert.ok(detail.links.some(link => link.kind === 'follow-up' && /落地后/.test(link.quote)));
     assert.ok(detail.hints.some(hint => /共鸣技能替换为浮声一刹·凌霄/.test(hint.quote)));
-    assert.ok(detail.checklist.some(item => /Same-node candidates/.test(item)));
+    assert.ok(detail.skillsOmitted > 0);
+    const air = detail.moves.find(row => row.label === '空中攻击·弦剑第三段伤害');
+    const follow = detail.links.find(link => link.id === air?.links?.[0].linkId);
+    assert.equal(follow?.kind, 'follow-up');
     assert.deepEqual(
-      detail.moves.find(row => row.label === '空中攻击·弦剑第三段伤害')?.links?.map(link => link.kind),
-      ['follow-up'],
+      follow?.to.map(row => row.label),
+      ['普攻·弦剑第三段伤害'],
     );
     assert.doesNotMatch(JSON.stringify(compact), /"(damageId|resolve|attributes)":/);
     const full = await tool.execute(
       { action: 'moves', query: { character: 1413, move: '空中攻击·弦剑第三段伤害' } },
       exec,
     );
-    const fullDetail = full.detail as { moves: { segments: { candidates: string[] }[] }[] };
+    const fullDetail = full.detail as { moves: { segments: { candidates: string[] }[] }[]; checklist: string[] };
     assert.ok(fullDetail.moves[0]?.segments[0]?.candidates.length);
+    assert.ok(fullDetail.checklist.some(item => /Same-node candidates/.test(item)));
 
     const bad = service.validate(role, {
       characters: [1413, 1211, 1209],

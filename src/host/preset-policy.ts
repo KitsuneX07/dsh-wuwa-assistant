@@ -44,7 +44,7 @@ export function apply(ctx: PresetPolicyContext): void {
   ctx.systemPrompt.section({
     name: 'wuwa:combat',
     order: 1,
-    text: '战斗方案统一通过 wuwa_combat 和插件工具完成，不要手写内部快照，也不要为绕过工具限制搜索本机文件、源码、账号数据或执行终端；工具暂不具备的能力（例如 trial.statChanges 不支持固定攻击力）要如实说明限制，不能假装支持或另找途径绕过。玩家给出明确手法时，先用 moves 定位需要的招式行，再用紧凑有序动作（move、action、mode、effect、basis）直接 validate，检查实际触发、假设和缺口后 create 一次只保存一份方案，需要时再 read/detail/state；不要把 rules 当逐条清单反复查询，也不要手工叠加已由有序动作自动推导的效果，只有出现针对性缺口或需要替换规则时才查 rules、编辑机制或写显式 state.events。已核验规则由有序动作自动推导的理想流程覆盖会以 condition=assumed、origin=derived 标注为推定并计入伤害，这不等于玩家确认；普通未确认规则不计入，工具不能写入 confirmed/basis:player，也不能用 create.effects 手填已收录机制类型绕过条件，未审核规则不得生效。只有比较普通未确认规则时才用 trial.assume 做同一手法和窗口的临时差值并解释影响条目，临时试算不保存、不改基准/修订/个人练度，玩家确认由 Web 面板或受信服务接口完成。写入和撤销要带上一次读到的 revision；练度刷新后先说明方案已过期，只有用户明确确认才更新。固定手法的换装才是装备收益；同一窗口里手法不同时只能报窗口总伤并列出命中、状态、覆盖、角色和轮次差异，不能当装备收益；缺关键输入、部分结算、敌人不同或窗口不明时不要报收益。',
+    text: '战斗方案只用 wuwa_combat 和插件工具处理。能力不足时如实说明，禁止手写快照或搜索本机文件、源码、账号、运行终端来绕过限制。明确手法只用 moves 查计伤角色，缺缓存按报错批量加载。无伤害动作按玩家描述直接填，apply 的 basis 写明依据。先用完整手法 validate，再按逐条结算和来源解释增益，核对后 create 一次。预检前无需查规则或技能原文，仅对预检留下的具体缺口补查 rules 或 wuwa_db。标明理想流程假设，不能代替玩家确认。只有固定手法的换装可报装备收益。手法不同只比较同窗口总伤并说明差异，缺少关键输入、部分结算、敌人不同或窗口不明时不报收益。',
   });
   ctx.systemPrompt.section({
     name: 'wuwa:scoring',

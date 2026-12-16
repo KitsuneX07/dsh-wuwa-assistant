@@ -13,6 +13,8 @@ import type {
   CombatRound,
   CombatSnapshot,
   CombatCharacter,
+  CompactActionTrace,
+  EffectUnit,
   MechanismDefinition,
   MechanismInstance,
   MoveHitRef,
@@ -108,6 +110,8 @@ import type { SavedRow } from '../snapshot.ts';
 const HISTORY_LIMIT = 16;
 const ISSUE_LIMIT = 8;
 const TRACE_LIMIT = 24;
+const PREVIEW_ENTRY_LIMIT = 16;
+const PREVIEW_EFFECT_LIMIT = 16;
 
 export interface CombatRole {
   roleKey: string;
@@ -146,6 +150,7 @@ export interface PlanOutline {
     steps: {
       id: string;
       label?: string;
+      actions?: CompactActionTrace[];
       hits: {
         id: string;
         entryId: string;
@@ -173,9 +178,47 @@ export interface PlanOutline {
   }[];
 }
 
+interface PreviewBonus {
+  instanceId?: string;
+  effectId?: string;
+  kind: string;
+  value: number;
+  unit: EffectUnit;
+}
+
+interface PreviewSource {
+  name: string;
+  ref?: string;
+  version: string;
+  lang: string;
+  refs: string[];
+  quote: string;
+  evidenceTruncated?: boolean;
+  coverageMode?: MechanismInstance['coverageMode'];
+  trigger?: string;
+  expiresOnTargetSwitch?: boolean;
+}
+
 export interface PlanPreview {
   plan: PlanOutline;
   summary: CombatSummary;
+  detail: {
+    entryCount: number;
+    entriesTruncated?: number;
+    entries: {
+      entryId: string;
+      actionId?: string;
+      ownerId: number;
+      hits: number;
+      status: 'computed' | 'skipped';
+      expected: number | null;
+      applied: PreviewBonus[];
+      appliedTruncated?: number;
+      issues?: CombatIssue[];
+      issuesTruncated?: number;
+    }[];
+    sources: Record<string, PreviewSource>;
+  };
 }
 
 export type CreatePlanInput = Omit<AssembleInput, 'rows' | 'nanoka' | 'capturedAt' | 'retained'> & {
@@ -874,7 +917,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         notices.push('move links were truncated; query a specific move or skill to see its links');
       if (value.truncated.hints)
         notices.push('move link hints were truncated; query a specific skill to see its unresolved text');
-      if (value.hints.length > 0)
+      if (value.hints.length > 0 && !query.compact)
         notices.push(
           'some trigger/enhancement sentences did not resolve to rows; read hints/checklist instead of guessing a move',
         );
@@ -963,12 +1006,15 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       const snapshot = built.value;
       const report = settle(snapshot);
       const record = previewRecord(role, snapshot, id, input.name?.trim() || id);
+      const plan = outline(role, record);
+      const summary = summarizeSnapshot(record, role, report);
+      const gaps = plan.assumptions
+        .filter(item => item.id.startsWith('auto-mechanism-gap:'))
+        .map(item => ({ path: item.id, detail: item.text }));
+      summary.gaps = [...gaps, ...summary.gaps].slice(0, ISSUE_LIMIT);
       return {
         ok: true,
-        value: {
-          plan: outline(role, record),
-          summary: summarizeSnapshot(record, role, report),
-        },
+        value: { plan, summary, detail: previewDetail(plan, snapshot, report) },
         notices: [...built.notices, 'validation only: no plan was saved'],
       };
     },
@@ -1383,7 +1429,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         );
       if (spec.statChanges !== undefined && spec.statChanges.length > 0)
         notices.push(
-          'a stat-change trial adds declared final-stat percentage deltas only in the temporary snapshot; atk/hp/def base conversion is unchanged',
+          'stat changes apply only to the temporary build. atkFlat adds attack points without changing white attack. Other supported changes add percentage points.',
         );
       if (equipment)
         notices.push(
@@ -1591,6 +1637,101 @@ export function createCombatService(options: CombatServiceOptions = {}) {
 
 export function roleKeyFor(parts: readonly string[]): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+/** Use the settled decisions, never the instance's active flag, to explain individual hits. */
+function previewDetail(plan: PlanOutline, snapshot: CombatSnapshot, report: CombatReport): PlanPreview['detail'] {
+  const rows = report.entries.slice(0, PREVIEW_ENTRY_LIMIT);
+  const rounds = new Set(rows.map(row => row.turnId));
+  const actionByEntry = new Map<string, string>();
+  for (const round of plan.rounds) {
+    if (!rounds.has(round.id)) continue;
+    for (const step of round.steps) {
+      for (const action of step.actions ?? []) {
+        for (const id of action.hitIds ?? []) actionByEntry.set(`${round.id}::${id}`, action.id);
+      }
+    }
+  }
+  const used = new Set<string>();
+  const entries = rows.map(entry => {
+    const prefix = `${entry.turnId}::`;
+    const applied: PreviewBonus[] = [];
+    let count = 0;
+    for (const effect of entry.effects) {
+      if (!effect.applied) continue;
+      count++;
+      if (count > PREVIEW_EFFECT_LIMIT) continue;
+      const instanceId = effect.rule?.instanceId.slice(prefix.length);
+      if (instanceId) used.add(instanceId);
+      applied.push({
+        ...(instanceId ? { instanceId } : { effectId: effect.effectId }),
+        kind: effect.kind,
+        value: effect.value,
+        unit: effectUnit(effect.kind),
+      });
+    }
+    // Event-scoped stat operations already materialized as effects on this entry.
+    for (const decision of entry.mechanisms ?? []) {
+      if (!decision.applied || decision.entryId !== undefined) continue;
+      count++;
+      if (count > PREVIEW_EFFECT_LIMIT) continue;
+      const instanceId = decision.instanceId.slice(prefix.length);
+      used.add(instanceId);
+      const operation = snapshot.mechanisms?.definitions
+        .find(d => d.id === decision.definitionId && d.version === decision.definitionVersion)
+        ?.operations.find(op => op.id === decision.operationId);
+      const kind =
+        operation?.kind === 'statModifier'
+          ? operation.stat
+          : operation?.kind === 'attributeConversion'
+            ? operation.toStat
+            : decision.kind;
+      applied.push({ instanceId, kind, value: decision.value, unit: 'percent' });
+    }
+    const actionId = actionByEntry.get(entry.entryId);
+    return {
+      entryId: entry.entryId,
+      ...(actionId === undefined ? {} : { actionId }),
+      ownerId: entry.ownerId,
+      hits: entry.hits,
+      status: entry.status,
+      expected: entry.total?.expected ?? null,
+      applied,
+      ...(count > applied.length ? { appliedTruncated: count - applied.length } : {}),
+      ...(entry.issues.length ? { issues: entry.issues.slice(0, ISSUE_LIMIT) } : {}),
+      ...(entry.issues.length > ISSUE_LIMIT ? { issuesTruncated: entry.issues.length - ISSUE_LIMIT } : {}),
+    };
+  });
+  const sources: Record<string, PreviewSource> = {};
+  for (const instance of snapshot.mechanisms?.instances ?? []) {
+    if (!used.has(instance.id)) continue;
+    const definition = snapshot.mechanisms?.definitions.find(
+      d => d.id === instance.definitionId && d.version === instance.definitionVersion,
+    );
+    if (!definition) continue;
+    const { quote, refs, version, lang } = definition.evidence;
+    const conditions = definition.requiresConditions;
+    const trigger = definition.timing?.trigger ?? (conditions?.length === 1 ? conditions[0] : undefined);
+    const expiresOnTargetSwitch = definition.eventBehavior?.expiresOnTargetSwitch;
+    sources[instance.id] = {
+      name: definition.name,
+      ...(definition.source.ref === undefined ? {} : { ref: definition.source.ref }),
+      version,
+      lang,
+      refs: refs.slice(0, 4),
+      quote: quote.slice(0, 240),
+      ...(quote.length > 240 || refs.length > 4 ? { evidenceTruncated: true } : {}),
+      ...(instance.coverageMode === undefined ? {} : { coverageMode: instance.coverageMode }),
+      ...(trigger === undefined ? {} : { trigger }),
+      ...(expiresOnTargetSwitch === undefined ? {} : { expiresOnTargetSwitch }),
+    };
+  }
+  return {
+    entryCount: report.entries.length,
+    entries,
+    ...(report.entries.length > entries.length ? { entriesTruncated: report.entries.length - entries.length } : {}),
+    sources,
+  };
 }
 
 /** Effective mechanism condition state for read/add/editor views. */
@@ -2526,13 +2667,13 @@ function applyTrial(
     spec.chains !== undefined ||
     (spec.skillLevels !== undefined && spec.skillLevels.length > 0) ||
     (spec.statChanges !== undefined && spec.statChanges.length > 0);
-  const character = spec.character === undefined ? undefined : resolveCharacter(next, spec.character);
+  let character = spec.character === undefined ? undefined : resolveCharacter(next, spec.character);
   if (spec.character !== undefined && !character)
     return failure('invalid', `character ${String(spec.character)} is not on the plan`, 'trial.character');
   if (needsCharacter && !character)
     return failure(
       'missing-input',
-      'trial.character is required for equipment, chain or skill-level trials',
+      'trial.character is required for equipment, chain, stat or skill-level trials',
       'trial.character',
     );
   if (spec.weapon !== undefined || spec.echoes !== undefined) {
@@ -2564,30 +2705,21 @@ function applyTrial(
           }),
     });
     if (!swapped.rebuild) return failure('invalid', 'the equipment trial was rejected', 'trial', swapped.issues);
-    const rebuilt = rebuildCharacter(character, swapped.rebuild);
-    next = {
-      ...next,
-      characters: next.characters.map(item => (item.id === character.id ? rebuilt : item)),
-    };
+    const index = next.characters.indexOf(character);
+    character = rebuildCharacter(character, swapped.rebuild);
+    next.characters[index] = character;
   }
   if (spec.chains !== undefined) {
     if (!character) return failure('missing-input', 'trial.character is required', 'trial.character');
     if (!Number.isInteger(spec.chains) || spec.chains < 0 || spec.chains > 6) {
       return failure('invalid', 'chains must be an integer from 0 to 6', 'trial.chains');
     }
-    next = {
-      ...next,
-      characters: next.characters.map(item => (item.id === character.id ? { ...item, chains: spec.chains } : item)),
-    };
+    character.chains = spec.chains;
   }
   if (spec.statChanges !== undefined && spec.statChanges.length > 0) {
     if (!character) return failure('missing-input', 'trial.character is required', 'trial.character');
-    const changed = applyTrialStatChanges(character, spec.statChanges);
-    if (!changed.ok) return changed;
-    next = {
-      ...next,
-      characters: next.characters.map(item => (item.id === character.id ? changed.character : item)),
-    };
+    const error = applyTrialStatChanges(character, spec.statChanges);
+    if (error) return error;
   }
   if (spec.round) {
     const edited = applyEdit(next, { op: 'round', ...spec.round });
@@ -2639,38 +2771,41 @@ function isTrialPercentStat(stat: string): boolean {
 function applyTrialStatChanges(
   character: CombatCharacter,
   changes: NonNullable<TrialSpec['statChanges']>,
-): { ok: true; character: CombatCharacter } | ServiceFailure {
-  const updated = structuredClone(character);
+): ServiceFailure | undefined {
+  const { build } = character;
   for (const [index, change] of changes.entries()) {
-    if (!isTrialPercentStat(change.stat)) {
-      return failure(
-        'invalid',
-        `unsupported final stat ${change.stat}; use a percent final stat such as critRate, skillDmg or elementDmg:热熔`,
-        `trial.statChanges[${index}].stat`,
-      );
+    const path = `trial.statChanges[${index}]`;
+    const flatAttack = change?.stat === 'atkFlat';
+    if (!flatAttack && (typeof change?.stat !== 'string' || !isTrialPercentStat(change.stat))) {
+      return failure('invalid', 'use atkFlat for attack points or a supported percentage stat', `${path}.stat`);
     }
     if (!Number.isFinite(change.amount)) {
-      return failure('invalid', 'stat change amount must be finite', `trial.statChanges[${index}].amount`);
+      return failure('invalid', 'stat change amount must be finite', `${path}.amount`);
     }
-    const previous = updated.build.stats[change.stat] ?? 0;
-    const nextValue = previous + change.amount;
+    const key = flatAttack ? 'atk' : change.stat;
+    if (flatAttack && build.stats.atk === undefined) {
+      return failure('missing-input', 'atkFlat needs a known attack value', `${path}.stat`);
+    }
+    const previous = build.stats[key] ?? 0;
+    let nextValue = previous + change.amount;
+    const attack = flatAttack ? build.bases?.atk : undefined;
+    if (attack) {
+      // Keep the same flat component and rounding when a timed modifier recomputes attack.
+      attack.flat += change.amount;
+      nextValue = Math.floor(attack.white * (1 + attack.percent / 100) + attack.flat);
+    }
     if (nextValue < 0) {
-      return failure(
-        'invalid',
-        `stat ${change.stat} cannot become negative (${previous} + ${change.amount})`,
-        `trial.statChanges[${index}].amount`,
-      );
+      return failure('invalid', `stat ${key} cannot become negative`, `${path}.amount`);
     }
-    updated.build.stats[change.stat] = nextValue;
-    updated.build.contributions.push({
+    build.stats[key] = nextValue;
+    build.contributions.push({
       stat: change.stat as ContributionStat,
       amount: change.amount,
-      unit: 'percent',
+      unit: flatAttack ? 'points' : 'percent',
       origin: `trial:stat:${change.stat}`,
       confidence: 'stated',
     });
   }
-  return { ok: true, character: updated };
 }
 
 function applySkillLevelTrial(
@@ -2843,7 +2978,7 @@ function roundOutline(
   round: NonNullable<CombatSnapshot['plan']>['rounds'][number],
 ) {
   const template = plan?.templates.find(item => item.id === round.templateId);
-  const steps =
+  const steps: Pick<PlanStep, 'id' | 'label' | 'hits' | 'state'>[] =
     plan?.mode === 'summary'
       ? [
           {
@@ -2862,6 +2997,7 @@ function roundOutline(
     steps: steps.map(step => ({
       id: step.id,
       ...(step.label === undefined ? {} : { label: step.label }),
+      ...(step.state?.actions?.length ? { actions: step.state.actions } : {}),
       hits: step.hits.map(hit => ({
         id: hit.id,
         ownerId: hit.ownerId,

@@ -322,7 +322,11 @@ export function moveCatalogView(source: MatchedMoveSource, options: MoveCatalogV
     },
     levelBasis: options.levelFor === undefined ? 'default' : 'frozen',
     coverage: matched.coverage,
-    skills: matched.nodes.filter(node => moves.some(row => row.nodeKey === node.key)),
+    skills: matched.nodes.filter(node =>
+      options.skill !== undefined && options.move === undefined
+        ? node.skillName === options.skill.trim() || node.skillType === options.skill.trim()
+        : includedNodes.has(node.key),
+    ),
     actions,
     moves,
     unreachable,

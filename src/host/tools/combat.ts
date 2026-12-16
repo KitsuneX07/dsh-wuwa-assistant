@@ -6,7 +6,7 @@ import { localSnapshot, readState } from '../development/store.ts';
 import { readSnapshot } from '../snapshot.ts';
 import { asRecord } from '../../shared/protocol.ts';
 import { SUPPORTED_EFFECT_KINDS } from '../../shared/combat/contracts.ts';
-import type { CombatRole, PlanOutline } from '../combat/service.ts';
+import type { CombatRole, PlanOutline, PlanPreview } from '../combat/service.ts';
 import { CYCLE_LIMIT, HIT_LIMIT } from '../combat/assemble.ts';
 import { createCombatService, roleKeyFor } from '../combat/service.ts';
 import type { NanokaLookup } from '../combat/nanoka-read.ts';
@@ -293,19 +293,20 @@ function run(
       ...(typeof args.lang === 'string' ? { lang: args.lang } : {}),
     });
     if (!result.ok || !compact) return result;
-    const { characterId, characterName, gameData, levelBasis, moves, links, hints, checklist, actions, truncated } =
+    const { characterId, characterName, gameData, levelBasis, moves, links, hints, skills, actions, truncated } =
       result.value;
+    if (!planId && moves.length > 0 && query.skill === undefined) result.notices.push(text.combatMovesNext);
     return {
       ...result,
       value: {
         characterId,
-        characterName,
+        ...(characterName === undefined ? {} : { characterName }),
         gameData,
         levelBasis,
         truncated: truncated.moves,
         ...(truncated.links ? { linksTruncated: true } : {}),
         ...(truncated.hints ? { hintsTruncated: true } : {}),
-        skills: result.value.skills,
+        ...(typeof query.skill === 'string' ? { skills } : { skillsOmitted: skills.length }),
         actions,
         moves: moves.map(({ id, label, nodeKey, status, segments, links: rowLinks }) => ({
           id,
@@ -318,11 +319,16 @@ function run(
             displayCount,
             ...(variants ? { variants } : {}),
           })),
-          ...(rowLinks ? { links: rowLinks } : {}),
+          ...(rowLinks ? { links: rowLinks.map(({ linkId, kind }) => ({ linkId, kind })) } : {}),
         })),
-        links,
+        links: links.map(({ from, to, fromText, toText, skillName: _skillName, ...link }) => ({
+          ...link,
+          from: from.map(({ id, label }) => ({ id, label })),
+          to: to.map(({ id, label }) => ({ id, label })),
+          ...(from.length || fromText === undefined ? {} : { fromText }),
+          ...(to.length || toText === undefined ? {} : { toText }),
+        })),
         hints,
-        checklist,
       },
     };
   }
@@ -334,7 +340,7 @@ function run(
       ...(typeof args.lang === 'string' ? { lang: args.lang } : {}),
     };
     if (action === 'inspect') return plans.inspect(role, { ...team, planId, characters, ...queryOf(args.query) });
-    if (!characters) throw new Error(text.invalid);
+    if (!characters) throw new Error(text.combatCharacters);
     if (args.edits !== undefined && !Array.isArray(args.edits)) throw new Error(text.invalid);
     const guardedEdits = guardToolEdits(args.edits, text);
     if (!guardedEdits.ok) return guardedEdits.failure;
@@ -451,7 +457,7 @@ function optionalRevision(value: unknown, text: Text): number | undefined {
 }
 
 function targets(value: unknown, text: Text): (string | number)[] | undefined {
-  if (!Array.isArray(value) || value.length !== 3 || !value.every(isTarget)) throw new Error(text.invalid);
+  if (!Array.isArray(value) || value.length !== 3 || !value.every(isTarget)) throw new Error(text.combatCharacters);
   return value;
 }
 
@@ -613,7 +619,12 @@ function compactPlan(plan: PlanOutline) {
     }
     return { ...round, steps: compact };
   });
-  return { ...plan, rounds };
+  const team = plan.team.map(member => {
+    if (!member.template) return member;
+    const { slots, substats: _substats, ...build } = member.template;
+    return { ...member, template: { ...build, leadEcho: slots[0], buildDetailsOmitted: true } };
+  });
+  return { ...plan, team, rounds };
 }
 
 function present(
@@ -630,14 +641,8 @@ function present(
   if (action === 'detail' || action === 'inspect' || action === 'moves' || action === 'state' || action === 'growth')
     return { ok: true, action, notices: result.notices, detail: value };
   if (action === 'validate') {
-    const preview = value as { plan: PlanOutline; summary: unknown };
-    return {
-      ok: true,
-      action,
-      notices: result.notices,
-      plan: compactPlan(preview.plan),
-      summary: preview.summary,
-    };
+    const preview = value as PlanPreview;
+    return { ok: true, action, notices: result.notices, ...preview, plan: compactPlan(preview.plan) };
   }
   if (action === 'compare') return { ok: true, action, notices: result.notices, comparison: value };
   if (action === 'trial') {
