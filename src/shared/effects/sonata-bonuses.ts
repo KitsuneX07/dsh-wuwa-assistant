@@ -1,4 +1,4 @@
-import type { CharacterEcho } from '../../shared/protocol.ts';
+import type { CharacterEcho } from '../protocol.ts';
 import { paramPercent } from './param-percent.ts';
 import { sonataEffects } from './sonata-effects.ts';
 import type { CharacterContext, EchoStatBonus, EchoStatBonusKey, SonataEffectSet, SonataTierEffect } from './types.ts';

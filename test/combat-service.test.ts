@@ -1192,6 +1192,179 @@ function harness(options?: { rate?: number[] }) {
   return { home, lookup, role, service };
 }
 
+test('19 personal exchanges debit the donor, preserve original builds and reject double spending', t => {
+  const { home, role, lookup } = harness();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const candidates = [21020011, 21020012];
+  for (const [i, row] of role.rows.entries()) {
+    const c = row.character;
+    assert.ok(c?.weapon);
+    c.weaponType.id = i === 2 ? 1 : 2;
+    c.weapon.id = candidates[i] ?? 21010011;
+    c.weapon.typeId = c.weaponType.id;
+    c.attributes = [
+      { name: '攻击', value: String(710 + i * 110) },
+      { name: '生命', value: '10000' },
+      { name: '防御', value: '400' },
+      { name: '暴击', value: '5%' },
+      { name: '暴击伤害', value: '160%' },
+      { name: '共鸣效率', value: '100%' },
+    ];
+    c.echoes = {
+      cost: 1,
+      items: [
+        {
+          id: 60002055,
+          slot: 3,
+          cost: 1,
+          name: '金庭候',
+          quality: 5,
+          level: 25,
+          sonata: { id: 34, name: '合鸣', pieces: 1 },
+          mainStats: [{ name: '攻击', value: String(10 + i * 10) }],
+          subStats: [],
+        },
+      ],
+    };
+  }
+  const service = createCombatService({
+    home,
+    nanoka: {
+      ...lookup,
+      character(id) {
+        return {
+          version: '3.8',
+          lang: 'zh',
+          data: { id, stats: { '0': { '90': { life: 10000, atk: 300, def: 400 } } } },
+        };
+      },
+      weapon(id) {
+        return {
+          version: '3.8',
+          lang: 'zh',
+          data: {
+            id,
+            effect: '暴击伤害提升10%',
+            stats: { '0': { '90': [{ name: '攻击', value: id === 21020011 ? 400 : id === 21020012 ? 500 : 600 }] } },
+          },
+        };
+      },
+    },
+  });
+  const id = 'personal-exchange';
+  const hits = team.slice(0, 2).map((ownerId, i) => ({
+    id: `hit-${i}`,
+    ownerId,
+    skillType: '常态攻击',
+    multiplierPercent: 100,
+    element: 2,
+    damageType: 1,
+    hits: 1,
+    canCrit: false,
+  }));
+  const saved = service.create(role, {
+    id,
+    characters: team,
+    personalIds: team,
+    rotation: { cycle: { durationSeconds: 30, repeat: 1, hits } },
+  });
+  assert.ok(saved.ok, JSON.stringify(saved.notices));
+  const file = join(combatDirectory(home), role.roleKey, `${id}.json`);
+  const bytes = readFileSync(file, 'utf8');
+  const inspect = service.inspect(role, { planId: id });
+  assert.ok(inspect.ok);
+  assert.deepEqual(
+    inspect.value.members.map(c => c.audit.status),
+    ['matched', 'matched', 'matched'],
+  );
+  const character = 1205;
+  const exchange = {
+    character,
+    echoSwaps: [{ slot: 3, from: { characterId: 1102, slot: 3 } }],
+    cost: { unit: '材料', amount: 2 },
+  };
+  const weapon = { character, weaponFrom: 1102, cost: { unit: '材料', amount: 3 } };
+  const result = service.growth(role, id, { variants: [{ trial: exchange }, { trial: weapon }, { combine: [1, 2] }] });
+  assert.ok(result.ok, JSON.stringify(result.notices));
+  assert.deepEqual(result.value.rebuiltCharacterIds, [1205, 1102]);
+  const [echo, gear, both] = result.value.variants;
+  assert.equal(echo.assessment.equipment?.availability, 'equipped');
+  assert.deepEqual(both.assessment.equipment?.cost, { unit: '材料', amount: 5 });
+  assert.deepEqual(
+    gear.assessment.equipment?.loadouts.map(x => x.weaponId),
+    candidates.slice().reverse(),
+  );
+  assert.ok(echo.gain && both.gain);
+  assert.ok(echo.gain.characters.some(r => r.id === '1102' && r.expected < 0));
+  assert.ok(echo.gain.characters.some(r => r.id === '1205' && r.expected > 0));
+  assert.ok(Math.abs(both.gain.expected) < 0.001);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.value)), result.value);
+  const trial = service.trial(role, id, exchange);
+  assert.ok(trial.ok);
+  assert.deepEqual(trial.value.comparison.gain, echo.gain);
+  const mixed = service.growth(role, id, {
+    variants: [{ trial: exchange }, { trial: { ...weapon, cost: { unit: '金币', amount: 10 } } }, { combine: [1, 2] }],
+  });
+  assert.ok(mixed.ok && mixed.value.variants[2].assessment.equipment?.cost === null);
+  for (const bad of [
+    { character, weaponFrom: 1301 },
+    { ...exchange, cost: { unit: '材料', amount: -1 } },
+    { ...exchange, echoes: [] },
+    { ...weapon, weapon: null },
+  ])
+    assert.equal(service.trial(role, id, bad).ok, false);
+  assert.equal(
+    service.growth(role, id, { variants: [{ trial: exchange }, { trial: exchange }, { combine: [1, 2] }] }).ok,
+    false,
+  );
+  assert.equal(readFileSync(file, 'utf8'), bytes);
+  role.rows[0].updatedAt = 2;
+  const stale = service.trial(role, id, exchange);
+  assert.ok(
+    stale.ok && !stale.value.assessment.rankable && stale.value.assessment.equipment?.availability === 'unverified',
+  );
+});
+
+test('19 slot changes remove old lead and set effects and keep separate slots composable', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-slots-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const run = guestCombat(home, flowNanoka);
+  const planId = 'slot-test';
+  const saved = await run({ action: 'create', planId, characters: [1211, 1413, 1209], rotation: blindRotation() });
+  assert.ok(saved.ok, JSON.stringify(saved.notices));
+  const character = 1413;
+  const echo = { id: 6000217, cost: 4, setId: 35, contributions: [{ stat: 'atkFlat', amount: 150, unit: 'points' }] };
+  const trial = { character, echoSwaps: [{ slot: 0, echo }] };
+  const response = await run({ action: 'trial', planId, trial });
+  assert.ok(response.ok, JSON.stringify(response.notices));
+  const gain = (response.comparison as CombatComparison).gain;
+  assert.ok(gain && gain.coverage.alternative !== 'same-as-baseline');
+  assert.ok(gain.coverage.baseline.entries[1].applied.some(x => x.includes('echo.6000221')));
+  assert.ok(
+    gain.coverage.alternative.entries.every(row =>
+      row.applied.every(x => !x.includes('echo.6000221') && !x.includes('sonata.34.piece5')),
+    ),
+  );
+  const slot = (slot: number) => ({
+    trial: { character, echoSwaps: [{ slot, changes: [{ stat: 'atkFlat', amount: 50 }] }] },
+  });
+  const result = await run({ action: 'growth', planId, variants: [slot(3), slot(4), { combine: [1, 2] }] });
+  assert.ok(result.ok, JSON.stringify(result.notices));
+  const row = (result.detail as GrowthReport).variants[2];
+  assert.equal(row.delta?.toFixed(2), '528.89');
+  assert.equal(row.assessment.equipment?.availability, 'hypothetical');
+  assert.equal(row.assessment.equipment?.cost, null);
+  for (const item of [
+    { ...echo, cost: 1 },
+    { ...echo, setId: 1 },
+    { ...echo, id: 123 },
+  ])
+    assert.equal(
+      (await run({ action: 'trial', planId, trial: { character, echoSwaps: [{ slot: 0, echo: item }] } })).ok,
+      false,
+    );
+});
+
 test('same window with different hit counts reports the window gain and the cast difference', () => {
   const { home, role, service } = harness();
   const once = service.create(role, {

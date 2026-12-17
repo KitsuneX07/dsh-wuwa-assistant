@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { defaultDatabasePath, openNanoka } from './lib/nanoka.mjs';
-import { permanentLeadBonuses } from '../../src/client/effects/lead-bonuses.ts';
+import { permanentLeadBonuses } from '../../src/shared/effects/lead-bonuses.ts';
 import { nanokaBaseStats, nanokaWeakness, nanokaAttributeNodes, weaponInputFromNanoka, sonataTierInputs } from '../../src/host/combat/adapters.ts';
 import { ELEMENT_BY_ID } from '../../src/shared/combat/units.ts';
 import { detailUrl, indexUrl } from '../../src/host/db/upstream.ts';

@@ -3,8 +3,11 @@ import type {
   CombatComparison,
   GrowthAssessment,
   GrowthComparisonRow,
+  PanelAudit,
   TrialSpec,
 } from '../../shared/combat/service.ts';
+
+import { hasEquipment, loadout } from './equipment.ts';
 
 // Merge by owner before rebuilding. Otherwise a later swap could overwrite an earlier stat change.
 export function combineTrials(trials: TrialSpec[]): TrialSpec[] | string {
@@ -13,7 +16,7 @@ export function combineTrials(trials: TrialSpec[]): TrialSpec[] | string {
     if (typeof trial.character !== 'number' || trial.plan || trial.round || trial.assume?.length)
       return 'combine requires character upgrades without rotation edits or assumptions';
     const current = owners.get(trial.character) ?? { character: trial.character };
-    for (const key of ['weapon', 'echoes', 'chains'] as const) {
+    for (const key of ['weapon', 'weaponFrom', 'echoes', 'chains'] as const) {
       if (trial[key] !== undefined && current[key] !== undefined) return `conflicting ${key} for ${trial.character}`;
     }
     const skillLevels = [...(current.skillLevels ?? [])];
@@ -31,6 +34,9 @@ export function combineTrials(trials: TrialSpec[]): TrialSpec[] | string {
     owners.set(trial.character, {
       ...current,
       ...trial,
+      ...((current.echoSwaps || trial.echoSwaps) && {
+        echoSwaps: [...(current.echoSwaps ?? []), ...(trial.echoSwaps ?? [])],
+      }),
       skillLevels,
       statChanges: [...(current.statChanges ?? []), ...(trial.statChanges ?? [])],
     });
@@ -107,6 +113,7 @@ export function assessGrowth(
   comparison: CombatComparison,
   trials: TrialSpec[],
   stale: boolean,
+  audits: PanelAudit[] = [],
 ): GrowthAssessment {
   const before = evidence(left);
   const after = evidence(right);
@@ -116,6 +123,29 @@ export function assessGrowth(
   const chains: GrowthAssessment['chains'] = [];
   if (comparison.reason) reasons.add(comparison.reason);
   if (stale) gaps.add('personal-build-stale');
+  for (const audit of audits)
+    if (audit.status === 'mismatch' || audit.status === 'unavailable')
+      gaps.add(`panel-${audit.status}:${audit.characterId}`);
+  const unit = trials[0]?.cost?.unit.trim();
+  const cost =
+    unit && trials.every(t => t.cost?.unit.trim() === unit)
+      ? { unit, amount: trials.reduce((sum, t) => sum + (t.cost?.amount ?? 0), 0) }
+      : null;
+  const owned =
+    trials.length > 0 &&
+    trials.every(
+      t =>
+        hasEquipment(t) &&
+        t.weapon === undefined &&
+        t.echoes === undefined &&
+        !t.echoSwaps?.some(s => !s.from) &&
+        t.chains === undefined &&
+        !t.statChanges?.length &&
+        !t.skillLevels?.length &&
+        !t.assume?.length &&
+        !t.plan &&
+        !t.round,
+    );
   if (
     before.assumptions.size !== after.assumptions.size ||
     [...before.assumptions].some(item => !after.assumptions.has(item))
@@ -193,6 +223,16 @@ export function assessGrowth(
     status,
     rankable,
     chains,
+    ...(trials.some(t => hasEquipment(t) || t.cost !== undefined) && !trials.some(t => t.assume?.length)
+      ? {
+          equipment: {
+            availability: owned ? (stale ? ('unverified' as const) : ('equipped' as const)) : ('hypothetical' as const),
+            cost,
+            audits,
+            loadouts: right.snapshot.characters.filter(c => audits.some(a => a.characterId === c.id)).map(loadout),
+          },
+        }
+      : {}),
     scope: !comparison.comparable
       ? 'unavailable'
       : scenario

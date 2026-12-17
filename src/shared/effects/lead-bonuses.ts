@@ -1,4 +1,4 @@
-import type { CharacterEcho } from '../../shared/protocol.ts';
+import type { CharacterEcho } from '../protocol.ts';
 import { leadEchoEffects } from './lead-echo-effects.ts';
 import { paramPercent } from './param-percent.ts';
 import type { CharacterContext, EchoStatBonus, EchoStatBonusKey } from './types.ts';
@@ -137,7 +137,7 @@ const leadRules: Record<number, readonly LeadRule[]> = {
  * prove which slot was first and gets no lead bonus until it is refreshed.
  */
 export function permanentLeadBonuses(
-  items: readonly CharacterEcho[],
+  items: readonly Pick<CharacterEcho, 'id' | 'slot' | 'name'>[],
   element: string,
   character?: CharacterContext,
 ): EchoStatBonus[] {

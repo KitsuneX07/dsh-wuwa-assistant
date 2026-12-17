@@ -166,6 +166,8 @@ export interface WeaponBuildInput {
 
 export interface EchoBuildInput {
   id: number;
+  cost?: number;
+  setId?: number;
   slot?: number;
   contributions: StatContribution[];
 }
@@ -194,6 +196,8 @@ export interface RebuildInput {
   weapon: WeaponBuildInput | null;
   echoes: EchoBuildInput[];
   sonataTiers: SonataTierBuildInput[];
+  sonataCatalog?: SonataTierBuildInput[];
+  weaponType?: number;
 }
 
 export interface TemplateBuild {

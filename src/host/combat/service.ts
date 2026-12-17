@@ -84,6 +84,8 @@ import { inspectCombatPlan, planAssumptions, roundSteps } from '../../shared/com
 import type { AssembleInput, TeamInspection } from './assemble.ts';
 import { compareSettlements } from './compare.ts';
 import { assessGrowth, combineTrials, rankGrowth } from './growth.ts';
+import { equipmentOwners, exchanges, hasEquipment, replaceSlots } from './equipment.ts';
+import { auditPanel } from './panel-audit.ts';
 import { equipmentStatUnit, rebuildWithEquipment } from './build.ts';
 import type { EchoBuildInput } from '../../shared/combat/contracts.ts';
 import { effectUnit } from '../../shared/combat/contracts.ts';
@@ -656,14 +658,16 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       snapshot = next.snapshot;
       for (const spec of draft.trials) {
         if (!spec || spec.plan || spec.round) return fail('invalid', 'edit rotation through plan', 'trials');
-        if (spec.weapon !== undefined || spec.echoes !== undefined) {
-          if (spec.character === undefined)
-            return fail('invalid', 'trial.character is required for equipment trials', 'trials');
-          const before = asRebuild(basis, spec.character);
-          if (!before.ok) return before;
-          basis = before.snapshot;
+        if (hasEquipment(spec)) {
+          const owner = spec.character === undefined ? undefined : resolveCharacter(basis, spec.character);
+          if (!owner) return fail('invalid', 'trial.character is required for equipment trials', 'trials');
+          for (const id of equipmentOwners(spec, owner.id)) {
+            const before = asRebuild(basis, id);
+            if (!before.ok) return before;
+            basis = before.snapshot;
+          }
         }
-        const modified = applyTrial(snapshot, spec);
+        const modified = applyTrials(snapshot, [spec]);
         if (!modified.ok) return modified;
         snapshot = modified.snapshot;
       }
@@ -1524,8 +1528,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           !trial ||
           !asPlain(trial) ||
           !(
-            trial.weapon !== undefined ||
-            trial.echoes !== undefined ||
+            hasEquipment(trial) ||
             trial.chains !== undefined ||
             trial.skillLevels?.length ||
             trial.statChanges?.length ||
@@ -1538,9 +1541,10 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         if (trial.sonataTiers !== undefined && trial.echoes === undefined)
           return failure('invalid', 'include the echo loadout when changing sonata tiers', `${path}.trial.sonataTiers`);
         const owner = trial.character === undefined ? undefined : resolveCharacter(snapshot, trial.character);
-        if (owner && (trial.weapon !== undefined || trial.echoes !== undefined)) rebuild.add(owner.id);
+        if (owner && hasEquipment(trial)) for (const id of equipmentOwners(trial, owner.id)) rebuild.add(id);
         trials.set(index + 1, owner ? { ...trial, character: owner.id } : trial);
       }
+      const audits = snapshot.characters.filter(c => rebuild.has(c.id)).map(auditPanel);
       // Every subset, including one with the equipment upgrade removed, starts from the same build.
       for (const id of rebuild) {
         const rebuilt = asRebuild(snapshot, id);
@@ -1562,6 +1566,8 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           baselineReport,
           rebuilt: rebuild.size > 0,
           additional: specs.slice(1),
+          audits,
+          parts,
         });
         if (!result.ok)
           return failure(
@@ -2721,7 +2727,13 @@ function runTrialComparison(
   snapshot: CombatSnapshot,
   spec: TrialSpec,
   stale: boolean,
-  batch?: { baselineReport: CombatReport; rebuilt: boolean; additional: TrialSpec[] },
+  batch?: {
+    baselineReport: CombatReport;
+    rebuilt: boolean;
+    additional: TrialSpec[];
+    audits: ReturnType<typeof auditPanel>[];
+    parts: TrialSpec[];
+  },
 ): Result<{
   assessment: GrowthAssessment;
   alternative: CombatSnapshot;
@@ -2731,13 +2743,18 @@ function runTrialComparison(
   preparedAssumptions?: TrialAssumptionsResult;
   equipment: boolean;
 }> {
-  let alternative = applyTrial(snapshot, spec);
+  const specs = [spec, ...(batch?.additional ?? [])];
+  const parts = batch?.parts ?? specs;
+  for (const { cost } of parts)
+    if (
+      cost !== undefined &&
+      (!cost || typeof cost.unit !== 'string' || !cost.unit.trim() || !Number.isFinite(cost.amount) || cost.amount < 0)
+    )
+      return failure('invalid', 'cost requires a unit and a nonnegative amount', 'trial.cost');
+  const alternative = applyTrials(snapshot, specs);
   if (!alternative.ok) return alternative;
-  for (const part of batch?.additional ?? []) {
-    alternative = applyTrial(alternative.snapshot, part);
-    if (!alternative.ok) return alternative;
-  }
-  const equipment = spec.weapon !== undefined || spec.echoes !== undefined;
+  const equipment = specs.some(hasEquipment);
+  const audits = batch?.audits ?? [];
   const assume = spec.assume ?? [];
   const preparedAssumptions = assume.length > 0 ? prepareTrialAssumptions(alternative.snapshot, assume) : undefined;
   if (preparedAssumptions && !preparedAssumptions.ok) return preparedAssumptions;
@@ -2753,12 +2770,21 @@ function runTrialComparison(
     left = { snapshot: alternative.snapshot, report: withoutAssumptions };
     right = { snapshot: alternative.snapshot, report: withAssumptions };
   } else {
-    const basisSnapshot =
-      equipment && !batch ? asRebuild(snapshot, spec.character as number | string) : { ok: true as const, snapshot };
-    if (!basisSnapshot.ok) return basisSnapshot;
+    let basisSnapshot = snapshot;
+    if (equipment && !batch) {
+      const owner = resolveCharacter(snapshot, spec.character as number | string);
+      if (!owner) return failure('invalid', 'unknown equipment recipient', 'trial.character');
+      for (const id of equipmentOwners(spec, owner.id)) {
+        const rebuilt = asRebuild(basisSnapshot, id);
+        if (!rebuilt.ok) return rebuilt;
+        basisSnapshot = rebuilt.snapshot;
+        const original = snapshot.characters.find(c => c.id === id);
+        if (original) audits.push(auditPanel(original));
+      }
+    }
     left = {
-      snapshot: basisSnapshot.snapshot,
-      report: batch?.baselineReport ?? settle(basisSnapshot.snapshot),
+      snapshot: basisSnapshot,
+      report: batch?.baselineReport ?? settle(basisSnapshot),
     };
     right = { snapshot: alternative.snapshot, report: withoutAssumptions };
   }
@@ -2769,7 +2795,7 @@ function runTrialComparison(
     value: {
       alternative: alternative.snapshot,
       comparison,
-      assessment: assessGrowth(left, right, comparison, [spec, ...(batch?.additional ?? [])], stale),
+      assessment: assessGrowth(left, right, comparison, parts, stale, audits),
       withoutAssumptions,
       withAssumptions,
       ...(preparedAssumptions === undefined ? {} : { preparedAssumptions }),
@@ -2817,14 +2843,28 @@ function timelineWithEntryCoverage(
   };
 }
 
-function applyTrial(
+function applyTrials(
   snapshot: CombatSnapshot,
-  spec: TrialSpec,
+  specs: TrialSpec[],
 ): { ok: true; snapshot: CombatSnapshot } | ServiceFailure {
+  const expanded = exchanges(snapshot, specs);
+  if (typeof expanded === 'string') return failure('invalid', expanded, 'trial');
   let next = structuredClone(snapshot);
+  for (const spec of expanded) {
+    const applied = applyTrial(next, spec, snapshot);
+    if (!applied.ok) return applied;
+    next = applied.snapshot;
+  }
+  return { ok: true, snapshot: next };
+}
+
+function applyTrial(
+  next: CombatSnapshot,
+  spec: TrialSpec,
+  original: CombatSnapshot,
+): { ok: true; snapshot: CombatSnapshot } | ServiceFailure {
   const needsCharacter =
-    spec.weapon !== undefined ||
-    spec.echoes !== undefined ||
+    hasEquipment(spec) ||
     spec.chains !== undefined ||
     (spec.skillLevels !== undefined && spec.skillLevels.length > 0) ||
     (spec.statChanges !== undefined && spec.statChanges.length > 0);
@@ -2837,7 +2877,7 @@ function applyTrial(
       'trial.character is required for equipment, chain, stat or skill-level trials',
       'trial.character',
     );
-  if (spec.weapon !== undefined || spec.echoes !== undefined) {
+  if (hasEquipment(spec)) {
     if (!character) return failure('missing-input', 'trial.character is required', 'trial.character');
     if (!character.rebuild) {
       return failure(
@@ -2846,16 +2886,26 @@ function applyTrial(
         'trial',
       );
     }
-    const weapon = spec.weapon === undefined ? undefined : spec.weapon === null ? null : weaponInput(spec.weapon);
+    const weapon =
+      spec.weaponFrom !== undefined
+        ? original.characters.find(c => c.id === spec.weaponFrom)?.rebuild?.weapon
+        : spec.weapon === undefined
+          ? undefined
+          : spec.weapon === null
+            ? null
+            : weaponInput(spec.weapon);
     if (weapon && 'ok' in weapon) return weapon;
     const echoes = spec.echoes?.map(echo => ({
       id: echo.id,
       ...(echo.slot === undefined ? {} : { slot: echo.slot }),
       contributions: echo.contributions.map(part => contribution(part.stat, part.amount, part.unit)),
     }));
+    const slots = spec.echoSwaps ? replaceSlots(character, character.rebuild, spec.echoSwaps) : undefined;
+    if (slots && 'error' in slots) return failure('invalid', slots.error, 'trial.echoSwaps');
     const swapped = rebuildWithEquipment(character.rebuild, {
       ...(weapon === undefined ? {} : { weapon }),
       ...(echoes === undefined ? {} : { echoes: echoes satisfies EchoBuildInput[] }),
+      ...slots,
       ...(spec.sonataTiers === undefined
         ? {}
         : {

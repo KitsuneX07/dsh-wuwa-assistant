@@ -30,6 +30,7 @@ import {
   equipmentRebuildInput,
   nanokaAttributeNodes,
   nanokaBaseStats,
+  nanokaWeakness,
   sonataTierInputs,
   weaponInputFromNanoka,
 } from './adapters.ts';
@@ -46,6 +47,9 @@ import {
   normalizeCompactEffect,
 } from './compact.ts';
 import { createSnapshot } from './snapshot.ts';
+import { echoSpecies, leadStats } from './equipment.ts';
+import { auditPanel } from './panel-audit.ts';
+import { EFFECT_DATA_VERSION } from '../../shared/effects/types.ts';
 import type { SnapshotDraft, SnapshotResult } from './snapshot.ts';
 import type { SavedRow } from '../snapshot.ts';
 import { templateCharacter, templates, templateVersion } from './templates.ts';
@@ -125,6 +129,8 @@ export function personalFingerprint(rows: SavedRow[], ids: number[]): string {
         echoes:
           character?.echoes.items.map(item => ({
             id: item.id,
+            slot: item.slot ?? null,
+            cost: item.cost,
             main: item.mainStats.map(stat => [stat.name, stat.value]),
             sub: item.subStats.map(stat => [stat.name, stat.value]),
             sonata: item.sonata?.id ?? null,
@@ -228,6 +234,16 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     };
     const rebuild = freezeRebuild(character, element, cached.hit, input.nanoka, gameVersion, lang, notices);
     if (rebuild) combat.rebuild = rebuild;
+    // The export omits always-on lead skill bonuses. Keep the same bonus on both sides.
+    const lead = character.echoes.items.find(e => e.slot === 0);
+    if (lead && gameVersion.value === EFFECT_DATA_VERSION) {
+      const first = rebuild?.echoes.find(e => e.slot === 0);
+      for (const bonus of leadStats(combat, echoSpecies(lead))) {
+        panel.stats[bonus.stat] = (panel.stats[bonus.stat] ?? 0) + bonus.amount;
+        panel.contributions.push(bonus);
+        first?.contributions.push(bonus);
+      }
+    }
     characters.push(combat);
   }
 
@@ -512,6 +528,12 @@ function freezeRebuild(
     return undefined;
   }
   const echoes = echoInputsFromCharacter(character.echoes.items.map(echoRow));
+  for (const [i, echo] of (echoes.value ?? []).entries()) {
+    const source = character.echoes.items[i];
+    if (gameVersion.value === EFFECT_DATA_VERSION) echo.id = echoSpecies(source);
+    echo.cost = source.cost;
+    if (source.sonata) echo.setId = source.sonata.id;
+  }
   if (echoes.issues.some(item => item.severity === 'error') || !echoes.value) {
     notices.push(`rebuild for ${character.id} was not frozen: echo stats could not be read`);
     return undefined;
@@ -547,8 +569,9 @@ function freezeRebuild(
   }
   const attributeNodes = nanokaAttributeNodes(detail);
   const applied = nodes.state === 'complete' ? (attributeNodes.value ?? []) : [];
-  return equipmentRebuildInput({
+  const rebuild = equipmentRebuildInput({
     base,
+    weakness: nanokaWeakness(detail),
     element,
     nodes: applied,
     nodeState: nodes.state,
@@ -556,6 +579,9 @@ function freezeRebuild(
     echoes: echoes.value,
     sonataTiers: sonataTiers.value,
   });
+  rebuild.weaponType = character.weaponType.id;
+  rebuild.sonataCatalog = sonataTierInputs(tiers, new Map([...pieces.keys()].map(id => [id, 5]))).value ?? [];
+  return rebuild;
 }
 
 function echoRow(echo: CharacterEcho) {
@@ -681,6 +707,8 @@ export interface TeamInspection {
   members: (Pick<CombatCharacter, 'name' | 'level' | 'chains'> & {
     ownerId: number;
     source: 'template' | 'personal';
+    audit: ReturnType<typeof auditPanel>;
+    echoes?: RebuildInput['echoes'];
     stats: CombatCharacter['build']['stats'];
     gaps: CombatCharacter['build']['gaps'];
     weapon?: WeaponBuildInput | null;
@@ -744,7 +772,8 @@ export function inspectTeam(
         ...(c.chains === undefined ? {} : { chains: c.chains }),
         stats: c.build.stats,
         gaps: c.build.gaps,
-        ...(c.rebuild && { weapon: c.rebuild.weapon }),
+        audit: auditPanel(c),
+        ...(c.rebuild && { weapon: c.rebuild.weapon, echoes: c.rebuild.echoes }),
         ...(template && {
           weaponName: template.weaponName,
           weaponLevel: template.weaponLevel,

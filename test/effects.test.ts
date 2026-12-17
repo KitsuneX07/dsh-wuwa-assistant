@@ -5,7 +5,7 @@ import {
   leadEchoEffects,
   SONATA_EFFECT_SOURCE,
   sonataEffects,
-} from '../src/client/effects/index.ts';
+} from '../src/shared/effects/index.ts';
 
 /** Counts pinned to the Nanoka version above; a regenerated catalog must update them. */
 const expectedSetCount = 37;

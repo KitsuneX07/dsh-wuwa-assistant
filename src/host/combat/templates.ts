@@ -41,7 +41,7 @@ function loadout(c: Recipe) {
         { stat: 'critDmg', count: 5, value: 16.2 },
         { stat: regen ? 'energyRegen' : scale, count: 4, value: regen ? 9.2 : def ? 10.9 : 8.6 },
       ];
-  const echoes = c.slots.map(({ id, cost }, slot) => {
+  const echoes = c.slots.map(({ id, cost, setId }, slot) => {
     const contributions: StatContribution[] = [];
     function add(kind: string, stat: ContributionStat, amount: number) {
       contributions.push({
@@ -63,7 +63,7 @@ function loadout(c: Recipe) {
     add('fixed', cost === 1 ? 'hpFlat' : 'atkFlat', cost === 1 ? 2280 : cost === 3 ? 100 : 150);
     for (const { stat, count, value } of substats) if (slot < count) add('sub', stat, value);
     if (slot === 0) for (const [i, [stat, amount]] of c.leadStats.entries()) add(`lead:${i}`, stat, amount);
-    return { id, slot, contributions };
+    return { id, slot, cost, setId, contributions };
   });
   return { echoes, substats };
 }

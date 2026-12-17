@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { activeSonataTiers, permanentSonataBonuses } from '../src/client/effects/sonata-bonuses.ts';
+import { activeSonataTiers, permanentSonataBonuses } from '../src/shared/effects/sonata-bonuses.ts';
 import type { CharacterEcho } from '../src/shared/protocol.ts';
 
 function echo(id: number, sonataId: number): CharacterEcho {

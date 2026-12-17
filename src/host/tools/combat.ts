@@ -494,6 +494,8 @@ function trialOf(value: unknown, text: Text): TrialSpec {
   if (!trial || (!hasCharacter && !hasAssume)) throw new Error(text.invalid);
   if (
     trial.weapon === undefined &&
+    trial.weaponFrom === undefined &&
+    trial.echoSwaps === undefined &&
     trial.echoes === undefined &&
     trial.sonataTiers === undefined &&
     trial.chains === undefined &&

@@ -154,7 +154,44 @@ export interface StatChangeTrialInput {
   amount: number;
 }
 
+export interface PanelAudit {
+  characterId: number;
+  status: 'matched' | 'mismatch' | 'unavailable' | 'template';
+  rows: {
+    stat: string;
+    panel: number | null;
+    rebuilt: number | null;
+    delta: number | null;
+    min: number;
+    max: number;
+  }[];
+  issues: string[];
+}
+
+export interface EchoSwap {
+  slot: number;
+  from?: { characterId: number; slot: number };
+  echo?: EchoTrialInput & { cost: number; setId: number };
+  changes?: StatChangeTrialInput[];
+}
+
+export interface EquipmentAssessment {
+  availability: 'equipped' | 'hypothetical' | 'unverified';
+  cost: { unit: string; amount: number } | null;
+  audits: PanelAudit[];
+  loadouts: {
+    characterId: number;
+    weaponId: number | null;
+    leadId: number | null;
+    cost: number | null;
+    tiers: { setId: number; pieces: number }[];
+  }[];
+}
+
 export interface TrialSpec {
+  echoSwaps?: EchoSwap[];
+  weaponFrom?: number;
+  cost?: { unit: string; amount: number };
   character?: number | string;
   weapon?: WeaponTrialInput | null;
   echoes?: EchoTrialInput[];
@@ -479,6 +516,7 @@ export type GrowthVariant = { label?: string } & (
 );
 
 export interface GrowthAssessment {
+  equipment?: EquipmentAssessment;
   advice:
     | 'exclude'
     | 'compare-scenarios'
