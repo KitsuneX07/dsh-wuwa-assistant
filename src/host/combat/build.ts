@@ -277,8 +277,9 @@ function passiveGaps(weapon: WeaponBuildInput | null, gaps: BuildGap[]): WeaponP
     return { status: 'missing' };
   }
   const passive = weapon.passive;
+  if (passive.status === 'applied' || (passive.status === 'no-effect' && passive.declaredNoEffect))
+    return { status: passive.status };
   const affected = passive.affectedStats.length > 0 ? passive.affectedStats : [undefined];
-  if (passive.status === 'applied') return { status: 'applied' };
   if (passive.status === 'not-included') {
     gaps.push(unknownGap(undefined, 'weapon:passive', 'weapon passive deliberately not included'));
     return { status: 'not-included' };

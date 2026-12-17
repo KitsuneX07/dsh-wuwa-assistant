@@ -338,7 +338,7 @@ export function evaluateMechanismTimeline(
       ) {
         issues.push(
           issue(
-            'mechanism-condition',
+            'state-assumption',
             'assumption',
             `mechanisms.instances.${instance.id}.events`,
             `${definition.name} 按有序步骤事件推导理想流程，计入 ${coveredEntryIds.length} 个范围内条目；${timing.durationSeconds} 秒只作资料与诊断，不裁剪覆盖`,

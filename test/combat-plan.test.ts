@@ -789,6 +789,86 @@ test('a 120-second four-round preset isolates a round edit from the other round 
   assert.equal(offline.rotation?.dps, online.rotation?.dps);
 });
 
+test('17.2 capped detail preserves character totals, crit inputs and a zero baseline', () => {
+  const plan = standardFourRoundPlan({
+    team: [{ id: 'slot-1', characterId: 1001 }],
+    opener: [step('open', [hit('open')])],
+    cycle: {
+      id: 'cycle',
+      steps: [
+        step(
+          'cast',
+          Array.from({ length: 12 }, (_, i) => hit(`hit-${i}`)),
+        ),
+      ],
+    },
+    finisher: [step('end', [hit('end')])],
+  });
+  const snapshot = planSnapshot(plan, [exampleCharacter()]);
+  const baseline = structuredClone(snapshot);
+  baseline.characters[0].build.stats.critRate = 0;
+  const alternative = structuredClone(snapshot);
+  alternative.characters[0].build.stats.critRate = 100;
+  const gain = compareSettlements(
+    { snapshot: baseline, report: settle(baseline) },
+    { snapshot: alternative, report: settle(alternative) },
+    'saved',
+  ).gain;
+  assert.ok(gain);
+  assert.equal(gain.entriesTruncated, 2);
+  assert.deepEqual(gain.entries[0].changes, [{ field: 'crit-rate', before: 0, after: 100 }]);
+  near(gain.characters[0].expected, 26 * gain.entries[0].delta, 'all hits counted');
+  const empty = structuredClone(plan);
+  for (const step of [...empty.templates[0].steps, ...empty.rounds.flatMap(r => r.steps ?? [])]) {
+    for (const row of step.hits) row.multiplier = { kind: 'manual', percent: 0 };
+  }
+  const zero = planSnapshot(empty, [exampleCharacter()]);
+  const fromZero = compareSettlements(
+    { snapshot: zero, report: settle(zero) },
+    { snapshot, report: settle(snapshot) },
+    'saved',
+  ).gain;
+  assert.ok(fromZero);
+  assert.equal(fromZero.percent, null);
+  assert.equal(fromZero.characters[0].percent, null);
+});
+
+test('17.2 window attribution excludes overflow and accounts for removed entries in both directions', () => {
+  const plan = standardFourRoundPlan({
+    team: [{ id: 'slot-1', characterId: 1001 }],
+    opener: [step('enter', [hit('enter')])],
+    cycle: { id: 'cycle', steps: [step('cast', [hit('cycle')])] },
+    finisher: [step('end', [hit('end')])],
+  });
+  plan.timing = { windowSeconds: 60, windowSource: 'stated' };
+  function side() {
+    const snapshot = planSnapshot(structuredClone(plan), [exampleCharacter()]);
+    return { snapshot, report: settle(snapshot) };
+  }
+  const before = side();
+  plan.templates[0].steps[0].hits.push(hit('extra'));
+  const after = side();
+  const added = compareSettlements(before, after, 'saved');
+  assert.equal(added.conclusion, 'same-window-gain');
+  assert.ok(added.gain);
+  near(added.gain.expected, 2 * EXPECTED, 'full rotation');
+  near(added.gain.windowExpected ?? NaN, EXPECTED, 'window');
+  near(added.gain.characters[0].expected, EXPECTED, 'owner');
+  near(added.gain.percent ?? NaN, 50, 'window percent');
+  const removed = compareSettlements(after, before, 'saved').gain;
+  assert.ok(removed);
+  assert.deepEqual(
+    removed.entries.map(e => [e.kind, e.turnId]),
+    [['removed', 'round-2']],
+  );
+  near(removed.entries[0].delta, -EXPECTED, 'removed hit');
+  near(
+    removed.rounds.reduce((sum, r) => sum + r.expected, 0),
+    -EXPECTED,
+    'rounds',
+  );
+});
+
 test('window exact end, overflow, an unresolved boundary, and an unknown duration do not invent DPS', () => {
   const template = { id: 'cycle', steps: [step('cast', [hit('cycle')])] };
   const base = standardFourRoundPlan({

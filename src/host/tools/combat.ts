@@ -209,6 +209,7 @@ export function combatTool(credentials: Credentials, text: Text, options: Combat
         rules: { type: 'object' },
         detail: { type: 'object' },
         comparison: { type: 'object' },
+        assessment: { type: 'object' },
         trial: { type: 'object' },
         assumptions: { type: 'array', items: { type: 'object' } },
         affectedEntries: { type: 'array', items: { type: 'object' } },
@@ -684,6 +685,7 @@ function present(
     const trial = value as {
       summary: unknown;
       comparison: unknown;
+      assessment: unknown;
       assumptions?: unknown;
       affectedEntries?: unknown;
     };
@@ -693,6 +695,7 @@ function present(
       notices: result.notices,
       summary: trial.summary,
       comparison: trial.comparison,
+      assessment: trial.assessment,
       ...(trial.assumptions === undefined ? {} : { assumptions: trial.assumptions }),
       ...(trial.affectedEntries === undefined ? {} : { affectedEntries: trial.affectedEntries }),
     };

@@ -268,6 +268,8 @@ test('heart-lock unknown versus player-confirmed 3 layers, assumption trial scop
     );
     assert.equal(assumed.comparison.conclusion, 'same-rotation-gain');
     assert.equal(assumed.comparison.checks.duration.match, true);
+    assert.equal(assumed.assessment.rankable, false);
+    assert.ok(assumed.assessment.reasons.includes('assumption-only'));
     assert.ok((assumed.comparison.gain?.windowExpected ?? 0) > 0);
     assert.equal(assumed.affectedEntries?.length, 28); // 7 scoped hits × 4 rounds; near miss unchanged.
     assert.ok((assumed.affectedEntries ?? []).every(item => !item.entryId.endsWith('h7')));

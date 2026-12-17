@@ -472,12 +472,33 @@ export type PlanEdit =
   | { op: 'set-timing'; windowSeconds: number; windowSource: TimingSource }
   | { op: 'set-enemy'; enemy: EnemyState };
 
-export interface GrowthVariant {
-  label?: string;
-  trial: TrialSpec;
+/** One-based references to earlier independent trials, never to other combinations. */
+export type GrowthVariant = { label?: string } & (
+  | { trial: TrialSpec; combine?: never }
+  | { combine: number[]; trial?: never }
+);
+
+export interface GrowthAssessment {
+  status: 'comparable' | 'conditional' | 'insufficient-evidence' | 'not-comparable';
+  rankable: boolean;
+  reasons: string[];
+  assumptions: string[];
+  gaps: string[];
+}
+
+export interface GrowthMarginal {
+  variant: number;
+  without: number | null;
+  delta: number | null;
+  percent: number | null;
 }
 
 export interface GrowthComparisonRow {
+  assessment: GrowthAssessment;
+  rank: number | null;
+  combination?: { marginal: GrowthMarginal[]; interaction: number | null };
+  basis: CombatComparison['basis'];
+  gain: CombatComparison['gain'];
   label: string;
   conclusion: CombatComparison['conclusion'];
   comparable: boolean;
@@ -492,6 +513,8 @@ export interface GrowthComparisonRow {
 }
 
 export interface GrowthReport {
+  rebuiltCharacterIds: number[];
+  personalStale: boolean;
   planId: string;
   revision: number;
   baseline: {
@@ -528,6 +551,33 @@ export interface CombatDifference {
   detail: string;
 }
 
+export interface WindowGroupGain {
+  id: string;
+  label: string;
+  baseline: number;
+  alternative: number;
+  expected: number;
+  percent: number | null;
+  baselineHits: number;
+  alternativeHits: number;
+}
+
+export interface WindowEntryGain {
+  entryId: string;
+  ownerId: number;
+  turnId: string;
+  skill: AssumptionEntryDelta['skill'];
+  triggeredBy?: { entryId?: string; event?: string };
+  baseline: number;
+  alternative: number;
+  delta: number;
+  baselineHits: number;
+  alternativeHits: number;
+  kind: 'added' | 'removed' | 'changed';
+  /** Observed inputs, not independent additive contributions. */
+  changes: { field: string; before: number | null; after: number | null }[];
+}
+
 export interface CombatComparison {
   basis: 'saved' | 'rebuild';
   /** True for a fixed-rotation gain and for a different rotation in the same complete window. */
@@ -541,8 +591,12 @@ export interface CombatComparison {
     expected: number;
     dps: number | null;
     windowExpected: number | null;
-    characters: { id: string; label: string; expected: number }[];
-    rounds: { id: string; label: string; expected: number }[];
+    /** Breakdowns and percentage use only entries inside the comparison window. */
+    percent: number | null;
+    characters: WindowGroupGain[];
+    rounds: WindowGroupGain[];
+    entries: WindowEntryGain[];
+    entriesTruncated: number;
   } | null;
   /** Concrete cast, state, coverage, character and round differences. Empty for a fixed rotation. */
   differences: CombatDifference[];

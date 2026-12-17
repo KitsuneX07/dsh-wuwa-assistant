@@ -411,7 +411,7 @@ export function settleCombatPlan(
     if (!definition) continue;
     issues.push(
       issue(
-        'mechanism-condition',
+        'state-assumption',
         'assumption',
         `mechanisms.instances.${instanceId}.events`,
         definition.timing

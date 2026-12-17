@@ -192,6 +192,20 @@ test('16.4 Xiangli Yao requires next actor basic hits, caps at three and adds C5
   );
   const trial = service.trial(role, 'coord', { character: 1305, chains: 5 });
   assert.ok(trial.ok);
+  assert.equal(trial.value.assessment.status, 'insufficient-evidence');
+  assert.ok(trial.value.assessment.assumptions.includes('modeled-chain-only:1305:5'));
+  assert.ok(trial.value.assessment.gaps.includes('unverified-chain:1305:4'));
+  const { conclusion, gain } = trial.value.comparison;
+  assert.equal(conclusion, 'same-rotation-gain');
+  assert.ok(gain);
+  assert.equal(gain.characters.find(c => c.id === '1204')?.expected, 0);
+  assert.ok(Math.abs((gain.characters.find(c => c.id === '1305')?.expected ?? 0) - (gain.windowExpected ?? 0)) < 1e-6);
+  assert.deepEqual(
+    gain.entries.map(e => [e.ownerId, e.kind, e.changes]),
+    Array(3).fill([1305, 'changed', [{ field: 'multiplierPercent', before: 237.63, after: 459.63 }]]),
+  );
+  assert.ok(gain.entries.every(e => e.triggeredBy?.event?.includes('xiangli-yao.chain')));
+  assert.deepEqual(JSON.parse(JSON.stringify(gain)), gain);
   const owner = snapshot.characters.find(c => c.id === 1305);
   assert.ok(owner);
   owner.chains = 5;
@@ -257,6 +271,8 @@ test('16.3 Mortefi uses the front actor and current enemy with one shared basic/
   const trial = service.trial(role, 'coord', { character: 1204, chains: 4 });
   assert.ok(trial.ok);
   assert.equal(trial.value.comparison.checks.hits.alternative, trial.value.comparison.checks.hits.baseline + 1);
+  assert.equal(trial.value.comparison.conclusion, 'same-rotation-gain');
+  assert.equal(trial.value.comparison.gain?.entries[0].kind, 'added');
   const level = service.trial(role, 'coord', { character: 1204, skillLevels: [{ type: '共鸣解放', level: 1 }] });
   assert.ok(level.ok);
   assert.ok(level.value.summary.expected < trial.value.summary.expected);
@@ -343,6 +359,49 @@ test('16.3 Mortefi C1 casts without damage, C5 exact hits outside the window and
     rows().map(r => r.hits),
     [4, 4, 2, 2, 1, 2],
   );
+});
+
+test('17.3 cross-character gains preserve summon ownership and independent marginal values', t => {
+  const { save, service } = setup(t);
+  save(input([liberation(1105), swap(1204, 0.1), hit(1204, 1)], { frontId: 1105, zhezhi: 0 }));
+  const upgrade = (character: number) => ({ trial: { character, statChanges: [{ stat: 'atkFlat', amount: 100 }] } });
+  const result = service.growth(role, 'coord', { variants: [upgrade(1204), upgrade(1105), { combine: [2, 1] }] });
+  assert.ok(result.ok);
+  const [front, back, pair] = result.value.variants;
+  assert.ok(pair.combination && pair.gain);
+  assert.deepEqual(
+    pair.gain.entries.map(e => e.ownerId),
+    [1204, 1105, 1105, 1105],
+  );
+  assert.ok((front.delta ?? 0) > 0 && (back.delta ?? 0) > 0);
+  assert.ok(Math.abs(pair.combination.interaction ?? Infinity) < 1e-6);
+  assert.equal(pair.combination.marginal[0].without, back.alternative);
+  assert.equal(pair.combination.marginal[1].without, front.alternative);
+});
+
+test('17.1 extra cranes are build gains, while declared timing and target changes are rotation edits', t => {
+  const { save, service } = setup(t);
+  const config = { frontId: 1105, zhezhi: 0 } as const;
+  const plan = (at: number, enemy = 'A') => input([liberation(1105), hit(1105, at, enemy)], config);
+  save(plan(1));
+  const trial = service.trial(role, 'coord', { character: 1105, chains: 5 });
+  assert.ok(trial.ok);
+  const { conclusion, gain } = trial.value.comparison;
+  assert.equal(conclusion, 'same-rotation-gain');
+  assert.ok(gain);
+  assert.deepEqual(
+    gain.entries.map(e => [e.kind, e.baselineHits, e.alternativeHits, e.triggeredBy?.event]),
+    [['added', 0, 1, 'coordination.zhezhi.chain5@1.0.0']],
+  );
+  assert.ok(Math.abs(gain.entries[0].delta - gain.expected) < 1e-6);
+  for (const [i, args] of [plan(2), plan(1, 'B')].entries()) {
+    const id = `edited-${i}`;
+    save(args, id);
+    const compared = service.compare(role, 'coord', id);
+    assert.ok(compared.ok);
+    assert.equal(compared.value.conclusion, 'same-window-gain');
+    assert.equal(compared.value.assessment.rankable, false);
+  }
 });
 
 test('16.5 zero-rate hits keep on-hit attacks but cannot start or redirect summons', t => {

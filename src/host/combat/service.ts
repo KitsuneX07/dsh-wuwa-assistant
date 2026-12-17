@@ -31,6 +31,7 @@ import type {
   AssumptionEntryDelta,
   CombatComparison,
   GrowthComparisonRow,
+  GrowthAssessment,
   GrowthReport,
   GrowthRequest,
   MechanismAssumptionInput,
@@ -82,6 +83,7 @@ import type { EditorRequest, EditorState } from '../../shared/combat/editor.ts';
 import { inspectCombatPlan, planAssumptions, roundSteps } from '../../shared/combat/plan.ts';
 import type { AssembleInput, TeamInspection } from './assemble.ts';
 import { compareSettlements } from './compare.ts';
+import { assessGrowth, combineTrials, rankGrowth } from './growth.ts';
 import { equipmentStatUnit, rebuildWithEquipment } from './build.ts';
 import type { EchoBuildInput } from '../../shared/combat/contracts.ts';
 import { effectUnit } from '../../shared/combat/contracts.ts';
@@ -234,6 +236,7 @@ export type CreatePlanInput = Omit<AssembleInput, 'rows' | 'nanoka' | 'capturedA
 };
 
 export interface CombatTrialResult {
+  assessment: GrowthAssessment;
   summary: CombatSummary;
   comparison: CombatComparison;
   assumptions?: MechanismAssumptionView[];
@@ -1416,7 +1419,11 @@ export function createCombatService(options: CombatServiceOptions = {}) {
     trial(role: CombatRole, planId: string, spec: TrialSpec): Result<CombatTrialResult> {
       const loaded = load(role, planId);
       if (!loaded.ok) return loaded;
-      const evaluated = runTrialComparison(loaded.value.baseline, spec);
+      const evaluated = runTrialComparison(
+        loaded.value.baseline,
+        spec,
+        fingerprintFor(role, loaded.value.baseline) !== loaded.value.personalFingerprint,
+      );
       if (!evaluated.ok) return evaluated;
       const { comparison, withoutAssumptions, withAssumptions, preparedAssumptions, equipment } = evaluated.value;
       const summary = summarizeSnapshot(loaded.value, role, withAssumptions);
@@ -1475,6 +1482,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
         value: {
           summary,
           comparison,
+          assessment: evaluated.value.assessment,
           ...(assumptions === undefined ? {} : { assumptions }),
           ...(affectedEntries === undefined ? {} : { affectedEntries }),
         },
@@ -1488,50 +1496,152 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       if (!request || !Array.isArray(request.variants) || request.variants.length < 1 || request.variants.length > 16) {
         return failure('invalid', 'variants must contain 1 to 16 trial entries', 'variants');
       }
-      const snapshot = loaded.value.baseline;
+      let snapshot = loaded.value.baseline;
+      const personalStale = fingerprintFor(role, snapshot) !== loaded.value.personalFingerprint;
+      const rebuild = new Set<number>();
+      const trials = new Map<number, TrialSpec>();
+      for (const [index, variant] of request.variants.entries()) {
+        const path = `variants[${index}]`;
+        if (!variant || (variant.trial !== undefined) === (variant.combine !== undefined))
+          return failure('invalid', 'provide either trial or combine', path);
+        if (variant.combine !== undefined) {
+          const ids = variant.combine;
+          if (
+            !Array.isArray(ids) ||
+            ids.length < 2 ||
+            new Set(ids).size !== ids.length ||
+            ids.some(id => !trials.has(id))
+          )
+            return failure(
+              'invalid',
+              'combine needs distinct one-based indices of earlier independent trials',
+              `${path}.combine`,
+            );
+          continue;
+        }
+        const trial = variant.trial;
+        if (
+          !trial ||
+          !asPlain(trial) ||
+          !(
+            trial.weapon !== undefined ||
+            trial.echoes !== undefined ||
+            trial.chains !== undefined ||
+            trial.skillLevels?.length ||
+            trial.statChanges?.length ||
+            trial.round ||
+            trial.plan ||
+            trial.assume?.length
+          )
+        )
+          return failure('invalid', 'each trial needs a change', `${path}.trial`);
+        if (trial.sonataTiers !== undefined && trial.echoes === undefined)
+          return failure('invalid', 'include the echo loadout when changing sonata tiers', `${path}.trial.sonataTiers`);
+        const owner = trial.character === undefined ? undefined : resolveCharacter(snapshot, trial.character);
+        if (owner && (trial.weapon !== undefined || trial.echoes !== undefined)) rebuild.add(owner.id);
+        trials.set(index + 1, owner ? { ...trial, character: owner.id } : trial);
+      }
+      // Every subset, including one with the equipment upgrade removed, starts from the same build.
+      for (const id of rebuild) {
+        const rebuilt = asRebuild(snapshot, id);
+        if (!rebuilt.ok) return rebuilt;
+        snapshot = rebuilt.snapshot;
+      }
       const baselineReport = settle(snapshot);
       const baselineRotation = baselineReport.rotation;
       const variants: GrowthComparisonRow[] = [];
-      for (const [index, variant] of request.variants.entries()) {
-        if (!variant || typeof variant !== 'object' || !variant.trial || typeof variant.trial !== 'object') {
-          return failure('invalid', 'each variant needs a trial object', `variants[${index}]`);
-        }
-        const evaluated = runTrialComparison(snapshot, variant.trial);
-        if (!evaluated.ok) {
+      const cache = new Map<string, GrowthComparisonRow>();
+      function evaluate(ids: number[], index: number): Result<GrowthComparisonRow> {
+        const key = ids.join(',');
+        const cached = cache.get(key);
+        if (cached) return { ok: true, value: cached, notices: [] };
+        const parts = ids.map(id => trials.get(id) as TrialSpec);
+        const specs = ids.length === 1 ? parts : combineTrials(parts);
+        if (typeof specs === 'string') return failure('invalid', specs, `variants[${index}].combine`);
+        const result = runTrialComparison(snapshot, specs[0], personalStale, {
+          baselineReport,
+          rebuilt: rebuild.size > 0,
+          additional: specs.slice(1),
+        });
+        if (!result.ok)
           return failure(
-            evaluated.code,
-            `variant ${index + 1} was rejected: ${evaluated.notices[0] ?? 'invalid trial'}`,
-            `variants[${index}].trial`,
-            evaluated.issues,
+            result.code,
+            `variant ${index + 1} was rejected: ${result.notices[0] ?? 'invalid trial'}`,
+            `variants[${index}]`,
+            result.issues,
           );
-        }
-        const comparison = evaluated.value.comparison;
-        const baseline = comparison.baseline.expected;
-        const alternative = comparison.alternative.expected;
-        const delta = comparison.gain?.expected ?? (comparison.comparable ? alternative - baseline : null);
-        variants.push({
-          label:
-            typeof variant.label === 'string' && variant.label.trim() !== ''
-              ? variant.label.trim()
-              : `variant ${index + 1}`,
+        const { comparison, assessment } = result.value;
+        const row: GrowthComparisonRow = {
+          label: `variant ${index + 1}`,
+          basis: comparison.basis,
+          assessment,
+          rank: null,
+          gain: comparison.gain,
           conclusion: comparison.conclusion,
           comparable: comparison.comparable,
           ...(comparison.reason === undefined ? {} : { reason: comparison.reason }),
-          baseline,
-          alternative,
-          delta,
-          percent: delta === null || baseline === 0 ? null : (delta / baseline) * 100,
+          baseline: comparison.baseline.windowExpected ?? comparison.baseline.expected,
+          alternative: comparison.alternative.windowExpected ?? comparison.alternative.expected,
+          delta: comparison.gain?.windowExpected ?? null,
+          percent: comparison.gain?.percent ?? null,
           dps: comparison.alternative.dps,
           windowExpected: comparison.alternative.windowExpected,
           differences: comparison.differences.length,
-        });
+        };
+        cache.set(key, row);
+        return { ok: true, value: row, notices: [] };
       }
+      for (const [index, variant] of request.variants.entries()) {
+        const ids = variant.combine ? [...variant.combine].sort((a, b) => a - b) : [index + 1];
+        const result = evaluate(ids, index);
+        if (!result.ok) return result;
+        const row = {
+          ...result.value,
+          label: (typeof variant.label === 'string' && variant.label.trim()) || `variant ${index + 1}`,
+        };
+        if (variant.combine) {
+          const marginal = [];
+          let sum = 0;
+          let complete = true;
+          for (const id of ids) {
+            const subset = evaluate(
+              ids.filter(other => other !== id),
+              index,
+            );
+            if (!subset.ok) return subset;
+            const solo = variants[id - 1];
+            if (!solo.comparable) complete = false;
+            sum += solo.delta ?? 0;
+            const without = subset.value.comparable ? subset.value.windowExpected : null;
+            const delta =
+              row.comparable && without !== null && row.windowExpected !== null ? row.windowExpected - without : null;
+            marginal.push({
+              variant: id,
+              without,
+              delta,
+              percent: delta !== null && without ? (delta / without) * 100 : null,
+            });
+            if ((!subset.value.assessment.rankable || !solo.assessment.rankable) && row.assessment.rankable) {
+              row.assessment = {
+                ...row.assessment,
+                rankable: false,
+                reasons: [...row.assessment.reasons, 'component-not-rankable'],
+              };
+            }
+          }
+          row.combination = { marginal, interaction: complete && row.delta !== null ? row.delta - sum : null };
+        }
+        variants.push(row);
+      }
+      rankGrowth(variants);
       return {
         ok: true,
         notices: ['growth variants are temporary trials; nothing was saved and the baseline is unchanged'],
         value: {
           planId: loaded.value.id,
           revision: loaded.value.revision,
+          personalStale,
+          rebuiltCharacterIds: [...rebuild],
           baseline: {
             expected: baselineReport.totals.expected,
             dps: baselineRotation?.dps ?? null,
@@ -1547,19 +1657,25 @@ export function createCombatService(options: CombatServiceOptions = {}) {
       };
     },
 
-    compare(role: CombatRole, planId: string, otherPlanId: string): Result<CombatComparison> {
+    compare(
+      role: CombatRole,
+      planId: string,
+      otherPlanId: string,
+    ): Result<CombatComparison & { assessment: GrowthAssessment }> {
       const left = load(role, planId);
       if (!left.ok) return left;
       const right = load(role, otherPlanId);
       if (!right.ok) return right;
+      const before = { snapshot: left.value.baseline, report: settle(left.value.baseline) };
+      const after = { snapshot: right.value.baseline, report: settle(right.value.baseline) };
+      const comparison = compareSettlements(before, after, 'saved');
+      const stale = [left.value, right.value].some(
+        record => fingerprintFor(role, record.baseline) !== record.personalFingerprint,
+      );
       return {
         ok: true,
         notices: [],
-        value: compareSettlements(
-          { snapshot: left.value.baseline, report: settle(left.value.baseline) },
-          { snapshot: right.value.baseline, report: settle(right.value.baseline) },
-          'saved',
-        ),
+        value: { ...comparison, assessment: assessGrowth(before, after, comparison, [], stale) },
       };
     },
 
@@ -2600,7 +2716,10 @@ function assumptionDeltas(before: CombatReport, after: CombatReport): Assumption
 function runTrialComparison(
   snapshot: CombatSnapshot,
   spec: TrialSpec,
+  stale: boolean,
+  batch?: { baselineReport: CombatReport; rebuilt: boolean; additional: TrialSpec[] },
 ): Result<{
+  assessment: GrowthAssessment;
   alternative: CombatSnapshot;
   comparison: CombatComparison;
   withoutAssumptions: ReturnType<typeof settle>;
@@ -2608,8 +2727,12 @@ function runTrialComparison(
   preparedAssumptions?: TrialAssumptionsResult;
   equipment: boolean;
 }> {
-  const alternative = applyTrial(snapshot, spec);
+  let alternative = applyTrial(snapshot, spec);
   if (!alternative.ok) return alternative;
+  for (const part of batch?.additional ?? []) {
+    alternative = applyTrial(alternative.snapshot, part);
+    if (!alternative.ok) return alternative;
+  }
   const equipment = spec.weapon !== undefined || spec.echoes !== undefined;
   const assume = spec.assume ?? [];
   const preparedAssumptions = assume.length > 0 ? prepareTrialAssumptions(alternative.snapshot, assume) : undefined;
@@ -2620,18 +2743,19 @@ function runTrialComparison(
     : withoutAssumptions;
   let left: { snapshot: CombatSnapshot; report: ReturnType<typeof settle> };
   let right: { snapshot: CombatSnapshot; report: ReturnType<typeof settle> };
-  let basis: CombatComparison['basis'] = equipment ? 'rebuild' : 'saved';
+  const basis: CombatComparison['basis'] = equipment || batch?.rebuilt ? 'rebuild' : 'saved';
   if (preparedAssumptions?.ok) {
     // Counted-versus-excluded delta for the explicit assumption on the same rotation and window.
     left = { snapshot: alternative.snapshot, report: withoutAssumptions };
     right = { snapshot: alternative.snapshot, report: withAssumptions };
-    basis = equipment ? 'rebuild' : 'saved';
   } else {
-    const basisSnapshot = equipment
-      ? asRebuild(snapshot, spec.character as number | string)
-      : { ok: true as const, snapshot };
+    const basisSnapshot =
+      equipment && !batch ? asRebuild(snapshot, spec.character as number | string) : { ok: true as const, snapshot };
     if (!basisSnapshot.ok) return basisSnapshot;
-    left = { snapshot: basisSnapshot.snapshot, report: settle(basisSnapshot.snapshot) };
+    left = {
+      snapshot: basisSnapshot.snapshot,
+      report: batch?.baselineReport ?? settle(basisSnapshot.snapshot),
+    };
     right = { snapshot: alternative.snapshot, report: withoutAssumptions };
   }
   const comparison = compareSettlements(left, right, basis);
@@ -2641,6 +2765,7 @@ function runTrialComparison(
     value: {
       alternative: alternative.snapshot,
       comparison,
+      assessment: assessGrowth(left, right, comparison, [spec, ...(batch?.additional ?? [])], stale),
       withoutAssumptions,
       withAssumptions,
       ...(preparedAssumptions === undefined ? {} : { preparedAssumptions }),
@@ -2954,6 +3079,7 @@ function weaponInput(input: NonNullable<TrialSpec['weapon']> & object): WeaponBu
     secondary: (input.secondary ?? []).map(part => contribution(part.stat, part.amount, part.unit)),
     passive: {
       status: passive.status,
+      ...(passive.status === 'no-effect' ? { declaredNoEffect: true as const } : {}),
       contributions: (passive.contributions ?? []).map(part => contribution(part.stat, part.amount, part.unit)),
       affectedStats: [],
       ...(passive.reason === undefined ? {} : { reason: passive.reason }),

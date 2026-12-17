@@ -3,8 +3,23 @@
 // report the window total, together with the hit, state, coverage and cast differences.
 // A missing window, a different enemy, or an incomplete settlement never gets a gain.
 
-import type { CombatPlan, CombatReport, CombatSnapshot, EnemyState } from '../../shared/combat/contracts.ts';
-import type { CombatComparison, CombatDifference, CombatSide } from '../../shared/combat/service.ts';
+import { isDeepStrictEqual } from 'node:util';
+import type {
+  CombatPlan,
+  CombatReport,
+  CombatSnapshot,
+  DamageResult,
+  EnemyState,
+  PlanHit,
+} from '../../shared/combat/contracts.ts';
+import { roundSteps } from '../../shared/combat/plan.ts';
+import type {
+  CombatComparison,
+  CombatDifference,
+  CombatSide,
+  WindowEntryGain,
+  WindowGroupGain,
+} from '../../shared/combat/service.ts';
 import { evaluateMechanismTimeline } from '../../shared/combat/timeline.ts';
 
 const CHANGE_LIMIT = 24;
@@ -35,23 +50,34 @@ export function compareSettlements(
       alternativeWindow: right.windowSeconds,
     },
   };
-  const structuralDifferences = [
-    ...hitChanges.map(detail => difference('hit', 'hits', detail)),
-    ...stateChanges.map(detail => difference('state', 'state', detail)),
-    ...structuralCoverageChanges.map(detail => difference('coverage', 'coverage', detail)),
-    ...durationChanges.map(detail => difference('duration', 'duration', detail)),
-    ...characterDiffs(baseline.snapshot, alternative.snapshot),
-    ...roundDiffs(baseline.snapshot.plan, alternative.snapshot.plan),
-    ...enemyDiffs(baseline.snapshot, alternative.snapshot),
-  ];
-  const rotationChanged = structuralDifferences.length > 0;
-  const differences = [
-    ...structuralDifferences,
-    ...(rotationChanged ? appliedCoverageChanges.map(detail => difference('coverage', 'coverage', detail)) : []),
-  ].slice(0, CHANGE_LIMIT);
   const windowClear = checks.duration.match && left.dps !== null && right.dps !== null;
   const enemiesMatch = enemyKey(baseline.snapshot) === enemyKey(alternative.snapshot);
   const settlementClear = settlementReady(baseline.report) && settlementReady(alternative.report);
+  // Compare player inputs separately from hit counts and coverage produced by the build.
+  const rotationChanged =
+    baseline.snapshot !== alternative.snapshot &&
+    !isDeepStrictEqual(rotationInputs(baseline.snapshot), rotationInputs(alternative.snapshot));
+  const differences =
+    rotationChanged || !checks.duration.match || !enemiesMatch
+      ? [
+          ...(enemiesMatch
+            ? []
+            : [
+                difference(
+                  'enemy',
+                  'enemies',
+                  `${enemyLabel(baseline.snapshot.enemies)} -> ${enemyLabel(alternative.snapshot.enemies)}`,
+                ),
+              ]),
+          ...characterDiffs(baseline.snapshot, alternative.snapshot),
+          ...roundDiffs(baseline.snapshot.plan, alternative.snapshot.plan),
+          ...durationChanges.map(detail => difference('duration', 'duration', detail)),
+          ...hitChanges.map(detail => difference('hit', 'hits', detail)),
+          ...stateChanges.map(detail => difference('state', 'state', detail)),
+          ...coverageChanges.map(detail => difference('coverage', 'coverage', detail)),
+        ].slice(0, CHANGE_LIMIT)
+      : [];
+  if (rotationChanged && !differences.length) differences.push(difference('round', 'plan', 'rotation-inputs-changed'));
   let conclusion: CombatComparison['conclusion'] = 'not-comparable';
   let reason: string | undefined;
   if (!windowClear) {
@@ -82,20 +108,194 @@ export function compareSettlements(
             right.windowExpected !== null && left.windowExpected !== null
               ? right.windowExpected - left.windowExpected
               : null,
-          characters: right.characters.map(item => ({
-            id: item.id,
-            label: item.label,
-            expected: item.expected - (left.characters.find(other => other.id === item.id)?.expected ?? 0),
-          })),
-          rounds: right.rounds.map(item => ({
-            id: item.id,
-            label: item.label,
-            expected: item.expected - (left.rounds.find(other => other.id === item.id)?.expected ?? 0),
-          })),
+          percent:
+            left.windowExpected && right.windowExpected !== null
+              ? ((right.windowExpected - left.windowExpected) / left.windowExpected) * 100
+              : null,
+          ...windowGains(baseline.report, alternative.report),
         }
       : null,
     differences,
     checks,
+  };
+}
+
+function windowGains(before: CombatReport, after: CombatReport) {
+  const characters = new Map<string, WindowGroupGain>();
+  const rounds = new Map<string, WindowGroupGain>();
+  function collect(report: CombatReport, side: 'baseline' | 'alternative') {
+    for (const [groups, rows] of [
+      [characters, report.characters],
+      [rounds, report.turns],
+    ] as const) {
+      for (const { key: id, label } of rows) {
+        if (!groups.has(id))
+          groups.set(id, {
+            id,
+            label,
+            baseline: 0,
+            alternative: 0,
+            expected: 0,
+            percent: null,
+            baselineHits: 0,
+            alternativeHits: 0,
+          });
+      }
+    }
+    const outside = report.rotation?.excluded.entries
+      ? new Set(report.rotation.hits.filter(hit => hit.placement === 'outside').map(hit => hit.entryId))
+      : undefined;
+    const entries = new Map<string, DamageResult>();
+    for (const entry of report.entries) {
+      if (outside?.has(entry.entryId)) continue;
+      for (const group of [characters.get(String(entry.ownerId)), rounds.get(entry.turnId)]) {
+        if (!group) continue;
+        group[side] += entry.total?.expected ?? 0;
+        group[side === 'baseline' ? 'baselineHits' : 'alternativeHits'] += entry.hits;
+      }
+      entries.set(entry.entryId, entry);
+    }
+    return entries;
+  }
+  const left = collect(before, 'baseline');
+  const right = collect(after, 'alternative');
+  const entries: WindowEntryGain[] = [];
+  let entriesTruncated = 0;
+  function record(entry: DamageResult, a?: DamageResult, b?: DamageResult) {
+    const baseline = a?.total?.expected ?? 0;
+    const alternative = b?.total?.expected ?? 0;
+    if (a && b && baseline === alternative && a.hits === b.hits && a.multiplierPercent === b.multiplierPercent) return;
+    if (entries.length >= CHANGE_LIMIT) {
+      entriesTruncated++;
+      return;
+    }
+    const changes: WindowEntryGain['changes'] = [];
+    function change(field: string, before?: number, after?: number) {
+      if (before !== after) changes.push({ field, before: before ?? null, after: after ?? null });
+    }
+    change('multiplierPercent', a?.multiplierPercent, b?.multiplierPercent);
+    if (a && b) {
+      change(a.baseStat, a.baseValue, b.baseValue);
+      for (const field of Object.keys(a.zones ?? {}) as (keyof NonNullable<DamageResult['zones']>)[]) {
+        change(field, a.zones?.[field], b.zones?.[field]);
+      }
+      for (const field of ['crit-rate', 'crit-damage']) {
+        change(field, a.trace.find(t => t.step === field)?.value, b.trace.find(t => t.step === field)?.value);
+      }
+    }
+    entries.push({
+      entryId: entry.entryId,
+      ownerId: entry.ownerId,
+      turnId: entry.turnId,
+      skill: entry.skill,
+      ...(entry.triggeredBy ? { triggeredBy: entry.triggeredBy } : {}),
+      baseline,
+      alternative,
+      delta: alternative - baseline,
+      baselineHits: a?.hits ?? 0,
+      alternativeHits: b?.hits ?? 0,
+      kind: !a ? 'added' : !b ? 'removed' : 'changed',
+      changes,
+    });
+  }
+  for (const [id, a] of left) {
+    const b = right.get(id);
+    if (
+      b &&
+      a.ownerId === b.ownerId &&
+      a.turnId === b.turnId &&
+      isDeepStrictEqual(a.skill, b.skill) &&
+      a.baseStat === b.baseStat
+    ) {
+      record(b, a, b);
+      right.delete(id);
+    } else record(a, a);
+  }
+  for (const b of right.values()) record(b, undefined, b);
+  function totals(groups: Map<string, WindowGroupGain>) {
+    for (const row of groups.values()) {
+      row.expected = row.alternative - row.baseline;
+      if (row.baseline !== 0) row.percent = (row.expected / row.baseline) * 100;
+    }
+    return [...groups.values()];
+  }
+  return { characters: totals(characters), rounds: totals(rounds), entries, entriesTruncated };
+}
+
+function authoredHit(hit: PlanHit) {
+  const rate = hit.multiplier;
+  return {
+    id: hit.id,
+    owner: hit.ownerId,
+    enemy: hit.enemyId,
+    skill: hit.skill,
+    move: hit.move,
+    formula: hit.formula,
+    trigger: hit.triggeredBy,
+    element: hit.element,
+    type: hit.damageType,
+    base: hit.baseStat,
+    hits: hit.hits,
+    crit: hit.canCrit,
+    requires: hit.requires,
+    round: hit.settleRoundId,
+    inWindow: hit.inWindow,
+    // A skill upgrade selects another index of the same frozen curve. Manual rates are player inputs.
+    rate: rate.kind === 'rate_lv' ? { damageId: rate.damageId, field: rate.field, values: rate.values } : rate,
+  };
+}
+
+function rotationInputs(snapshot: CombatSnapshot) {
+  const plan = snapshot.plan;
+  if (!plan) return undefined;
+  return {
+    team: plan.team.map(slot => slot.characterId),
+    mode: plan.mode,
+    conditions: snapshot.conditions,
+    state: plan.state,
+    stage: plan.stageConditions,
+    effects: plan.effects,
+    manual:
+      snapshot.mechanisms?.instances
+        .filter(item => item.origin !== 'derived')
+        .map(item => [
+          item.id,
+          item.definitionId,
+          item.definitionVersion,
+          item.characterId,
+          item.enabled,
+          item.parameters,
+          item.selectedEntryIds,
+          item.targetCharacterIds,
+          item.condition?.status,
+        ]) ?? [],
+    suppressions: snapshot.mechanisms?.suppressions ?? [],
+    summary: plan.mode === 'summary' ? plan.summary?.map(line => [line.roundId, authoredHit(line.hit)]) : undefined,
+    rounds: plan.rounds.map(round => {
+      const template = plan.templates.find(item => item.id === round.templateId);
+      return {
+        id: round.id,
+        role: round.role,
+        duration: round.durationSeconds,
+        inWindow: round.inWindow,
+        effects: round.effects,
+        templateEffects: template?.effects,
+        overrides: round.mechanismOverrides,
+        steps:
+          plan.mode === 'steps'
+            ? roundSteps(round, template).map(step => ({
+                id: step.id,
+                kind: step.kind,
+                state: step.state && {
+                  ...step.state,
+                  events: step.state.events?.filter(event => event.origin !== 'derived') ?? [],
+                },
+                inWindow: step.inWindow,
+                hits: step.hits.map(authoredHit),
+              }))
+            : undefined,
+      };
+    }),
   };
 }
 
@@ -324,11 +524,6 @@ function roundDiffs(left: CombatPlan | undefined, right: CombatPlan | undefined)
 function stepSummary(round: NonNullable<CombatPlan['rounds']>[number]): string {
   const steps = [...(round.steps ?? []), ...(round.extraSteps ?? [])];
   return steps.map(step => `${step.id}[${step.hits.map(hit => `${hit.id}x${hit.hits}`).join(',')}]`).join(' ');
-}
-
-function enemyDiffs(left: CombatSnapshot, right: CombatSnapshot): CombatDifference[] {
-  if (enemyKey(left) === enemyKey(right)) return [];
-  return [difference('enemy', 'enemies', `${enemyLabel(left.enemies)} -> ${enemyLabel(right.enemies)}`)];
 }
 
 function enemyKey(snapshot: CombatSnapshot): string {

@@ -155,6 +155,8 @@ export interface WeaponBuildInput {
   secondary: StatContribution[];
   passive: {
     status: WeaponPassiveStatus;
+    /** The trial explicitly declares no effect. Missing upstream text is inconclusive. */
+    declaredNoEffect?: true;
     contributions: StatContribution[];
     /** Panel rows the passive wording could touch; used to attach a conditional-only assumption. */
     affectedStats: string[];

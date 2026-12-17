@@ -805,6 +805,106 @@ test('stat-change trials compare final attribute gains without writing the plan'
   rmSync(home, { recursive: true, force: true });
 });
 
+test('17.3 growth recomputes packages and leave-one-out gains, keeping independent trials on the same basis', t => {
+  const { home, role, service } = harness();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const id = 'packages';
+  const saved = service.create(role, {
+    id,
+    characters: team,
+    personalIds: team,
+    hits: [{ id: 'slash', damageId: '9001', skillType: '共鸣技能', skillName: '斩', canCrit: false }],
+  });
+  assert.ok(saved.ok);
+  const file = join(combatDirectory(home), role.roleKey, `${id}.json`);
+  const bytes = readFileSync(file, 'utf8');
+  const attack = { trial: { character: '长离', statChanges: [{ stat: 'atkFlat', amount: 200 }] } };
+  const skill = { trial: { character: 1205, skillLevels: [{ type: '共鸣技能', level: 2 }] } };
+  const bonus = { trial: { character: 1205, statChanges: [{ stat: 'skillDmg', amount: 20 }] } };
+  const all = service.growth(role, id, {
+    variants: [attack, skill, bonus, { combine: [2, 1] }, { combine: [1, 2, 3] }, attack],
+  });
+  assert.ok(all.ok);
+  const [a, b, c, pair, triple] = all.value.variants;
+  assert.deepEqual(
+    all.value.variants.map(r => r.rank),
+    [3, 1, 2, 2, 1, 3],
+  );
+  assert.equal(a.assessment.status, 'conditional');
+  assert.ok(pair.combination && triple.combination);
+  assert.ok((pair.combination.interaction ?? 0) > 0);
+  assert.equal(pair.combination.interaction, (pair.delta ?? 0) - ((a.delta ?? 0) + (b.delta ?? 0)));
+  assert.equal(pair.combination.marginal[0].delta, pair.alternative - b.alternative);
+  assert.equal(pair.combination.marginal[1].delta, pair.alternative - a.alternative);
+  assert.equal(triple.combination.marginal[2].without, pair.alternative);
+  assert.equal(triple.combination.marginal[2].delta, triple.alternative - pair.alternative);
+  assert.ok((triple.combination.marginal[2].delta ?? 0) > (c.delta ?? 0));
+  const weapon = {
+    trial: { character: 1205, weapon: { id: 21000002, attack: 800, passive: { status: 'no-effect' as const } } },
+  };
+  const equipment = service.growth(role, id, { variants: [attack, weapon, { combine: [1, 2] }] });
+  assert.ok(equipment.ok, JSON.stringify(equipment).slice(0, 400));
+  assert.deepEqual(equipment.value.rebuiltCharacterIds, [1205]);
+  assert.ok(
+    equipment.value.variants.every(r => r.basis === 'rebuild' && r.baseline === equipment.value.baseline.expected),
+  );
+  const direct = service.trial(role, id, { ...weapon.trial, statChanges: attack.trial.statChanges });
+  assert.ok(direct.ok);
+  assert.equal(equipment.value.variants[2].alternative, direct.value.comparison.alternative.expected);
+  const max = service.growth(role, id, { variants: Array.from({ length: 16 }, () => attack) });
+  assert.ok(max.ok && max.value.variants.every(r => r.rank === 1 && r.delta === a.delta));
+  assert.equal(service.growth(role, id, { variants: Array.from({ length: 17 }, () => attack) }).ok, false);
+  assert.equal(service.growth(role, id, { variants: [] }).ok, false);
+  for (const variants of [
+    [attack, { combine: [1, 1] }],
+    [attack, { combine: [1, 3] }, skill],
+    [attack, skill, { combine: [1, 2] }, { combine: [1, 3] }],
+    [skill, skill, { combine: [1, 2] }],
+    [weapon, weapon, { combine: [1, 2] }],
+  ]) {
+    assert.equal(service.growth(role, id, { variants }).ok, false);
+  }
+  assert.equal(readFileSync(file, 'utf8'), bytes);
+});
+
+test('17.4 unknown chains, unmatched skills and stale personal builds stay out of rankings', t => {
+  const { home, role, service } = harness();
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const id = 'trust';
+  assert.ok(
+    service.create(role, {
+      id,
+      characters: team,
+      personalIds: team,
+      hits: [{ id: 'manual', multiplierPercent: 100, skillType: '共鸣技能', element: 2, damageType: 4 }],
+    }).ok,
+  );
+  const attack = { trial: { character: 1205, statChanges: [{ stat: 'atkFlat', amount: 100 }] } };
+  const result = service.growth(role, id, {
+    variants: [
+      attack,
+      { trial: { character: 1205, chains: 6 } },
+      { trial: { character: 1205, skillLevels: [{ type: '共鸣技能', level: 3 }] } },
+      { combine: [1, 2] },
+    ],
+  });
+  assert.ok(result.ok);
+  const [, chain, manual, pair] = result.value.variants;
+  assert.deepEqual(
+    result.value.variants.map(row => row.rank),
+    [1, null, null, null],
+  );
+  assert.equal(chain.assessment.status, 'insufficient-evidence');
+  assert.ok(chain.assessment.gaps.includes('unverified-chain:1205:6'));
+  assert.ok(manual.assessment.gaps.some(s => s.startsWith('no-rate-lv:1205')));
+  assert.ok((pair.delta ?? 0) > 0 && !pair.assessment.rankable);
+  role.rows = teamRows(character('2400'), 2);
+  const stale = service.growth(role, id, { variants: [attack] });
+  assert.ok(stale.ok && stale.value.personalStale);
+  assert.equal(stale.value.variants[0].rank, null);
+  assert.ok(stale.value.variants[0].assessment.gaps.includes('personal-build-stale'));
+});
+
 test('growth compares multiple temporary variants against the saved baseline', () => {
   const { home, role, service } = harness({ rate: [10000, 20000, 30000] });
   const created = service.create(role, {
@@ -834,6 +934,10 @@ test('growth compares multiple temporary variants against the saved baseline', (
   assert.ok(lv3);
   assert.ok(lv1);
   assert.equal(lv3.comparable, true);
+  assert.equal(lv3.conclusion, 'same-rotation-gain');
+  assert.deepEqual(lv3.gain?.entries[0].changes, [{ field: 'multiplierPercent', before: 100, after: 300 }]);
+  assert.equal(lv3.gain?.characters.find(c => c.id === '1205')?.expected, lv3.delta);
+  assert.deepEqual(lv1.gain?.entries, []);
   assert.ok((lv3.delta ?? 0) > 0);
   assert.ok(Math.abs((lv3.percent ?? 0) - 200) < 1);
   assert.equal(lv1.delta, 0);
@@ -1131,6 +1235,7 @@ test('a different enemy or a different window does not get a gain', () => {
   const byEnemy = service.compare(role, 'base', 'enemy');
   assert.equal(byEnemy.ok && byEnemy.value.conclusion, 'not-comparable');
   assert.equal(byEnemy.ok && byEnemy.value.reason, 'enemy-differs');
+  assert.equal(byEnemy.ok && byEnemy.value.assessment.status, 'not-comparable');
   assert.equal(byEnemy.ok && byEnemy.value.gain, null);
   service.batch(role, 'shorter', 1, [{ op: 'set-timing', windowSeconds: 90, windowSource: 'stated' }]);
   const byWindow = service.compare(role, 'base', 'shorter');
@@ -1599,6 +1704,7 @@ test('a full 105-second saved plan can trial a weapon without changing the basel
     assert.equal(noEffect.ok, true, noEffect.ok ? '' : noEffect.issues.map(item => item.detail).join('; '));
     if (!noEffect.ok) return;
     assert.ok(noEffect.notices.some(notice => /no static effect/.test(notice)));
+    assert.ok(!noEffect.value.assessment.gaps.some(gap => gap.includes('weapon:passive:no-effect')));
     const conditional = service.trial(role, 'full105', {
       character: 1413,
       weapon: { id: 21000002, attack: 800, secondary, passive: { status: 'conditional-only' } },
@@ -1606,6 +1712,9 @@ test('a full 105-second saved plan can trial a weapon without changing the basel
     assert.equal(conditional.ok, true, conditional.ok ? '' : conditional.issues.map(item => item.detail).join('; '));
     if (!conditional.ok) return;
     assert.ok(conditional.notices.some(notice => /conditional-only.*excluded/.test(notice)));
+    assert.ok(
+      !conditional.value.assessment.rankable && conditional.value.assessment.reasons.includes('conditional-equipment'),
+    );
     assert.equal(conditional.value.comparison.alternative.expected, noEffect.value.comparison.alternative.expected);
     assert.ok(applied.value.comparison.alternative.expected > noEffect.value.comparison.alternative.expected);
 
@@ -2127,9 +2236,28 @@ test('14.1 the 30s blind rotation saves once, retains both switches and replays 
   assert.equal(comparison.baseline.expected.toFixed(2), '11722.41');
   assert.equal(comparison.alternative.expected.toFixed(2), '12251.30');
   assert.equal(comparison.gain?.expected.toFixed(2), '528.89');
+  assert.deepEqual(comparison.gain?.entries[0].changes, [{ field: 'atk', before: 2221, after: 2321 }]);
   const growth = await offline({ action: 'growth', planId, variants: [{ trial }] });
   assert.ok(growth.ok);
   assert.equal((growth.detail as GrowthReport).variants[0].percent?.toFixed(2), '4.51');
+  assert.deepEqual((growth.detail as GrowthReport).variants[0].gain, comparison.gain);
+  assert.deepEqual(JSON.parse(JSON.stringify(growth)), growth);
+  const combined = await offline({
+    action: 'growth',
+    planId,
+    variants: [
+      { trial },
+      { trial: { character: 1413, statChanges: [{ stat: 'critDmg', amount: 10 }] } },
+      { combine: [1, 2] },
+    ],
+  });
+  assert.ok(combined.ok);
+  assert.deepEqual(JSON.parse(JSON.stringify(combined)), combined);
+  const [flat, crit, packageRow] = (combined.detail as GrowthReport).variants;
+  assert.equal(packageRow.combination?.marginal[1].without, flat.alternative);
+  assert.ok(packageRow.alternative > Math.max(flat.alternative, crit.alternative));
+  assert.ok('assessment' in result);
+  assert.deepEqual(result.assessment, flat.assessment);
   assert.equal(readFileSync(file, 'utf8'), before);
   const plan = (await offline({ action: 'read', planId })).plan as PlanOutline;
   assert.equal(plan.revision, 1);
@@ -2707,7 +2835,8 @@ test('13.2 Zhezhi chain 3 stacks per cast entry and Lingyang chain 6 consumes th
   assert.equal(zhezhiTrial.ok, true);
   if (zhezhiTrial.ok) {
     assert.ok(zhezhiTrial.value.comparison.alternative.expected > zhezhiTrial.value.comparison.baseline.expected);
-    assert.ok(zhezhiTrial.value.summary.issues.some(item => item.detail.includes('计入 4 个范围内条目')));
+    assert.ok(zhezhiTrial.value.assessment.assumptions.some(item => item.includes('计入 4 个范围内条目')));
+    assert.ok(!zhezhiTrial.value.assessment.gaps.some(item => item.includes('计入 4 个范围内条目')));
   }
   // Flat attack must survive both a weapon rebuild and the chain's per-hit attack recalculation.
   const weapon = { id: 21000002, attack: 800, passive: { status: 'no-effect' as const } };
