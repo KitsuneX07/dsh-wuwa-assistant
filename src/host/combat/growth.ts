@@ -113,6 +113,7 @@ export function assessGrowth(
   const assumptions = new Set([...before.assumptions, ...after.assumptions]);
   const gaps = new Set([...before.gaps, ...after.gaps]);
   const reasons = new Set<string>();
+  const chains: GrowthAssessment['chains'] = [];
   if (comparison.reason) reasons.add(comparison.reason);
   if (stale) gaps.add('personal-build-stale');
   if (
@@ -126,6 +127,9 @@ export function assessGrowth(
     if (!!owner.template !== !!next.template || owner.build.mode !== next.build.mode)
       reasons.add('build-source-differs');
     if (owner.chains === next.chains) continue;
+    const modeled: number[] = [];
+    const missing: number[] = [];
+    chains.push({ characterId: owner.id, from: owner.chains ?? null, to: next.chains ?? null, modeled, missing });
     if (!comparison.gain?.windowExpected) reasons.add('no-observed-chain-gain');
     if (owner.chains === undefined || next.chains === undefined) {
       gaps.add(`unknown-chain:${owner.id}`);
@@ -133,8 +137,13 @@ export function assessGrowth(
     }
     const higher = next.chains > owner.chains ? right : left;
     for (let node = Math.min(owner.chains, next.chains) + 1; node <= Math.max(owner.chains, next.chains); node++) {
-      if (!chainEvidence(higher, owner.id, node)) gaps.add(`unverified-chain:${owner.id}:${node}`);
-      else assumptions.add(`modeled-chain-only:${owner.id}:${node}`);
+      if (chainEvidence(higher, owner.id, node)) {
+        modeled.push(node);
+        assumptions.add(`modeled-chain-only:${owner.id}:${node}`);
+      } else {
+        missing.push(node);
+        gaps.add(`unverified-chain:${owner.id}:${node}`);
+      }
     }
   }
   for (const trial of trials) {
@@ -178,9 +187,28 @@ export function assessGrowth(
           right.report.completeness === 'estimated'
         ? 'conditional'
         : 'comparable';
+  const rankable = comparison.conclusion === 'same-rotation-gain' && !reasons.size;
+  const scenario = comparison.conclusion === 'same-window-gain';
   return {
     status,
-    rankable: comparison.conclusion === 'same-rotation-gain' && !reasons.size,
+    rankable,
+    chains,
+    scope: !comparison.comparable
+      ? 'unavailable'
+      : scenario
+        ? 'window-only'
+        : chains.length || gaps.size
+          ? 'modeled-only'
+          : 'fixed-plan',
+    advice: !comparison.comparable
+      ? 'exclude'
+      : scenario
+        ? 'compare-scenarios'
+        : !rankable
+          ? 'report-only'
+          : status === 'conditional'
+            ? 'conditional-ranking'
+            : 'ranking',
     reasons: [...reasons],
     assumptions: [...assumptions],
     gaps: [...gaps],
@@ -189,12 +217,15 @@ export function assessGrowth(
 
 export function rankGrowth(rows: GrowthComparisonRow[]) {
   // Independent upgrades and packages answer different questions. Keep input order and give ties the same rank.
-  for (const combination of [false, true]) {
-    const eligible = rows.filter(
-      row => !!row.combination === combination && row.assessment.rankable && row.delta !== null,
-    );
+  for (const kind of ['single', 'combination']) {
+    const group = rows.filter(row => row.rankGroup === kind);
+    const eligible = group.filter(row => row.assessment.rankable && row.delta !== null);
+    for (const row of group) row.eligibleCount = eligible.length;
     eligible.sort((a, b) => (b.delta ?? 0) - (a.delta ?? 0));
-    for (const [i, row] of eligible.entries())
+    for (const [i, row] of eligible.entries()) {
       row.rank = i && eligible[i - 1].delta === row.delta ? eligible[i - 1].rank : i + 1;
+      row.rankAppliesTo = 'forward-only';
+      if (eligible.length === 1) row.assessment.advice = 'sole-eligible-no-priority';
+    }
   }
 }

@@ -195,6 +195,7 @@ test('agent flow creates, edits one round, trials, undoes and rereads without to
   assert.equal(trial.value.comparison.conclusion, 'not-comparable');
   assert.equal(trial.value.comparison.reason, 'incomplete-settlement');
   assert.equal(trial.value.comparison.gain, null);
+  assert.equal(trial.value.assessment.advice, 'exclude');
   const flat = service.trial(combatRole, 'rotation', {
     character: '长离',
     statChanges: [{ stat: 'atkFlat', amount: 100 }],
@@ -895,6 +896,12 @@ test('17.4 unknown chains, unmatched skills and stale personal builds stay out o
     [1, null, null, null],
   );
   assert.equal(chain.assessment.status, 'insufficient-evidence');
+  assert.equal(result.value.variants[0].eligibleCount, 1);
+  assert.equal(result.value.variants[0].assessment.advice, 'sole-eligible-no-priority');
+  assert.equal(result.value.variants[0].rankAppliesTo, 'forward-only');
+  assert.equal(chain.rankAppliesTo, null);
+  assert.equal(pair.eligibleCount, 0);
+  assert.equal(pair.assessment.advice, 'report-only');
   assert.ok(chain.assessment.gaps.includes('unverified-chain:1205:6'));
   assert.ok(manual.assessment.gaps.some(s => s.startsWith('no-rate-lv:1205')));
   assert.ok((pair.delta ?? 0) > 0 && !pair.assessment.rankable);
@@ -937,6 +944,11 @@ test('growth compares multiple temporary variants against the saved baseline', (
   assert.equal(lv3.conclusion, 'same-rotation-gain');
   assert.deepEqual(lv3.gain?.entries[0].changes, [{ field: 'multiplierPercent', before: 100, after: 300 }]);
   assert.equal(lv3.gain?.characters.find(c => c.id === '1205')?.expected, lv3.delta);
+  assert.deepEqual(lv3.gain?.entries[0].levelChange, {
+    direction: 'upgrade',
+    lower: { level: 1, multiplierPercent: 100 },
+    higher: { level: 3, multiplierPercent: 300 },
+  });
   assert.deepEqual(lv1.gain?.entries, []);
   assert.ok((lv3.delta ?? 0) > 0);
   assert.ok(Math.abs((lv3.percent ?? 0) - 200) < 1);
@@ -2236,6 +2248,35 @@ test('14.1 the 30s blind rotation saves once, retains both switches and replays 
   assert.equal(comparison.baseline.expected.toFixed(2), '11722.41');
   assert.equal(comparison.alternative.expected.toFixed(2), '12251.30');
   assert.equal(comparison.gain?.expected.toFixed(2), '528.89');
+  assert.equal(comparison.gain?.coverage.alternative, 'same-as-baseline');
+  assert.deepEqual(
+    comparison.gain?.coverage.baseline.entries.map(e => [
+      e.hits,
+      e.applied.some(id => id.includes('daniya.outro')),
+      e.applied.filter(id => id.includes('weapon.21020106')).length,
+    ]),
+    [
+      [2, true, 0],
+      [2, true, 1],
+      [2, false, 1],
+    ],
+  );
+  const down = await offline({
+    action: 'trial',
+    planId,
+    trial: { character: 1413, skillLevels: [{ type: '常态攻击', level: 9 }] },
+  });
+  assert.ok(down.ok);
+  const gain = (down.comparison as CombatComparison).gain;
+  assert.ok(gain);
+  assert.equal(gain.forward.percent?.toFixed(2), '-7.01');
+  assert.equal(gain.reverse.percent?.toFixed(2), '7.54');
+  assert.equal(gain.reverse.from.toFixed(2), '10900.96');
+  assert.deepEqual(gain.entries[0].levelChange, {
+    direction: 'downgrade',
+    lower: { level: 9, multiplierPercent: 28.02 },
+    higher: { level: 10, multiplierPercent: 30.13 },
+  });
   assert.deepEqual(comparison.gain?.entries[0].changes, [{ field: 'atk', before: 2221, after: 2321 }]);
   const growth = await offline({ action: 'growth', planId, variants: [{ trial }] });
   assert.ok(growth.ok);
@@ -2254,6 +2295,8 @@ test('14.1 the 30s blind rotation saves once, retains both switches and replays 
   assert.ok(combined.ok);
   assert.deepEqual(JSON.parse(JSON.stringify(combined)), combined);
   const [flat, crit, packageRow] = (combined.detail as GrowthReport).variants;
+  assert.deepEqual([flat.rankGroup, flat.eligibleCount, flat.assessment.advice], ['single', 2, 'conditional-ranking']);
+  assert.deepEqual([packageRow.rankGroup, packageRow.eligibleCount], ['combination', 1]);
   assert.equal(packageRow.combination?.marginal[1].without, flat.alternative);
   assert.ok(packageRow.alternative > Math.max(flat.alternative, crit.alternative));
   assert.ok('assessment' in result);

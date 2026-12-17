@@ -1576,6 +1576,9 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           basis: comparison.basis,
           assessment,
           rank: null,
+          rankGroup: ids.length > 1 ? 'combination' : 'single',
+          rankAppliesTo: null,
+          eligibleCount: 0,
           gain: comparison.gain,
           conclusion: comparison.conclusion,
           comparable: comparison.comparable,
@@ -1625,6 +1628,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
               row.assessment = {
                 ...row.assessment,
                 rankable: false,
+                advice: 'report-only',
                 reasons: [...row.assessment.reasons, 'component-not-rankable'],
               };
             }

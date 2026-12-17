@@ -479,6 +479,15 @@ export type GrowthVariant = { label?: string } & (
 );
 
 export interface GrowthAssessment {
+  advice:
+    | 'exclude'
+    | 'compare-scenarios'
+    | 'report-only'
+    | 'sole-eligible-no-priority'
+    | 'conditional-ranking'
+    | 'ranking';
+  scope: 'unavailable' | 'modeled-only' | 'fixed-plan' | 'window-only';
+  chains: { characterId: number; from: number | null; to: number | null; modeled: number[]; missing: number[] }[];
   status: 'comparable' | 'conditional' | 'insufficient-evidence' | 'not-comparable';
   rankable: boolean;
   reasons: string[];
@@ -496,6 +505,9 @@ export interface GrowthMarginal {
 export interface GrowthComparisonRow {
   assessment: GrowthAssessment;
   rank: number | null;
+  rankGroup: 'single' | 'combination';
+  rankAppliesTo: 'forward-only' | null;
+  eligibleCount: number;
   combination?: { marginal: GrowthMarginal[]; interaction: number | null };
   basis: CombatComparison['basis'];
   gain: CombatComparison['gain'];
@@ -562,6 +574,13 @@ export interface WindowGroupGain {
   alternativeHits: number;
 }
 
+export interface WindowCoverage {
+  entryId: string;
+  ownerId: number;
+  hits: number;
+  applied: string[];
+}
+
 export interface WindowEntryGain {
   entryId: string;
   ownerId: number;
@@ -574,6 +593,11 @@ export interface WindowEntryGain {
   baselineHits: number;
   alternativeHits: number;
   kind: 'added' | 'removed' | 'changed';
+  levelChange?: {
+    direction: 'upgrade' | 'downgrade';
+    lower: { level: number; multiplierPercent: number };
+    higher: { level: number; multiplierPercent: number };
+  };
   /** Observed inputs, not independent additive contributions. */
   changes: { field: string; before: number | null; after: number | null }[];
 }
@@ -591,6 +615,12 @@ export interface CombatComparison {
     expected: number;
     dps: number | null;
     windowExpected: number | null;
+    forward: { from: number; to: number; delta: number; percent: number | null };
+    reverse: { from: number; to: number; delta: number; percent: number | null };
+    coverage: {
+      baseline: { entries: WindowCoverage[]; omitted: number };
+      alternative: 'same-as-baseline' | { entries: WindowCoverage[]; omitted: number };
+    };
     /** Breakdowns and percentage use only entries inside the comparison window. */
     percent: number | null;
     characters: WindowGroupGain[];

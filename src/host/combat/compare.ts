@@ -17,6 +17,7 @@ import type {
   CombatComparison,
   CombatDifference,
   CombatSide,
+  WindowCoverage,
   WindowEntryGain,
   WindowGroupGain,
 } from '../../shared/combat/service.ts';
@@ -50,7 +51,9 @@ export function compareSettlements(
       alternativeWindow: right.windowSeconds,
     },
   };
-  const windowClear = checks.duration.match && left.dps !== null && right.dps !== null;
+  const from = left.windowExpected;
+  const to = right.windowExpected;
+  const windowClear = checks.duration.match && left.dps !== null && right.dps !== null && from !== null && to !== null;
   const enemiesMatch = enemyKey(baseline.snapshot) === enemyKey(alternative.snapshot);
   const settlementClear = settlementReady(baseline.report) && settlementReady(alternative.report);
   // Compare player inputs separately from hit counts and coverage produced by the build.
@@ -93,6 +96,7 @@ export function compareSettlements(
     reason = 'rotation-differs';
   }
   const comparable = conclusion !== 'not-comparable';
+  const forward = comparable && from !== null && to !== null ? direction(from, to) : null;
   return {
     basis,
     comparable,
@@ -100,24 +104,41 @@ export function compareSettlements(
     ...(reason === undefined ? {} : { reason }),
     baseline: left,
     alternative: right,
-    gain: comparable
+    gain: forward
       ? {
           expected: right.expected - left.expected,
           dps: right.dps !== null && left.dps !== null ? right.dps - left.dps : null,
-          windowExpected:
-            right.windowExpected !== null && left.windowExpected !== null
-              ? right.windowExpected - left.windowExpected
-              : null,
-          percent:
-            left.windowExpected && right.windowExpected !== null
-              ? ((right.windowExpected - left.windowExpected) / left.windowExpected) * 100
-              : null,
+          windowExpected: forward.delta,
+          percent: forward.percent,
+          forward,
+          reverse: direction(forward.to, forward.from),
           ...windowGains(baseline.report, alternative.report),
         }
       : null,
     differences,
     checks,
   };
+}
+
+function direction(from: number, to: number) {
+  const delta = to - from;
+  return { from, to, delta, percent: from === 0 ? null : (delta / from) * 100 };
+}
+
+function windowCoverage(entries: Map<string, DamageResult>) {
+  const rows: WindowCoverage[] = [];
+  for (const entry of entries.values()) {
+    if (rows.length === CHANGE_LIMIT) break;
+    const applied = new Set<string>();
+    for (const effect of entry.effects) {
+      if (effect.applied) applied.add(effect.rule?.instanceId ?? effect.effectId);
+    }
+    for (const rule of entry.mechanisms ?? []) {
+      if (rule.applied) applied.add(rule.instanceId);
+    }
+    rows.push({ entryId: entry.entryId, ownerId: entry.ownerId, hits: entry.hits, applied: [...applied] });
+  }
+  return { entries: rows, omitted: entries.size - rows.length };
 }
 
 function windowGains(before: CombatReport, after: CombatReport) {
@@ -159,12 +180,26 @@ function windowGains(before: CombatReport, after: CombatReport) {
   }
   const left = collect(before, 'baseline');
   const right = collect(after, 'alternative');
+  const baseline = windowCoverage(left);
+  const alternative = windowCoverage(right);
+  const coverage: NonNullable<CombatComparison['gain']>['coverage'] = {
+    baseline,
+    alternative: !baseline.omitted && isDeepStrictEqual(baseline, alternative) ? 'same-as-baseline' : alternative,
+  };
   const entries: WindowEntryGain[] = [];
   let entriesTruncated = 0;
   function record(entry: DamageResult, a?: DamageResult, b?: DamageResult) {
     const baseline = a?.total?.expected ?? 0;
     const alternative = b?.total?.expected ?? 0;
-    if (a && b && baseline === alternative && a.hits === b.hits && a.multiplierPercent === b.multiplierPercent) return;
+    if (
+      a &&
+      b &&
+      baseline === alternative &&
+      a.hits === b.hits &&
+      a.multiplierPercent === b.multiplierPercent &&
+      a.skillLevel === b.skillLevel
+    )
+      return;
     if (entries.length >= CHANGE_LIMIT) {
       entriesTruncated++;
       return;
@@ -183,8 +218,24 @@ function windowGains(before: CombatReport, after: CombatReport) {
         change(field, a.trace.find(t => t.step === field)?.value, b.trace.find(t => t.step === field)?.value);
       }
     }
+    let levelChange: WindowEntryGain['levelChange'];
+    if (
+      a?.skillLevel !== undefined &&
+      b?.skillLevel !== undefined &&
+      a.skillLevel !== b.skillLevel &&
+      a.multiplierPercent !== undefined &&
+      b.multiplierPercent !== undefined
+    ) {
+      const start = { level: a.skillLevel, multiplierPercent: a.multiplierPercent };
+      const end = { level: b.skillLevel, multiplierPercent: b.multiplierPercent };
+      levelChange =
+        start.level < end.level
+          ? { direction: 'upgrade', lower: start, higher: end }
+          : { direction: 'downgrade', lower: end, higher: start };
+    }
     entries.push({
       entryId: entry.entryId,
+      ...(levelChange && { levelChange }),
       ownerId: entry.ownerId,
       turnId: entry.turnId,
       skill: entry.skill,
@@ -219,7 +270,7 @@ function windowGains(before: CombatReport, after: CombatReport) {
     }
     return [...groups.values()];
   }
-  return { characters: totals(characters), rounds: totals(rounds), entries, entriesTruncated };
+  return { characters: totals(characters), rounds: totals(rounds), entries, entriesTruncated, coverage };
 }
 
 function authoredHit(hit: PlanHit) {

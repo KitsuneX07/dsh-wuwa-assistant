@@ -816,6 +816,8 @@ test('17.2 capped detail preserves character totals, crit inputs and a zero base
   ).gain;
   assert.ok(gain);
   assert.equal(gain.entriesTruncated, 2);
+  assert.equal(gain.coverage.baseline.omitted, 2);
+  assert.notEqual(gain.coverage.alternative, 'same-as-baseline');
   assert.deepEqual(gain.entries[0].changes, [{ field: 'crit-rate', before: 0, after: 100 }]);
   near(gain.characters[0].expected, 26 * gain.entries[0].delta, 'all hits counted');
   const empty = structuredClone(plan);
@@ -830,6 +832,8 @@ test('17.2 capped detail preserves character totals, crit inputs and a zero base
   ).gain;
   assert.ok(fromZero);
   assert.equal(fromZero.percent, null);
+  assert.equal(fromZero.forward.percent, null);
+  assert.equal(fromZero.reverse.percent, -100);
   assert.equal(fromZero.characters[0].percent, null);
 });
 
@@ -862,6 +866,11 @@ test('17.2 window attribution excludes overflow and accounts for removed entries
     [['removed', 'round-2']],
   );
   near(removed.entries[0].delta, -EXPECTED, 'removed hit');
+  assert.deepEqual(removed.forward, added.gain.reverse);
+  near(removed.forward.percent ?? NaN, -100 / 3, 'reverse uses the larger window as denominator');
+  assert.equal(removed.coverage.baseline.entries.length, 3);
+  assert.ok(removed.coverage.alternative !== 'same-as-baseline');
+  assert.equal(removed.coverage.alternative.entries.length, 2);
   near(
     removed.rounds.reduce((sum, r) => sum + r.expected, 0),
     -EXPECTED,

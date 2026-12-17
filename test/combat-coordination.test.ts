@@ -195,6 +195,11 @@ test('16.4 Xiangli Yao requires next actor basic hits, caps at three and adds C5
   assert.equal(trial.value.assessment.status, 'insufficient-evidence');
   assert.ok(trial.value.assessment.assumptions.includes('modeled-chain-only:1305:5'));
   assert.ok(trial.value.assessment.gaps.includes('unverified-chain:1305:4'));
+  assert.equal(trial.value.assessment.advice, 'report-only');
+  assert.equal(trial.value.assessment.scope, 'modeled-only');
+  assert.deepEqual(trial.value.assessment.chains, [
+    { characterId: 1305, from: 0, to: 5, modeled: [5], missing: [1, 2, 3, 4] },
+  ]);
   const { conclusion, gain } = trial.value.comparison;
   assert.equal(conclusion, 'same-rotation-gain');
   assert.ok(gain);
@@ -401,6 +406,7 @@ test('17.1 extra cranes are build gains, while declared timing and target change
     assert.ok(compared.ok);
     assert.equal(compared.value.conclusion, 'same-window-gain');
     assert.equal(compared.value.assessment.rankable, false);
+    assert.equal(compared.value.assessment.advice, 'compare-scenarios');
   }
 });
 
