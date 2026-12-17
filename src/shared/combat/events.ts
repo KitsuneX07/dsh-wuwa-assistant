@@ -14,6 +14,7 @@ import type {
 } from './contracts.ts';
 import { mechanismEquipmentMatchesBuild, mechanismScopeMatchesEntry } from './mechanics.ts';
 import { roundSteps } from './plan.ts';
+import { isFollowUp } from './follow-ups.ts';
 import { tracksTargets } from './contracts.ts';
 
 export interface MechanismEventHit {
@@ -173,6 +174,20 @@ export function evaluateMechanismEvents(
     mechanismPlan.definitions.map(definition => [`${definition.id}@${definition.version}`, definition]),
   );
   const entryMap = new Map(entries.map(entry => [entry.id, entry]));
+  const coordinated = new Map<string, DamageEntry[]>();
+  if (plan.state?.coordination)
+    for (const entry of entries) {
+      const step = entry.attribution?.stepId;
+      if (!step || !entry.attribution?.coordination) continue;
+      const list = coordinated.get(step) ?? [];
+      list.push(entry);
+      coordinated.set(step, list);
+    }
+  const followUps = plan.state?.lingyangFollowUp
+    ? new Map(
+        entries.filter(entry => isFollowUp(entry.triggeredBy?.event)).map(entry => [entry.triggeredBy?.entryId, entry]),
+      )
+    : undefined;
   const teamIds = plan.team.map(slot => slot.characterId);
   const templates = new Map(plan.templates.map(template => [template.id, template]));
 
@@ -303,7 +318,7 @@ export function evaluateMechanismEvents(
       }
       start(roundId, stepId);
     };
-    const recordHit = (
+    const recordEntry = (
       generation: MutableActivation | undefined,
       entry: DamageEntry,
       roundId: string,
@@ -325,6 +340,11 @@ export function evaluateMechanismEvents(
           parameters: { ...generation.parameters },
         });
       }
+    };
+    const recordHit: typeof recordEntry = (generation, entry, roundId, stepId) => {
+      recordEntry(generation, entry, roundId, stepId);
+      const follow = followUps?.get(entry.id);
+      if (follow) recordEntry(generation, follow, roundId, stepId);
     };
     const applyTransitions = (event: PlanEvent): void => {
       if (!active?.active) return;
@@ -414,6 +434,11 @@ export function evaluateMechanismEvents(
       }
       const template = round.templateId === undefined ? undefined : templates.get(round.templateId);
       for (const step of roundSteps(round, template)) {
+        const stepKey = `${round.id}::${step.id}`;
+        const attacks = coordinated.get(stepKey);
+        if (attacks)
+          for (const entry of attacks)
+            if (entry.attribution?.coordination?.beforeStep) recordEntry(active, entry, round.id, step.id);
         const declaredActor = step.state?.characterId;
         const stepEvents = step.state?.events ?? [];
         const traces = step.state?.actions ?? [];
@@ -486,7 +511,9 @@ export function evaluateMechanismEvents(
             recordHit(active, entry, round.id, step.id);
           }
         }
-        const stepKey = `${round.id}::${step.id}`;
+        if (attacks)
+          for (const entry of attacks)
+            if (!entry.attribution?.coordination?.beforeStep) recordEntry(active, entry, round.id, step.id);
         const maxCoveredSteps = definition.eventBehavior?.maxCoveredSteps;
         if (maxCoveredSteps !== undefined) {
           for (const generation of generations) {

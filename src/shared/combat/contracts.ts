@@ -723,6 +723,7 @@ export interface CombatTurn {
 
 /** Where an expanded plan hit sits in the rotation. Damage is counted on `turnId` only. */
 export interface EntryAttribution {
+  coordination?: { seconds: number; actionId: string; beforeStep: boolean };
   target?: TargetLayers;
   heartLock?: number;
   /** Stable id of the hit inside its template or summary line, before round remapping. */
@@ -844,6 +845,9 @@ export interface PlanStepState {
 
 /** One authored compact move/action entry, kept for ordered-event derivation and display. */
 export interface CompactActionTrace {
+  /** Enemies within Encore's 3 m field at +1.5, +3, +4.5 and optionally +6 seconds. */
+  areaTargets?: string[][];
+  cast?: 'basic' | 'heavy' | 'skill' | 'liberation' | 'other';
   enemyId?: string;
   defeat?: boolean;
   id: string;
@@ -896,9 +900,25 @@ export interface TargetLayers {
   transferred?: boolean;
 }
 
+export interface OutroAssumption {
+  damageType: 7;
+  canCrit: boolean;
+}
+
 export interface CombatPlanState {
   /** Nanoka 3.8 zh ordered action rules. Absent on legacy plans. */
   actionResources?: 'v1' | 'v2' | 'v3';
+  /** Declares the inherent skill unlocked and the assumed basis of its 150% follow-up. */
+  lingyangFollowUp?: 'per-hit-v1' | 'full-move-v1';
+  coordination?: {
+    version: 'v1';
+    frontId: number;
+    mortefi?: 'shared' | 'separate';
+    zhezhi?: 0 | 1;
+    suoming?: 0 | 1;
+    encore?: OutroAssumption;
+    xiangliYao?: OutroAssumption;
+  };
   initialTargets?: TargetLayers[];
   bladeFill?: 'before' | 'after';
   initialResources?: PlanStateCharacterResources[];
@@ -992,6 +1012,8 @@ export interface CombatPlan {
   templates: RotationTemplate[];
   rounds: CombatRound[];
   effects: PlanEffect[];
+  /** Frozen Nanoka liberation rows, never counted as authored casts. */
+  coordinationSources?: PlanHit[];
   /** Optional declared resource/cooldown ledger inputs. */
   state?: CombatPlanState;
   /** Used only when `mode` is `summary`. Ignored in steps mode so the two cannot double count. */

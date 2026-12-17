@@ -534,12 +534,13 @@ function compactState(
     typeof query?.offset === 'number' && Number.isSafeInteger(query.offset) && query.offset >= 0 ? query.offset : 0;
   const report = (source: PlanStateReport) => {
     const issues = source.issues.filter(matchesIssue);
-    const targetActions = source.targetActions?.filter(
-      item =>
-        (!enemyId || item.enemyId === enemyId) &&
-        (!roundId || item.roundId === roundId) &&
-        (!characterId || item.characterId === characterId),
-    );
+    const matchesAction = (item: { enemyId: string; roundId: string; characterId: number }) =>
+      (!enemyId || item.enemyId === enemyId) &&
+      (!roundId || item.roundId === roundId) &&
+      (!characterId || item.characterId === characterId);
+    const followUps = source.followUps?.filter(matchesAction);
+    const coordinated = source.coordinated?.filter(matchesAction);
+    const targetActions = source.targetActions?.filter(matchesAction);
     const actions = source.actions?.filter(
       item => (!roundId || item.roundId === roundId) && (!characterId || item.characterId === characterId),
     );
@@ -548,6 +549,12 @@ function compactState(
       ...(source.endSeconds === undefined ? {} : { endSeconds: source.endSeconds }),
       rounds: source.rounds,
       ...(actions ? { actions: actions.slice(offset, offset + STATE_ISSUE_LIMIT), actionCount: actions.length } : {}),
+      ...(followUps
+        ? { followUps: followUps.slice(offset, offset + STATE_ISSUE_LIMIT), followUpCount: followUps.length }
+        : {}),
+      ...(coordinated
+        ? { coordinated: coordinated.slice(offset, offset + STATE_ISSUE_LIMIT), coordinatedCount: coordinated.length }
+        : {}),
       ...(targetActions
         ? {
             targetActions: targetActions.slice(offset, offset + STATE_ISSUE_LIMIT),

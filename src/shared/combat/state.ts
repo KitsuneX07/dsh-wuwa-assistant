@@ -5,7 +5,9 @@
 import type { CombatCharacter, CombatIssue, CombatPlan, PlanStep, PlanStepState } from './contracts.ts';
 import { tracksTargets } from './contracts.ts';
 import { roundSteps } from './plan.ts';
+import { lingyangLedger, type FollowUp } from './follow-ups.ts';
 import { targetLedger, type TargetAction } from './targets.ts';
+import { coordinationLedger, type CoordinatedAttack } from './coordination.ts';
 
 const rhythmRows: Record<string, string> = {
   '1407601001': 'move:1407:6:1',
@@ -137,6 +139,8 @@ export interface PlanStateRoundSummary {
 }
 
 export interface PlanStateReport {
+  followUps?: FollowUp[];
+  coordinated?: CoordinatedAttack[];
   actions?: ActionBalance[];
   targetActions?: TargetAction[];
   ok: boolean;
@@ -294,6 +298,20 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
   }
 
   const targets = multi ? targetLedger(plan, chains, resources, issues) : undefined;
+  const generatedHits = new Map<string, import('./contracts.ts').PlanHit>();
+  const coordination = coordinationLedger(plan, chains, issues, attack => {
+    const id = attack.entryId.slice(attack.roundId.length + 2);
+    targets?.apply(
+      { id, characterId: attack.characterId, action: 'skill', enemyId: attack.enemyId, hitIds: [id] },
+      generatedHits,
+      attack.roundId,
+      attack.stepId,
+      `plan.rounds.${attack.roundId}.steps.${attack.stepId}.${id}`,
+    );
+  });
+  const follow = plan.state?.lingyangFollowUp ? lingyangLedger(plan.state.lingyangFollowUp, issues) : undefined;
+  if (follow && !teamSet.has(1104))
+    issues.push(issue('state-resource', 'error', 'plan.state.lingyangFollowUp', '凌阳 1104 不在队伍中'));
   const templates = new Map(plan.templates.map(template => [template.id, template]));
   const summaries: PlanStateRoundSummary[] = [];
   let roundStart: number | undefined = 0;
@@ -354,16 +372,27 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
     });
     const template = round.templateId === undefined ? undefined : templates.get(round.templateId);
     const steps: PlanStep[] = roundSteps(round, template);
+    if (coordination && (roundEnd === undefined || !steps.length))
+      issues.push(issue('state-resource', 'error', `plan.rounds.${round.id}`, '协同轮次需要时长和动作'));
     for (const step of steps) {
       const state = step.state;
-      if (!state) continue;
       const basePath = `plan.rounds.${round.id}.steps.${step.id}.state`;
+      if (coordination && !state?.actions?.length && step.hits.length)
+        issues.push(issue('state-resource', 'error', basePath, '协同伤害需要有序动作'));
+      if (!state) continue;
       const relativeTime = state.atSeconds;
       if (relativeTime !== undefined && (typeof relativeTime !== 'number' || !usableAmount(relativeTime))) {
         issues.push(issue('state-timing', 'error', `${basePath}.atSeconds`, 'atSeconds 必须是非负有限秒数'));
       }
       const validRelative = usableAmount(relativeTime) ? relativeTime : undefined;
       const absoluteTime = validRelative !== undefined && start !== undefined ? start + validRelative : undefined;
+      if (coordination && state.actions?.length) {
+        if (duration !== undefined && validRelative !== undefined && validRelative >= duration)
+          issues.push(issue('state-resource', 'error', basePath, '协同动作时间须早于本轮结束'));
+        coordination.advance(round.id, step.id, absoluteTime, basePath);
+      }
+      if (follow && validRelative !== undefined && duration !== undefined && validRelative > duration)
+        issues.push(issue('state-resource', 'error', `${basePath}.atSeconds`, '动作时间超出轮次时长'));
       const needsActor =
         state.spend !== undefined ||
         state.gain !== undefined ||
@@ -463,6 +492,15 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
             issues.push(issue('state-resource', 'error', path, '放逐第二段自动耗尽黯核，不能重复声明步骤消耗'));
             continue;
           }
+          follow?.apply(
+            action,
+            hits,
+            round.id,
+            step.id,
+            path,
+            absoluteTime,
+            action.enemyId ?? hits.get(ids[0])?.enemyId ?? (plan.enemyIds?.length === 1 ? plan.enemyIds[0] : undefined),
+          );
           const record = (
             characterId: number,
             resource: string,
@@ -574,6 +612,7 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
           }
           if (targets) {
             targets.apply(targetAction, hits, round.id, step.id, path);
+            coordination?.apply(targetAction, hits, path);
             continue;
           }
           // Single-target only. No implicit battle entry, elapsed time or enemy-class bonuses.
@@ -657,6 +696,7 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
         }
       }
     }
+    if (roundEnd !== undefined) coordination?.flush(roundEnd);
     if (roundStart !== undefined && duration !== undefined) {
       roundStart += duration;
       endSeconds = roundStart;
@@ -693,6 +733,8 @@ export function evaluatePlanState(plan: CombatPlan, members: readonly CombatChar
   return {
     ok: !issues.some(item => item.severity === 'error'),
     ...(ordered ? { actions } : {}),
+    ...(follow ? { followUps: follow.followUps } : {}),
+    ...(coordination ? { coordinated: coordination.attacks } : {}),
     ...(targets ? { targetActions: targets.actions } : {}),
     issues,
     rounds: summaries,

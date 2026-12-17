@@ -5,6 +5,7 @@ import type {
   CombatIssue,
   CombatPlan,
   CombatPlanState,
+  CompactActionTrace,
   CombatRound,
   DataSourceRef,
   EnemyState,
@@ -26,9 +27,13 @@ export const COMBAT_RECORD_SCHEMA = 'dsh-wuwa-combat-record';
 export const COMBAT_RECORD_VERSION = 1;
 
 export interface CompactHit {
+  areaTargets?: string[][];
+  cast?: CompactActionTrace['cast'];
   enemyId?: string;
   defeat?: boolean;
-  /** Consecutive hits with the same label share one step. */
+  /** Declared time from round start. Different times always start separate steps. */
+  atSeconds?: number;
+  /** Consecutive hits with the same label and time share one step. */
   step?: string;
   status?: import('./status.ts').StatusInput;
   id: string;

@@ -24,6 +24,8 @@ import type {
 import { COMBAT_PLAN_SCHEMA, COMBAT_PLAN_VERSION, effectUnit, tracksTargets } from './contracts.ts';
 import { damageTypeOf, ELEMENT_BY_ID } from './units.ts';
 import { evaluatePlanState } from './state.ts';
+import { followUpHit, isFollowUp } from './follow-ups.ts';
+import { coordinatedHit } from './coordination.ts';
 import zh from '../../../locale/zh.json' with { type: 'json' };
 
 export const STANDARD_WINDOW_SECONDS = 120;
@@ -332,6 +334,33 @@ function inspectPlanNodes(
           } else {
             seenActionIds.add(action.id);
           }
+          if (
+            action.cast !== undefined &&
+            (action.action !== 'skill' ||
+              typeof action.cast !== 'string' ||
+              !['basic', 'heavy', 'skill', 'liberation', 'other'].includes(action.cast))
+          )
+            bad('invalid cast declaration', `${actionPath}.cast`, 'invalid-value');
+          if (
+            action.areaTargets !== undefined &&
+            (action.characterId !== 1203 ||
+              action.action !== 'outro' ||
+              !Array.isArray(action.areaTargets) ||
+              ![3, 4].includes(action.areaTargets.length) ||
+              action.areaTargets.some(
+                group =>
+                  !Array.isArray(group) ||
+                  new Set(group).size !== group.length ||
+                  group.some(
+                    id => typeof id !== 'string' || !Array.isArray(input.enemyIds) || !input.enemyIds.includes(id),
+                  ),
+              ))
+          )
+            bad(
+              'areaTargets needs 3 or 4 lists of distinct enemy IDs on Encore outro',
+              `${actionPath}.areaTargets`,
+              'invalid-value',
+            );
           const kinds = ['skill', 'outro', 'intro', 'switch', 'apply', 'mode'];
           if (typeof action.action !== 'string' || !kinds.includes(action.action)) {
             bad('unknown compact action kind', `${actionPath}.action`, 'invalid-value');
@@ -367,6 +396,51 @@ function inspectPlanNodes(
   };
   const inspectPlanState = (value: unknown, at: string): void => {
     if (!objectAt(value, at, 'plan state')) return;
+    const c = value.coordination;
+    if (
+      c !== undefined &&
+      (!isRecord(c) ||
+        value.actionResources !== 'v3' ||
+        c.version !== 'v1' ||
+        typeof c.frontId !== 'number' ||
+        !teamIds.has(c.frontId) ||
+        (c.mortefi !== undefined && c.mortefi !== 'shared' && c.mortefi !== 'separate') ||
+        [c.zhezhi, c.suoming].some(delay => delay !== undefined && delay !== 0 && delay !== 1))
+    )
+      bad(
+        'coordination requires v3, version v1, team frontId, shared/separate mortefi or 0/1 summon delays',
+        `${at}.coordination`,
+        'invalid-value',
+      );
+    if (isRecord(c))
+      for (const [key, owner] of [
+        ['encore', 1203],
+        ['xiangliYao', 1305],
+      ] as const) {
+        const assumption = c[key];
+        if (
+          assumption !== undefined &&
+          (!teamIds.has(owner) ||
+            !isRecord(assumption) ||
+            assumption.damageType !== 7 ||
+            typeof assumption.canCrit !== 'boolean')
+        )
+          bad(
+            `expected team member ${owner}, damageType 7 and explicit canCrit for the outro estimate`,
+            `${at}.coordination.${key}`,
+            'invalid-value',
+          );
+      }
+    if (
+      value.lingyangFollowUp !== undefined &&
+      (value.actionResources === undefined ||
+        (value.lingyangFollowUp !== 'per-hit-v1' && value.lingyangFollowUp !== 'full-move-v1'))
+    )
+      bad(
+        'lingyangFollowUp requires actionResources and per-hit-v1 or full-move-v1',
+        `${at}.lingyangFollowUp`,
+        'invalid-value',
+      );
     if (value.actionResources !== undefined && value.actionResources !== 'v1' && !tracksTargets(value.actionResources))
       bad('unsupported action resource version', `${at}.actionResources`, 'invalid-value');
     if (
@@ -530,6 +604,13 @@ function inspectPlanNodes(
   };
 
   if (input.state !== undefined) inspectPlanState(input.state, `${path}.state`);
+  if (
+    input.coordinationSources !== undefined &&
+    arrayAt(input.coordinationSources, `${path}.coordinationSources`, 'coordination sources')
+  )
+    input.coordinationSources.forEach((hit, i) => {
+      inspectHit(hit, `${path}.coordinationSources[${i}]`);
+    });
   if (Array.isArray(input.team)) {
     input.team.forEach((slot, index) => {
       const at = `${path}.team[${index}]`;
@@ -757,6 +838,10 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
   }
 
   const timings = roundTimings(plan);
+  const ledger = plan.state?.actionResources ? evaluatePlanState(plan, context.characters) : undefined;
+  const followUps = ledger?.followUps && new Map(ledger.followUps.map(item => [item.triggerEntryId, item]));
+  const coordinated = ledger?.coordinated;
+  let nextAttack = 0;
   const allowedEnemies = plan.enemyIds === undefined ? context.enemyIds : new Set(plan.enemyIds);
   for (const [index, enemyId] of (plan.enemyIds ?? []).entries()) {
     if (!context.enemyIds.has(enemyId)) {
@@ -782,7 +867,7 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
         }
         localSteps.add(step.id);
         const expanded = expandStep(round, step, template?.id, steps);
-        for (const hit of step.hits) {
+        const append = (hit: PlanHit) =>
           considerHit(
             hit,
             round,
@@ -796,7 +881,32 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
             entries,
             issues,
           );
+        const appendAttacks = (before: boolean) => {
+          while (coordinated && nextAttack < coordinated.length) {
+            const attack = coordinated[nextAttack];
+            if (attack.roundId !== round.id || attack.stepId !== step.id || attack.beforeStep !== before) break;
+            nextAttack++;
+            const source = plan.coordinationSources?.find(h => h.ownerId === attack.characterId);
+            const generated = coordinatedHit(source, attack);
+            if (generated) {
+              append(generated);
+              const entry = entries.at(-1);
+              if (entry?.id === attack.entryId && entry.attribution)
+                entry.attribution.coordination = {
+                  seconds: attack.seconds,
+                  actionId: attack.actionId,
+                  beforeStep: attack.beforeStep,
+                };
+            }
+          }
+        };
+        if (coordinated) appendAttacks(true);
+        for (const hit of step.hits) {
+          append(hit);
+          const follow = followUps?.get(`${round.id}::${hit.id}`);
+          if (follow) append(followUpHit(hit, follow));
         }
+        if (coordinated) appendAttacks(false);
       }
     }
   } else {
@@ -830,7 +940,7 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
     }
   }
 
-  if (plan.state?.actionResources) {
+  if (ledger && plan.state?.actionResources) {
     if (
       context.gameData?.version !== '3.8' ||
       context.gameData.lang !== 'zh' ||
@@ -848,7 +958,6 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
         ),
       );
     }
-    const ledger = evaluatePlanState(plan, context.characters);
     issues.push(...ledger.issues.filter(item => item.code === 'state-resource' || item.code === 'state-assumption'));
     const balances = new Map(ledger.actions?.flatMap(action => action.entryIds.map(id => [id, action] as const)));
     const targets = new Map(
@@ -857,7 +966,9 @@ export function expandCombatPlan(plan: CombatPlan, context: PlanContext): PlanEx
     for (const [index, entry] of entries.entries()) {
       const { hit } = authored[index];
       const balance = balances.get(entry.id);
-      const target = targets.get(entry.id);
+      const target = isFollowUp(hit.triggeredBy?.event)
+        ? targets.get(`${authored[index].authorRoundId}::${hit.triggeredBy?.hitId}`)
+        : targets.get(entry.id);
       if (target && entry.attribution) {
         entry.enemyId = target.enemyId;
         entry.attribution.target = target;

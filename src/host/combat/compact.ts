@@ -45,6 +45,7 @@ export function hasCompactDamage(input: CompactHit): boolean {
 
 export function inferredCompactAction(input: CompactHit): CompactActionKind | undefined {
   if (input.action !== undefined) return input.action;
+  if (input.cast !== undefined) return 'skill';
   if (input.effect !== undefined) return 'apply';
   if (!hasCompactDamage(input) && input.mode !== undefined) return 'mode';
   return undefined;
@@ -53,7 +54,11 @@ export function inferredCompactAction(input: CompactHit): CompactActionKind | un
 export function isCompactActionOnly(input: CompactHit): boolean {
   return (
     !hasCompactDamage(input) &&
-    (input.action !== undefined || input.mode !== undefined || input.effect !== undefined || input.basis !== undefined)
+    (input.cast !== undefined ||
+      input.action !== undefined ||
+      input.mode !== undefined ||
+      input.effect !== undefined ||
+      input.basis !== undefined)
   );
 }
 
@@ -61,6 +66,7 @@ export function hasCompactActionFields(input: CompactHit): boolean {
   return (
     input.move !== undefined ||
     input.action !== undefined ||
+    input.cast !== undefined ||
     input.mode !== undefined ||
     input.effect !== undefined ||
     input.basis !== undefined

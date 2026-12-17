@@ -7,6 +7,7 @@ import type {
   CombatCharacter,
   CombatIssue,
   CombatPlanState,
+  CombatPlan,
   CombatSnapshot,
   EnemyState,
   GameDataRef,
@@ -18,6 +19,7 @@ import type {
 import type { CompactActionTrace, PlanStepState } from '../../shared/combat/contracts.ts';
 import { BOSS_TUNE_COEFFICIENT, isCoefficientFormula, tracksTargets } from '../../shared/combat/contracts.ts';
 import { planAssumptions, standardFourRoundPlan } from '../../shared/combat/plan.ts';
+import { coordinationRows } from '../../shared/combat/coordination.ts';
 import type { CompactHit } from '../../shared/combat/service.ts';
 import { statusRate } from '../../shared/combat/status.ts';
 import { damageTypeOf, ELEMENT_BY_ID, ELEMENTS, tenThousandthsToPercent } from '../../shared/combat/units.ts';
@@ -264,6 +266,16 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     if (raw !== undefined) {
       if (!tracksTargets(input.state?.actionResources) && raw.some(hit => hit.defeat !== undefined))
         return invalid(`${path}hits`, 'defeat requires actionResources v2 or v3');
+      if (!input.state?.coordination && raw.some(hit => hit.cast !== undefined))
+        return invalid(`${path}hits`, 'cast requires coordination');
+      if (
+        raw.some(
+          hit =>
+            hit.areaTargets !== undefined &&
+            (!input.state?.coordination?.encore || hit.ownerId !== 1203 || hit.action !== 'outro'),
+        )
+      )
+        return invalid(`${path}hits`, 'areaTargets requires an enabled Encore outro');
       const compactIssues = inspectCompactEntries(raw, characters);
       if (compactIssues.length > 0) {
         return {
@@ -422,6 +434,7 @@ export function assemblePlan(input: AssembleInput, allowDraft = false): Assemble
     plan.timing.windowSeconds = seconds;
   }
   if (input.state) plan.state = input.state;
+  freezeCoordination(plan, characters, gameData);
   plan.assumptions = planAssumptions(plan);
   const draft: SnapshotDraft = {
     provenance: {
@@ -776,6 +789,31 @@ function missingHits(
   return { ok: false, issues };
 }
 
+export function freezeCoordination(plan: CombatPlan, characters: CombatCharacter[], gameData: GameDataRef) {
+  if (!plan.state?.coordination || gameData.version !== templateVersion || gameData.lang !== 'zh') return;
+  const sources: PlanHit[] = [];
+  for (const character of characters) {
+    const damageId = coordinationRows.get(character.id);
+    if (!damageId) continue;
+    const seed = readSeeds(templates.get(character.id)).find(row => row.id === damageId);
+    if (!seed) continue;
+    const adapted = damageEntryFromNanoka(seed.record, {
+      id: damageId,
+      ownerId: character.id,
+      turnId: 'round-1',
+      gameData,
+      skill: { type: seed.skillType, name: seed.skillName, id: damageId },
+      skillLevel:
+        character.template?.skillLevel ?? skillLevelOf(character.personalBuild, seed.skillType, seed.skillName),
+      hits: 1,
+      canCrit: true,
+      formula: 'triggered',
+    });
+    if (adapted.value) sources.push(entryToHit(adapted.value));
+  }
+  if (sources.length) plan.coordinationSources = sources;
+}
+
 export function refreshPlanSkillLevels(snapshot: CombatSnapshot, rows: SavedRow[], ids: number[]): void {
   const levels = new Map(rows.map(row => [row.id, row.character]));
   const visit = (hit: PlanHit) => {
@@ -789,6 +827,7 @@ export function refreshPlanSkillLevels(snapshot: CombatSnapshot, rows: SavedRow[
   const visitSteps = (steps: PlanStep[] | undefined) => {
     for (const step of steps ?? []) step.hits.forEach(visit);
   };
+  snapshot.plan?.coordinationSources?.forEach(visit);
   for (const line of snapshot.plan?.summary ?? []) visit(line.hit);
   for (const template of snapshot.plan?.templates ?? []) visitSteps(template.steps);
   for (const round of snapshot.plan?.rounds ?? []) {
@@ -1023,6 +1062,7 @@ function cloneSteps(prefix: string, raw: CompactHit[], resolved: { hits: PlanHit
   }
   interface Group {
     label?: string;
+    atSeconds?: number;
     hits: PlanHit[];
     traces: CompactActionTrace[];
   }
@@ -1033,13 +1073,17 @@ function cloneSteps(prefix: string, raw: CompactHit[], resolved: { hits: PlanHit
     const current = groups.at(-1);
     const canJoin =
       current !== undefined &&
+      current.atSeconds === input.atSeconds &&
       (label !== undefined ? current.label === label : current.label === undefined && !structured);
     const group: Group = canJoin
       ? (current as Group)
       : label === undefined
         ? { hits: [], traces: [] }
         : { label, hits: [], traces: [] };
-    if (!canJoin) groups.push(group);
+    if (!canJoin) {
+      if (input.atSeconds !== undefined) group.atSeconds = input.atSeconds;
+      groups.push(group);
+    }
     const localHits = (hitsBySource.get(source) ?? []).map(hit => ({ ...hit, id: `${prefix}-${hit.id}` }));
     if (input.enemyId !== undefined) for (const hit of localHits) hit.enemyId = input.enemyId;
     group.hits.push(...localHits);
@@ -1054,6 +1098,8 @@ function cloneSteps(prefix: string, raw: CompactHit[], resolved: { hits: PlanHit
     const trace: CompactActionTrace = {
       id: input.id,
       action,
+      ...(input.cast === undefined ? {} : { cast: input.cast }),
+      ...(input.areaTargets === undefined ? {} : { areaTargets: input.areaTargets }),
       characterId,
       ...(input.enemyId === undefined ? {} : { enemyId: input.enemyId }),
       ...(input.defeat === undefined ? {} : { defeat: input.defeat }),
@@ -1068,6 +1114,7 @@ function cloneSteps(prefix: string, raw: CompactHit[], resolved: { hits: PlanHit
   }
   return groups.map((group, index) => {
     const state: PlanStepState = group.traces.length > 0 ? { actions: group.traces } : {};
+    if (group.atSeconds !== undefined) state.atSeconds = group.atSeconds;
     return {
       id: index === 0 ? `${prefix}-cast` : `${prefix}-cast-${index + 1}`,
       kind: group.hits.length > 0 ? 'combo' : 'event',

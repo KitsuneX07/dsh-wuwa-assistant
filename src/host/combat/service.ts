@@ -72,6 +72,7 @@ import type { CandidateInput } from './mechanisms.ts';
 import {
   assemblePlan,
   availableHits,
+  freezeCoordination,
   inspectTeam,
   personalFingerprint,
   rebuildCharacter,
@@ -152,6 +153,7 @@ export interface PlanOutline {
     steps: {
       id: string;
       label?: string;
+      atSeconds?: number;
       actions?: CompactActionTrace[];
       hits: {
         enemyId?: string;
@@ -1088,6 +1090,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           status: entry.status,
           hits: entry.hits,
           formula: entry.formula,
+          ...(entry.triggeredBy ? { triggeredBy: entry.triggeredBy } : {}),
           baseStat: entry.baseStat,
           baseValue: entry.baseValue ?? null,
           multiplierPercent: entry.multiplierPercent ?? null,
@@ -1705,7 +1708,9 @@ function previewDetail(plan: PlanOutline, snapshot: CombatSnapshot, report: Comb
             : decision.kind;
       applied.push({ instanceId, kind, value: decision.value, unit: 'percent' });
     }
-    const actionId = actionByEntry.get(entry.entryId);
+    const actionId =
+      actionByEntry.get(entry.entryId) ??
+      (entry.triggeredBy?.entryId ? actionByEntry.get(entry.triggeredBy.entryId) : undefined);
     return {
       entryId: entry.entryId,
       ...(actionId === undefined ? {} : { actionId }),
@@ -1906,6 +1911,8 @@ function applyEdit(
     const next = structuredClone(snapshot.plan);
     if (edit.state === null) delete next.state;
     else next.state = structuredClone(edit.state);
+    if (!next.state?.coordination) delete next.coordinationSources;
+    else if (!next.coordinationSources) freezeCoordination(next, snapshot.characters, snapshot.provenance.gameData);
     return freeze({ ...snapshot, plan: next });
   }
   if (edit.op === 'set-step-state') {
@@ -2839,6 +2846,7 @@ function applySkillLevelTrial(
   entries: NonNullable<TrialSpec['skillLevels']>,
 ): ServiceFailure | undefined {
   const hits: PlanHit[] = [];
+  if (plan.coordinationSources) hits.push(...plan.coordinationSources);
   for (const line of plan.summary ?? []) hits.push(line.hit);
   const collect = (steps: PlanStep[] | undefined) => {
     for (const step of steps ?? []) hits.push(...step.hits);
@@ -3023,6 +3031,7 @@ function roundOutline(
     steps: steps.map(step => ({
       id: step.id,
       ...(step.label === undefined ? {} : { label: step.label }),
+      ...(step.state?.atSeconds === undefined ? {} : { atSeconds: step.state.atSeconds }),
       ...(step.state?.actions?.length ? { actions: step.state.actions } : {}),
       hits: step.hits.map(original => {
         const entry = resolved?.get(`${round.id}::${original.id}`);

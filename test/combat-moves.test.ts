@@ -18,7 +18,7 @@ import { deserializeSnapshot, serializeSnapshot } from '../src/host/combat/snaps
 import { settle } from '../src/host/combat/index.ts';
 import { readRecord } from '../src/host/combat/record-store.ts';
 import { combatDirectory } from '../src/host/combat/record-store.ts';
-import { combatTool } from '../src/host/tools/combat.ts';
+import { combatTool, guestKey } from '../src/host/tools/combat.ts';
 import { toolText } from '../src/host/tools/common.ts';
 
 const text = toolText('zh');
@@ -175,9 +175,13 @@ const erosionFixture = JSON.parse(readFileSync(new URL('./combat-erosion-3.8-zh.
   data: unknown;
 }[];
 
+const lingyang = JSON.parse(
+  readFileSync(new URL('./combat-lingyang-3.8-zh.json', import.meta.url), 'utf8'),
+) as (typeof erosionFixture)[number];
 function realNanoka(): NanokaLookup {
   return {
     character(id) {
+      if (id === 1104) return lingyang;
       if (id === 1413) return REAL_FIXTURE.Qingxiao;
       if (id === 1211) return REAL_FIXTURE.Daniya;
       return erosionFixture.find(item => item.id === id);
@@ -1290,6 +1294,136 @@ test('15.3 wind stacks belong to the enemy, are read before damage and clear aft
   }
 });
 
+test('16.2 Lingyang consumes a single declared window, replays and rescales from the frozen circuit', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-lingyang-'));
+  const role: CombatRole = { roleKey: guestKey, roleName: '', rows: [] };
+  try {
+    const service = createCombatService({ home, nanoka: realNanoka() });
+    const move = (id: string, row: number, atSeconds: number): CompactHit => ({
+      id,
+      ownerId: 1104,
+      move: `move:1104:7:${row}`,
+      atSeconds,
+      displayHits: true,
+      step: 'combo',
+    });
+    const basic = { ...move('basic', 3, 0), mode: '行狮' };
+    const first = move('first', 5, 1);
+    const again = move('again', 5, 2);
+    const input = (hits: CompactHit[], lingyangFollowUp = 'per-hit-v1') => ({
+      characters: [1104, 1209, 1413],
+      rotation: { cycle: { durationSeconds: 10, repeat: 1, hits } },
+      edits: [{ op: 'set-state-model', state: { actionResources: 'v3', lingyangFollowUp } }],
+    });
+    const made = service.create(role, { id: 'lion', ...input([basic, first, again]) });
+    assert.ok(made.ok, JSON.stringify(made).slice(0, 900));
+    assert.deepEqual(
+      made.value.rounds[0].steps.map(s => s.atSeconds),
+      [0, 1, 2],
+    );
+    const saved = readRecord(combatDirectory(home), role.roleKey, 'lion');
+    assert.ok(saved);
+    const restored = deserializeSnapshot(serializeSnapshot(saved.baseline));
+    assert.ok(restored.ok);
+    const rows = settle(restored.snapshot).entries;
+    assert.deepEqual(
+      rows.map(r => [r.hits, r.formula]),
+      [
+        [2, 'direct'],
+        [1, 'direct'],
+        [2, 'direct'],
+        [1, 'triggered'],
+        [2, 'direct'],
+      ],
+    );
+    assert.deepEqual(rows[3].triggeredBy, { entryId: rows[2].entryId, event: 'lingyang.inherent.follow-up@1.0.0' });
+    assert.deepEqual(
+      [rows[3].status, rows[3].damageType, rows[3].element, rows[3].multiplierPercent],
+      ['computed', 'skill', '冷凝', 124.32],
+    );
+    const tool = combatTool(
+      {
+        async readRecord() {
+          return undefined;
+        },
+        async modifyRecord() {
+          throw new Error('unexpected write');
+        },
+        async deleteRecord() {
+          throw new Error('unexpected delete');
+        },
+      },
+      text,
+      { home, nanoka: realNanoka() },
+    );
+    const state = await tool.execute(
+      { action: 'state', planId: 'lion', query: { characterId: 1104, enemyId: 'enemy' } },
+      { signal: new AbortController().signal },
+    );
+    assert.ok(state.ok, JSON.stringify(state).slice(0, 500));
+    assert.deepEqual(state, JSON.parse(JSON.stringify(state)));
+    const report = (state.detail as { report: { followUps: { actionId: string; entryId: string }[] } }).report;
+    assert.deepEqual(
+      report.followUps.map(f => [f.actionId, f.entryId]),
+      [['first', rows[3].entryId]],
+    );
+    const trial = service.trial(role, 'lion', { character: 1104, skillLevels: [{ type: '共鸣回路', level: 1 }] });
+    assert.ok(trial.ok, JSON.stringify(trial).slice(0, 500));
+    const plan = restored.snapshot.plan;
+    assert.ok(plan?.state);
+    for (const step of plan.templates[0].steps)
+      for (const h of step.hits) if (h.multiplier.kind === 'rate_lv') h.multiplier.index = 0;
+    const low = settle(restored.snapshot);
+    assert.equal(low.entries[3].multiplierPercent, 62.535);
+    assert.equal(
+      trial.value.summary.expected,
+      low.entries.reduce((sum, r) => sum + (r.total?.expected ?? 0), 0),
+    );
+    delete plan.state.lingyangFollowUp;
+    const old = deserializeSnapshot(serializeSnapshot(restored.snapshot));
+    assert.ok(old.ok);
+    assert.deepEqual(
+      settle(old.snapshot).entries.map(r => r.hits),
+      [2, 1, 2, 2],
+    );
+    for (const hits of [
+      [move('normal', 3, 0), first],
+      [{ ...first, mode: '行狮' }],
+      [basic, { ...first, mode: '普通' }],
+      [basic, move('edge', 5, 3)],
+      [basic, move('late', 5, 3.1)],
+    ]) {
+      const preview = service.validate(role, input(hits));
+      assert.ok(preview.ok, JSON.stringify(preview).slice(0, 500));
+      assert.ok(!preview.value.detail.entries.some(e => e.entryId.includes('follow-up')));
+    }
+    const whole = service.create(role, {
+      id: 'whole',
+      ...input([basic, move('refresh', 4, 2), move('last', 5, 4)], 'full-move-v1'),
+    });
+    assert.ok(whole.ok, JSON.stringify(whole).slice(0, 500));
+    const full = service.state(role, 'whole');
+    assert.ok(full.ok);
+    assert.deepEqual(
+      full.value.report.followUps?.map(f => [f.elapsedSeconds, f.multiplierPercent]),
+      [[2, 248.64]],
+    );
+    for (const extra of [
+      { ...first, atSeconds: undefined },
+      { ...first, atSeconds: 11 },
+      { ownerId: 1104, id: 'manual', damageId: '1104044021' },
+    ]) {
+      const bad = service.validate(role, input([basic, extra]));
+      assert.equal(bad.ok, false);
+      assert.ok(
+        bad.issues.some(i => i.code === 'state-resource'),
+        JSON.stringify(bad),
+      );
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 test('15.3 combat tool keeps enemy IDs and filters target history across repeated rounds', async () => {
   const home = mkdtempSync(join(tmpdir(), 'wuwa-target-tool-'));
   try {
