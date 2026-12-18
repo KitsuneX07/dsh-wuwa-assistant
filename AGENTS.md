@@ -16,6 +16,9 @@ Use TypeScript and TSX for source under `src/`. DSH loads the bundle from `dist/
   browser state, and browser storage in `src/client/`.
 - Put request and response contracts and runtime-independent helpers used by both sides in `src/shared/`.
   Keep cross-runtime imports directed into `src/shared/`.
+- Keep the deterministic combat simulator in `src/combat/`. It accepts prepared data and has no dependencies on DSH,
+  the Host, the browser or upstream APIs. Group character modules by first release and Chinese name, for example
+  `src/combat/characters/1_0/漂泊者-湮灭/`. Keep character behavior tests alongside each model.
 - Keep plugin entry points focused on registration and lifecycle. Put feature logic in modules within its owning layer.
 
 ## UI design
@@ -25,6 +28,7 @@ Before designing or changing a plugin component, layout, or theme, read [`DESIGN
 ## Localization
 
 Keep all translations and translatable plugin text in [`locale/`](locale/). Reference that text by locale key from source.
+Combat uses Chinese identifiers for character mechanics and English identifiers for engine concepts. Localize display text separately.
 
 ## Documentation
 
