@@ -1,0 +1,150 @@
+export type Input =
+  | 'basicAttack'
+  | 'resonanceSkill'
+  | 'heavyAttack'
+  | 'liberation'
+  | 'dodge'
+  | 'jump'
+  | 'swapIn'
+  | 'swapOut'
+  | 'intro';
+export interface BattleOptions {
+  character: number;
+  active?: boolean;
+  sequence?: number;
+  hp?: { current: number; max: number };
+  passives?: readonly string[];
+  states?: readonly string[];
+  cooldowns?: readonly string[];
+  target?: string;
+  /** Explicit stamina budget. Leave unset to exclude stamina checks. */
+  stamina?: number;
+  resources?: Record<string, number>;
+}
+
+export type Confidence = 'confirmed' | 'estimated';
+export interface Resource {
+  value: number;
+  max: number;
+  confidence: Confidence;
+}
+export type Inputs = Record<Input, string>;
+
+export interface Gain {
+  resource: string;
+  amount: number;
+  estimate?: { source: string; method: 'subtract_followups' | 'split_combo_total' | 'similar_basic' | 'similar_heavy' };
+}
+
+export type Blocked =
+  | { type: 'off_field' | 'already_active' }
+  | { type: 'airborne' }
+  | { type: 'cooldown'; group: string }
+  | { type: 'unknown_action' }
+  | { type: 'replaced'; by: string }
+  | { type: 'insufficient_resource'; resource: string; current: number; required: number };
+
+export interface State {
+  sequence: number;
+  active: boolean;
+  previous?: string;
+  passives: ReadonlySet<string>;
+  cooldowns: ReadonlySet<string>;
+  debuffs: ReadonlySet<string>;
+  states: ReadonlySet<string>;
+  resources: Record<string, Resource>;
+}
+
+export interface ActionBase {
+  id: string;
+  input: Input;
+  outro?: { node: number; count: number; attackMultiplier: number };
+  swap?: 'in' | 'out';
+  cooldown?: string;
+  staminaCost?: number;
+  cost?: { resource: string; amount: number };
+  selectionResource?: string;
+  enter?: string;
+  concerto?: number;
+  gainOnHit?: Gain;
+  gain?: Gain;
+}
+export type Action = ActionBase &
+  (
+    | {
+        node: number;
+        damageType: 'resonanceSkill' | 'heavy' | 'basic' | 'liberation' | 'intro';
+        hits: readonly number[];
+      }
+    | { node?: never; damageType?: never; hits: readonly [] }
+  );
+
+export interface Modifier {
+  source: string;
+  stat: 'resonanceSkillBonus' | 'havocBonus' | 'critRate' | 'havocResistance';
+  value: number;
+}
+
+export type HitEffect =
+  | { type: 'debuff'; source: string }
+  | { type: 'heal'; source: string; missingHpRatio: number }
+  | { type: 'additionalDamage'; source: string; ratio: number }
+  | { type: 'energy'; source: string; amount: number; cooldown: string };
+
+export interface CharacterModel {
+  passives: readonly string[];
+  passiveCooldowns: readonly string[];
+  afterHits?(action: Action, state: State): HitEffect[];
+  id: number;
+  version: string;
+  dataVersion: string;
+  hitEnergy: Record<number, readonly [number, number]>;
+  modeledSequences: readonly number[];
+  resources: Record<string, number>;
+  actions: readonly Action[];
+  validInitialState(state: State): boolean;
+  modifiers?(action: Action, state: State): Modifier[];
+  exhaustOnExpiry?: Record<string, string>;
+  onEnter?(name: string, state: State, reset: (group: string, source: string) => void): void;
+  resolve(state: State): Inputs;
+  check?(action: string, state: State): Blocked | undefined;
+}
+
+export type Assumption =
+  | { type: 'dodgeSuccess' }
+  | { type: 'stateExpired'; state: string }
+  | { type: 'cooldownReady'; group: string };
+export type CastCommand = { type: 'execute'; action: string } | { type: 'input'; input: Input };
+export type Command = Assumption | CastCommand;
+
+export type BattleEvent =
+  | {
+      type: 'outroHit';
+      source: number;
+      action: string;
+      target: string;
+      node: number;
+      rateSource: 'description';
+      attackMultiplier: number;
+      modifiers: Modifier[];
+    }
+  | { type: 'swap'; active: boolean }
+  | { type: 'debuff'; source: string; target: string; refresh: boolean }
+  | { type: 'heal'; source: string; missingHpRatio: number; amount?: number }
+  | { type: 'additionalDamage'; source: string; ratio: number; target: string; damageIds: readonly number[] }
+  | { type: 'dodgeSuccess' }
+  | { type: 'stamina'; before: number; after: number }
+  | { type: 'cast'; action: string; estimatedResource?: string }
+  | { type: 'cooldown'; group: string; active: boolean; source?: string }
+  | { type: 'state'; state: string; active: boolean }
+  | { type: 'resource'; resource: string; before: Resource; after: Resource; confidence: Confidence; amount: number }
+  | {
+      type: 'hit';
+      source: number;
+      target: string;
+      action: string;
+      node: number;
+      damageId: number;
+      damageType: NonNullable<Action['damageType']>;
+      modifiers: Modifier[];
+    };
