@@ -1,10 +1,11 @@
 // Development case only. Nanoka 3.8 zh, C0/R1, single target, ideal windows, no AFYG buff bindings.
 import assert from 'node:assert/strict';
 import {
-  BOSS_TUNE_COEFFICIENT, COMBAT_RULESET_ID, buildFromRebuild, characterFromBuild, contributionKey, createSnapshot,
+  BOSS_TUNE_COEFFICIENT, COMBAT_RULESET_ID, createSnapshot,
   deserializeSnapshot, effectUnit, serializeSnapshot, settle,
 } from '../../src/host/combat/index.ts';
-import { templates, templateCharacter, templateVersion } from '../../src/host/combat/templates.ts';
+import { templates, templateVersion } from '../../src/host/combat/templates.ts';
+import { amyRows, build } from './aemeath-common.mjs';
 import axis from './fixtures/rotations/aemeath-25s.json' with { type: 'json' };
 
 assert.equal(templateVersion, '3.8');
@@ -12,44 +13,9 @@ const gameData = { kind: 'nanoka', version: templateVersion, lang: 'zh' };
 const recipes = [1210, 1509, 1209].map(id => templates.get(id));
 const damage = new Map(recipes.flatMap(c => c.skills.flatMap(s => s.damage.map(d => [d.id, d]))));
 
-function build(c, index, fusion) {
-  const gear = axis.team[index];
-  assert.equal(c.name, gear.character);
-  assert.equal(c.weaponName, gear.weapon);
-  assert.equal(c.slots[0].name, gear.lead);
-  assert.ok(gear.triggerSets.some(t => t.name === c.sets[0] && t.pieces === 5));
-  const input = templateCharacter(c).rebuild;
-  for (const slot of input.echoes) {
-    const echo = gear.echoes[slot.slot];
-    assert.equal(echo.cost, slot.cost);
-    slot.contributions = slot.contributions.filter(x => x.origin.includes(':lead:'));
-    const parts = [echo.mainStat, echo.secondMainStat, ...echo.substats];
-    if (fusion && c.id === 1210 && slot.slot === 2) {
-      assert.equal(parts[0].type, '攻击%');
-      parts[0] = { ...parts[0], type: '热熔伤害加成' };
-    }
-    for (const [i, part] of parts.entries()) {
-      const percent = part.unit === '%';
-      const stat = contributionKey(part.type.replace(/%$/, ''), percent);
-      assert.ok(stat, part.type);
-      slot.contributions.push({ stat, amount: part.value, unit: percent ? 'percent' : 'points',
-        origin: `echo:${slot.slot}:${i === 0 ? 'main' : i === 1 ? 'fixed' : 'sub'}`, confidence: 'stated' });
-    }
-  }
-  // 莫宁 skill_trees.4 蓝图. Keep the shared recipe immutable.
-  if (c.id === 1209) input.nodes = [...input.nodes, { stat: 'energyRegen', amount: 10, unit: 'percent',
-    origin: 'character/1209/skill_trees.4', confidence: 'stated' }];
-  return { ...characterFromBuild({ ...c, level: 90 }, buildFromRebuild(input), input), chains: 0 };
-}
-
-// Each pair is a representative damage id and the count of equal components in the level-10 display row.
 // The two extra E rows divide one ten-hit cast into two groups. They do not spend synchronization twice.
 const rows = {
-  '普攻·机兵第一段伤害': [[1210200101, 3]],
-  '普攻·机兵第二段伤害': [[1210200201], [1210200202]],
-  '普攻·机兵第三段伤害': [[1210200301, 6], [1210200304], [1210200305]],
-  '普攻·机兵第四段伤害': [[1210200401], [1210200402]],
-  '合击·突刺·启明之音伤害': [[1210110401, 3], [1210110404]],
+  ...amyRows,
   '变奏技能伤害': [[120940001]], '谐振场伤害': [[120900502, 5]], '共鸣解放伤害': [[120920002]],
   '普攻·广域观测模式第一段伤害': [[120900701, 4]], '普攻·广域观测模式第二段伤害': [[120900801, 4]],
   '普攻·广域观测模式第三段伤害': [[120900901, 4], [120900903, 2]],
@@ -58,14 +24,6 @@ const rows = {
   '普攻·灵感碰撞·3级伤害': [[15090230012, 2]],
   '普攻·幻光折跃·第1段': [[15090240010, 3]], '普攻·幻光折跃·第2段': [[15090250010, 6]],
   '普攻·幻光折跃·第3段': [[15090260020, 8]], '普攻·视觉冲击伤害': [[15090270020]],
-  '以旋律穿越长空伤害': [[1210100801, 2], [1210100803]],
-  '普攻·爱弥斯第一段伤害': [[1210100101]], '普攻·爱弥斯第二段伤害': [[1210100201], [1210100202], [1210100203]],
-  '普攻·爱弥斯第三段伤害': [[1210100301, 3], [1210100304], [1210100305]],
-  '普攻·爱弥斯第四段伤害': [[1210100401, 5], [1210100403]],
-  '星辉破界而来·过载伤害': [[12101201010], [12101201020, 3]],
-  '光翼共奏·登台伤害': [[12101105010, 4], [12101105030, 3], [12101105040]],
-  '光翼共奏·降临伤害': [[12102105010], [12102105020, 6], [12102105030, 3], [12102105040, 3]],
-  '重击·机兵·二段蓄力伤害': [[1210200602]], '星辉破界而来·终结伤害': [[12101202010]],
 };
 
 function rotation(characters, { includeFourth, includeIntro, lateFinale, boostedCasts = 2 }) {
@@ -249,7 +207,7 @@ function rotation(characters, { includeFourth, includeIntro, lateFinale, boosted
 }
 
 function run({ fusion = false, legacyRupture = false, ...coverage } = {}) {
-  const characters = recipes.map((c, i) => build(c, i, fusion));
+  const characters = recipes.map((c, i) => build(c, axis.team[i], fusion));
   const { entries, effects, turns, ledger } = rotation(characters, coverage);
   const { 物理: physical, ...elemental } = axis.enemy.resistances;
   const result = createSnapshot({ provenance: { gameData }, characters, entries, effects, turns,
