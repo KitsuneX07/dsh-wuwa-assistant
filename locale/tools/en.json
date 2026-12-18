@@ -1,4 +1,14 @@
 {
+  "combat": "Simulate Rover Havoc (1604) solo actions, energy, inherent skills and resonance chains with all hits landing. Omit steps to inspect the initial state and estimate catalog. No damage or timing calculation.",
+  "combatSteps": "Up to 64 steps. input resolves the current move. execute requests a Chinese action ID. Use basicAttack after jump or dodgeSuccess to plunge or counter. From off field use intro or swapIn. Full concerto triggers outro on swapOut. Declare expiry via cooldownReady and stateExpired. Each call starts from the supplied initial state.",
+  "combatBasis": {
+    "similar_basic": "The plunge uses the estimated 5 points from the first basic attack.",
+    "similar_heavy": "The dodge counter uses the estimated 13 points from a heavy attack.",
+    "split_combo_total": "The video suggests about 30 points per five-part combo. Individual amounts are estimates.",
+    "subtract_followups": "The video suggests about 28 points from a heavy attack plus basic attacks 4 and 5. Subtract their estimated 7 and 8 points."
+  },
+  "combatEstimates": "estimates lists estimated gains and their steps. Amounts are before caps. estimatedResource flags move selection or rejection based on an estimate. Explicitly identify these estimates and the conclusions that depend on them.",
+  "combatScope": "Defaults to on field at S0 with no passives and empty resources. All hits land with base energy gain. Stamina is checked only if supplied. Intro assumes a ready teammate. Declare cooldown completion, surge expiry and debuff expiry explicitly.",
   "characters": "Read saved resonators, raw stats and Echo scores for the selected KuroBBS game role. No online updates. If needed, tell the user to update in the plugin and warn that frequent updates can trigger KuroBBS risk controls.",
   "operation": "list returns roster summaries. detail returns selected builds. Times use ISO 8601 and slots start at 1.",
   "targets": "Required for detail. Up to 8 full Chinese names or numeric resonator IDs.",

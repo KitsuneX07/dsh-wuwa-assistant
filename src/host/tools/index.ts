@@ -1,4 +1,5 @@
 import type { Credentials } from '../grant.ts';
+import { combatTool } from './combat.ts';
 import { characterTool } from './characters.ts';
 import { toolText } from './common.ts';
 import { scoreTool } from './score.ts';
@@ -23,4 +24,5 @@ export function apply(ctx: ToolContext) {
   const text = toolText();
   ctx.effect(() => ctx.tools.register(characterTool(ctx.credentials, text)));
   ctx.effect(() => ctx.tools.register(scoreTool(text)));
+  ctx.effect(() => ctx.tools.register(combatTool(text)));
 }

@@ -1,4 +1,14 @@
 {
+  "combat": "模拟漂泊者·湮灭（1604）单人全命中的动作、资源、固有技能和共鸣链。省略 steps 可查状态与估测目录。只验证动作顺序，不计算伤害或耗时。",
+  "combatSteps": "最多 64 步。input 按当前状态选招，execute 指定中文招式。jump 后短按下落，dodgeSuccess 后短按闪反。后台用 intro 变奏或 swapIn 普通入场，swapOut 满协奏自动延奏。cooldownReady 和 stateExpired 声明自然到期。每次从所给起点独立运行。",
+  "combatBasis": {
+    "similar_basic": "常态空中攻击参考普攻第一段，估测回复 5 点。",
+    "similar_heavy": "常态闪避反击参考重击，估测回复 13 点。",
+    "split_combo_total": "视频中一套五段普攻约回复 30 点，分段值为估测。",
+    "subtract_followups": "视频中重击接普攻第四、五段约回复 28 点，扣除估测的 7 和 8 点得到重击回复量。"
+  },
+  "combatEstimates": "estimates 列出实际使用的估测回复量和步骤，amount 为封顶前数值。estimatedResource 标明哪些选招或失败原因依赖估测。回答时请指出涉及的估测数据和受影响的结论。",
+  "combatScope": "默认前台、零链、未解锁固有技能，资源初始为零。全命中，按基础回能计算。未提供耐力时不检查耐力。假定变奏条件已满足。冷却完成、暗涌和减抗到期需显式声明。",
   "characters": "只读查询当前库街区游戏角色已保存的共鸣者、原始面板和声骸评分。不能联网更新。需要更新时请提醒用户在插件界面操作，频繁更新可能触发库街区风控。",
   "operation": "list 返回持有列表和练度摘要，detail 返回指定共鸣者详情。时间为 ISO 8601，slot 从 1 开始。",
   "targets": "detail 必填，共鸣者中文全名或数字 ID 数组，最多 8 名。",

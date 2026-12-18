@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import type { Grant } from '../src/host/grant.ts';
 import { saveSnapshot } from '../src/host/snapshot.ts';
 import { characterTool } from '../src/host/tools/characters.ts';
+import { combatTool } from '../src/host/tools/combat.ts';
 import { toolText } from '../src/host/tools/common.ts';
 import { scoreTool } from '../src/host/tools/score.ts';
 import type { Character, CharacterFailure } from '../src/shared/protocol.ts';
@@ -179,4 +180,104 @@ test('reads only saved rows of the selected binding, retaining old detail times 
   }
   current = undefined;
   await assert.rejects(run(detail), /登录/);
+});
+
+test('wuwa_combat renders model estimates and flags the action relying on them, even on failure', async () => {
+  const tool = combatTool(text);
+  const query = await tool.execute({ character: 1604 });
+  assert.equal(query.catalog?.length, 8);
+  assert.deepEqual(query.estimates, []);
+  const args = {
+    character: 1604,
+    resources: { 暗流: 95 },
+    steps: [
+      { type: 'input', input: 'basicAttack' },
+      { type: 'input', input: 'heavyAttack' },
+      { type: 'execute', action: '行刃' },
+    ],
+  };
+  const result = await tool.execute(args);
+  assert.deepEqual(result, JSON.parse(tool.output.render(args, result)[0].text));
+  assert.equal(result.ok, false);
+  assert.equal(result.failure?.step, 3);
+  assert.deepEqual(
+    result.estimates.map(item => [item.action, item.amount, item.confidence]),
+    [['普攻第一段', 5, 'estimated']],
+  );
+  assert.equal(result.trace[0].change?.confidence, 'estimated');
+  assert.equal(result.trace[0].change?.before.value, 95);
+  assert.equal(result.trace[0].change?.after.value, 100);
+  assert.equal(result.trace[1].damageType, 'heavy');
+  assert.equal(result.trace[1].node, 7);
+  assert.equal(result.trace[1].estimatedResource, '暗流');
+  assert.equal(result.trace[1].action, '灭音');
+  assert.match(result.notices.join(), /估测/);
+  const confirmed = await tool.execute({
+    character: 1604,
+    states: ['暗涌'],
+    resources: { 暗流: 25 },
+    steps: [{ type: 'execute', action: '破命' }],
+  });
+  assert.deepEqual(confirmed.estimates, []);
+  assert.equal(confirmed.state.resources.暗流.confidence, 'confirmed');
+  assert.equal(confirmed.state.resources.暗流.value, 65);
+  await assert.rejects(
+    tool.execute({ character: 1604, steps: [{ type: 'execute', action: '行刃', amount: 50 }] }),
+    /参数/,
+  );
+});
+
+test('wuwa_combat explains the estimate basis and rejects partial hits', async () => {
+  const tool = combatTool(text);
+  const result = await tool.execute({
+    character: 1604,
+    steps: [
+      { type: 'execute', action: '重击' },
+      { type: 'input', input: 'basicAttack' },
+    ],
+  });
+  assert.match(result.estimates[0].basis, /28.*7.*8/);
+  assert.match(result.estimates[1].basis, /30/);
+  assert.equal(result.estimates[1].uses[0].amount, 7);
+  await assert.rejects(
+    tool.execute({ character: 1604, steps: [{ type: 'input', input: 'basicAttack', landedHits: 0 }] }),
+    /参数/,
+  );
+});
+
+test('wuwa_combat exposes chain effects, all resource changes, swaps and passive cooldowns in a single replay', async () => {
+  const tool = combatTool(text);
+  const args = {
+    character: 1604,
+    active: false,
+    sequence: 6,
+    passives: ['变格', '拢音'],
+    hp: { current: 500, max: 1000 },
+    resources: { 暗流: 70, resonance: 125, concerto: 90 },
+    steps: [
+      { type: 'input', input: 'intro' },
+      { type: 'execute', action: '灭音' },
+      ...Array.from({ length: 5 }, () => ({ type: 'input', input: 'basicAttack' })),
+      { type: 'cooldownReady', group: '拢音' },
+      { type: 'execute', action: '临渊死寂' },
+      { type: 'input', input: 'swapOut' },
+    ],
+  };
+  const result = await tool.execute(args);
+  assert.ok(result.ok);
+  assert.deepEqual(result, JSON.parse(tool.output.render(args, result)[0].text));
+  assert.equal(result.trace[0].resources.暗流, 100);
+  assert.equal(result.trace[0].resources.concerto, 100);
+  assert.equal(result.trace[0].resources.resonance, 125);
+  assert.equal(result.trace[1].modifiers?.length, 0);
+  assert.deepEqual(
+    result.trace[2].modifiers?.map(m => m.source),
+    ['变格', '暗涌潮升', '尘声湮灭'],
+  );
+  assert.ok(result.trace[6].effects.some(e => e.type === 'additionalDamage'));
+  assert.equal(result.state.hp?.current, 550);
+  assert.equal(result.state.active, false);
+  assert.equal(result.state.resources.concerto.value, 0);
+  assert.equal(result.trace.at(-1)?.effects.filter(e => e.type === 'outroHit').length, 3);
+  assert.deepEqual(result.assumptions, [{ step: 8, type: 'cooldownReady', group: '拢音' }]);
 });
