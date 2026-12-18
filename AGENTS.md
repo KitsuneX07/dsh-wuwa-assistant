@@ -29,7 +29,7 @@ Keep all translations and translatable plugin text in [`locale/`](locale/). Refe
 ## Documentation
 
 Reserve `docs/` for user guides. Keep development plans, research, and architecture decisions in `dev-docs/`.
-Start with the [combat calculator TODO](dev-docs/combat/combat-calculator-todo.md) for combat calculation work.
+Start with the [combat simulator plan](dev-docs/combat/combat-simulator-plan.md) for combat simulation work.
 
 ## Agent skills
 
