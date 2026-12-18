@@ -1,0 +1,6 @@
+# Match Biome on Windows and Linux.
+biome.json text eol=lf
+src/**/*.ts text eol=lf
+src/**/*.tsx text eol=lf
+test/**/*.ts text eol=lf
+test/**/*.tsx text eol=lf
