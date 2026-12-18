@@ -115,6 +115,7 @@ test('incompatible kernel, schema or ruleset blocks settlement instead of using 
     item.edit(snapshot);
     const report = settle(snapshot);
     assert.equal(report.blocked, true, item.code);
+    assert.equal(report.completeness, 'partial', item.code);
     assert.equal(report.entries.length, 0, item.code);
     assert.equal(report.totals.expected, 0, item.code);
     assert.equal(report.totals.computed, 0, item.code);

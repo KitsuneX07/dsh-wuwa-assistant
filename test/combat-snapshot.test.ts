@@ -222,17 +222,6 @@ test('a malformed snapshot body is rejected before it can reach the kernel', () 
   assert.equal(deserializeSnapshot('{').ok, false);
 });
 
-test('settling an incompatible kernel version blocks settlement', () => {
-  const { snapshot } = created({ entries: [entry({ id: 'one', ownerId: 1001, damageType: 4 })] });
-  const incompatible = structuredClone(snapshot);
-  incompatible.kernel.version = '1.0.0';
-  const report = settle(incompatible);
-  assert.equal(report.blocked, true);
-  assert.equal(report.completeness, 'partial');
-  assert.equal(report.totals.expected, 0);
-  assert.ok(report.issues.some(issue => issue.code === 'kernel-version'));
-});
-
 // --- Immutable edits and re-equipping --------------------------------------
 
 test('temporary stat changes and equipment swaps do not mutate the base snapshot', () => {
