@@ -6,8 +6,7 @@
 // panel without them cannot be compared reliably, so their absence is reported as an issue. Rows
 // the rebuild carries but the panel does not display are never treated as missing panel rows.
 //
-// Tolerance follows dev-docs/combat/combat-panel-reconstruction.md and the experiment's
-// compare.mjs interval model:
+// Tolerance follows dev-docs/combat/combat-data-and-formulas.md#静态面板复算 and compare.mjs:
 //   percent row  [-Σ inputError, 0.1pp + Σ inputError]
 //   points row   [-Σ inputError, 1pt + Σ inputError]
 //   absolute row [-(1 + Σ inputError), +(1 + Σ inputError)]

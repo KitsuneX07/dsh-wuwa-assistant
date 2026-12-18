@@ -120,7 +120,7 @@
 
 | 阶段 | 已验证能力 | 主要边界 |
 | --- | --- | --- |
-| 1–3 | [公式与逐条结算](combat-data-and-formulas.md)、[面板重建](combat-panel-reconstruction.md)、版本化快照与机制目录 | 最终面板与装备重建二选一。候选或拒绝的规则不计伤。 |
+| 1–3 | [公式与逐条结算](combat-data-and-formulas.md)、[面板重建](combat-data-and-formulas.md#静态面板复算)、版本化快照与机制目录 | 最终面板与装备重建二选一。候选或拒绝的规则不计伤。 |
 | 4–7 | Web 与 Agent 共用方案、模板与个人练度、轮次编辑、撤销、离线复算 | 临时试算不改原方案。窗口不明时不报确定的全局 DPS。 |
 | 8–11 | 招式查询、预检建案、[机制覆盖审计](mechanism-coverage.md)、资源账本、时间轴与试算 | 来源存在绑定不代表全部条款已覆盖。 |
 | 12–14 | 按有序动作推导理想增益覆盖，预检解释逐条伤害，支持固定攻击试算 | 理想覆盖不按秒数自动裁剪。旧方案不补造事件。Web 暂无 `state.events` 编辑器。 |
@@ -141,4 +141,4 @@
 | 养成（17–18） | 上述弦剑样本固定攻击 +100、暴伤 +10 个百分点分别增 528.89、356.97，组合增 902.16，交互 +16.30。常态攻击 10 降至 9 级为 −7.01%，反向升级为 +7.54%。 |
 | 个人装备（19） | 3.8 样本 120 件声骸 COST 和套装匹配。长离、散华各一次普攻第一段，维里奈不出手。三人审计通过，武器互换、末槽互换、同时互换及末槽假设增加 40 固定攻击的单项与批量增减一致。 |
 
-自动化入口：[真实队伍与旧快照](../../test/combat-regression.test.ts)、[状态与时间轴](../../test/combat-state.test.ts)、[招式与目标](../../test/combat-moves.test.ts)、[协同与周期](../../test/combat-coordination.test.ts)、[收益比较](../../test/combat-plan.test.ts)、[方案服务](../../test/combat-service.test.ts)。
+`npm test` 运行 `test/*.test.ts`。按主题单独运行时可用 `node --test "test/combat-moves*.test.ts"`。招式、机制、方案、服务和动作流程分别使用 `combat-moves`、`combat-mechanics`、`combat-plan`、`combat-service` 和 `combat-flow` 前缀。三支队伍的开发算例在 `tools/combat-panel/` 下单独运行。

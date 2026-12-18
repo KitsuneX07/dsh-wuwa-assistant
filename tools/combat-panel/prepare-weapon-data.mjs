@@ -9,7 +9,7 @@
 // KuroBBS development export, asks one public URL per id on `static.nanoka.cc`, and writes the raw
 // responses into an isolated cache directory outside the repository. Nothing about the account is
 // sent: every request is a plain GET for a public game-data file, with no credential, cookie or
-// identifier. `run-experiment.mjs` never fetches; it reads this cache and works fully offline.
+// identifier. `verify-kernel.mjs` reads this cache offline.
 //
 // The DSH `wuwa.sqlite` cache is only *read* here, as an optional fallback: a weapon already present
 // there for the pinned version and language is copied out instead of being downloaded again. The
@@ -39,6 +39,28 @@ export function cacheDirFor(root, version, lang) {
 
 export function weaponCachePath(dir, id) {
   return join(dir, 'weapon', `${id}.json`);
+}
+
+/** Every `<version>/<lang>/weapon/*.json` file in one prepared cache directory. */
+export function readPreparedWeapons(dir) {
+  const byId = new Map();
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'));
+  } catch {
+    manifest = undefined;
+  }
+  const ids = Array.isArray(manifest?.ids) ? manifest.ids : [];
+  for (const id of ids) {
+    try {
+      const detail = JSON.parse(readFileSync(weaponCachePath(dir, id), 'utf8'));
+      byId.set(Number(id), detail);
+    } catch {
+      // A file listed in the manifest but unreadable is reported as unreadable, not as an empty detail.
+      byId.set(Number(id), undefined);
+    }
+  }
+  return { dir, manifest, byId };
 }
 
 /** Public URL of one weapon detail; the version and language are always part of the path. */

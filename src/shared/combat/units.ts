@@ -9,9 +9,6 @@
 //   2. Nanoka weapon element: `is_ratio` (0.081 = 8.1%), `is_percent` (4860 = 48.6%), plain (47).
 //   3. Nanoka text parameter: already formatted, e.g. "12%".
 //   4. Nanoka `rate_lv` / resistances: ten-thousandths (2450 = 24.50%, 1000 = 10%).
-//
-// The experiment under `tools/combat-panel/lib/units.mjs` re-exports the parsing and stat-naming
-// helpers from here, so there is one implementation instead of two.
 
 export const ELEMENTS = ['冷凝', '热熔', '导电', '气动', '衍射', '湮灭'] as const;
 export type Element = (typeof ELEMENTS)[number];

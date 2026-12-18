@@ -29,8 +29,7 @@ import {
 import { ELEMENTS } from '../../src/shared/combat/units.ts';
 import { compareCharacter, summarizeRows } from './lib/compare.mjs';
 import { defaultDatabasePath, openNanoka } from './lib/nanoka.mjs';
-import { readPreparedWeapons } from './lib/weapons.mjs';
-import { DEFAULT_EXPORT, DEFAULT_LANG, DEFAULT_VERSION, cacheDirFor, defaultCacheRoot } from './prepare-weapon-data.mjs';
+import { DEFAULT_EXPORT, DEFAULT_LANG, DEFAULT_VERSION, cacheDirFor, defaultCacheRoot, readPreparedWeapons } from './prepare-weapon-data.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 

@@ -12,7 +12,7 @@
 // Two display models are kept so the truncation reading can be compared with ordinary rounding
 // instead of being assumed. Neither model widens the interval to make a row fit.
 
-import { PANEL_STATS, elementRowStat, statUnit } from './units.mjs';
+import { PANEL_STATS, elementRowStat, statUnit } from '../../../src/shared/combat/units.ts';
 
 /** Display step of the panel: integers for absolute rows, one decimal for percentages. */
 const PANEL_ABSOLUTE_STEP = 1;
@@ -214,17 +214,12 @@ function elementValue(reconstruction, stat) {
   return reconstruction.values[stat] ?? 0;
 }
 
-export function format(residual, unit) {
+function format(residual, unit) {
   // Floating-point dust must not print as a signed residual of zero.
   const value = Math.abs(residual) <= 1e-9 ? 0 : residual;
   const sign = value > 0 ? '+' : '';
   const digits = unit === 'percent' ? 'pp' : '';
   return `${sign}${value.toFixed(2)}${digits}`;
-}
-
-/** "÷" interval for the report; the numbers are the accepted residual range, not a tolerance to tune. */
-export function formatInterval(interval) {
-  return `[${interval.lower.toFixed(2)}, ${interval.upper.toFixed(2)}]`;
 }
 
 /** Aggregate counts and residual magnitudes, split by unit so nothing is added across units. */
@@ -285,24 +280,4 @@ export function summarizeRows(rows) {
     delete unit.residuals;
   }
   return summary;
-}
-
-/** Absolute-residual buckets per unit; percent and absolute edges differ, so nothing is mixed. */
-export const BUCKET_EDGES = {
-  percent: [1e-9, PANEL_PERCENT_STEP, 0.5, 1],
-  absolute: [1e-9, 1, 5, 20],
-  points: [1e-9, PANEL_POINTS_STEP, 5],
-};
-
-export function residualBuckets(rows) {
-  const buckets = {};
-  for (const row of rows) {
-    if (row.numeric === 'unmodeled') continue;
-    const edges = BUCKET_EDGES[row.unit];
-    const counts = (buckets[row.unit] ??= edges.map(() => 0).concat(0));
-    const magnitude = Math.abs(row.residual);
-    const index = edges.findIndex((edge) => magnitude <= edge);
-    counts[index === -1 ? edges.length : index] += 1;
-  }
-  return buckets;
 }

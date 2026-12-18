@@ -6,7 +6,7 @@
 //      would double-count it.
 //   2. An equipment build starts from Nanoka base stats plus the actual weapon/echoes/sonata tiers
 //      and never reads the panel. That is the reconstruction measured in
-//      dev-docs/combat/combat-panel-reconstruction.md.
+//      dev-docs/combat/combat-data-and-formulas.md#静态面板复算.
 //
 // `stats.elementDmg:<element>` is the final element row (element sources + all-attribute sources),
 // exactly as the panel displays it. `stats.allDmg` is informational and is never added again by the
