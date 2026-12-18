@@ -63,6 +63,7 @@ export interface CompactHit {
   damageType?: number;
   baseStat?: 'atk' | 'hp' | 'def';
   formula?: PlanHit['formula'];
+  tuneKind?: PlanHit['tuneKind'];
   /**
    * No-damage/state action in the ordered flow: `outro`, `intro`/`switch`, `apply` or `mode`.
    * An action-only entry needs `ownerId` and produces no damage hit of its own.

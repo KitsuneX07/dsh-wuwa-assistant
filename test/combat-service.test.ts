@@ -2166,6 +2166,7 @@ test('Web and Agent share three-member plans, trial offers and revision protecti
       hits: [
         { id: 'break', formula: 'tune' },
         { id: 'status', status: { name: 'electro', layers: 2, burstLayers: 1 } },
+        { id: 'extra', formula: 'tune', tuneKind: 'additional', element: 2, multiplierPercent: 109.35 },
       ],
       effects: [
         {
@@ -2183,7 +2184,10 @@ test('Web and Agent share three-member plans, trial offers and revision protecti
   );
   assert.ok(coefficientPlan.ok);
   const coefficients = await call({ action: 'open', id: 'coefficients' });
-  const [execution, status] = coefficients.report.entries;
+  const [execution, status, extra] = coefficients.report.entries;
+  assert.equal(execution.tuneKind, 'execution');
+  assert.equal(extra.tuneKind, 'additional');
+  assert.equal(extra.zones?.unison, 1.06);
   assert.equal(execution.element, 'physical');
   assert.equal(execution.baseValue, 10027.001);
   assert.equal(execution.multiplierPercent, 1600);

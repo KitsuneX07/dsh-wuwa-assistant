@@ -1098,6 +1098,7 @@ function considerHit(
     ...(hit.enemyId === undefined ? {} : { enemyId: hit.enemyId }),
     skill: hit.skill,
     formula: hit.formula,
+    ...(hit.tuneKind === undefined ? {} : { tuneKind: hit.tuneKind }),
     ...(hit.triggeredBy?.event === undefined ? {} : { triggeredBy: { event: hit.triggeredBy.event } }),
     element: hit.element,
     damageType: hit.damageType,

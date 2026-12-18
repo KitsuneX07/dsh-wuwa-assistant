@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { buildFromManual, buildFromPanel, buildFromRebuild, characterFromBuild } from '../src/host/combat/build.ts';
 import { mergeResults } from '../src/host/combat/report.ts';
-import { createSnapshot } from '../src/host/combat/snapshot.ts';
+import { createSnapshot, deserializeSnapshot, serializeSnapshot } from '../src/host/combat/snapshot.ts';
 import { settle } from '../src/host/combat/index.ts';
 import type { CombatEffect, DamageEntry } from '../src/shared/combat/contracts.ts';
 import { draft, effect, enemyWith, entry, exampleCharacter, rebuildInput, sanhuaCharacter } from './combat-fixtures.ts';
@@ -195,10 +195,120 @@ test('two defense reductions stack additively before penetration', () => {
   assert.equal(only(two).zones?.defense, only(reduced).zones?.defense);
 });
 
+test('executions reject general amplification but keep dedicated tune effects and ruleset 1 replay', () => {
+  const tune = { ownerId: 1001, formula: 'tune' as const, damageType: 12, canCrit: false };
+  const { snapshot, report } = settleDraft({
+    enemies: [{ ...enemyWith({ physical: 20, 冷凝: 20 }), tuneCoefficient: 10027.001 }],
+    entries: [
+      entry({ ...tune, id: 'execution', element: 0 }),
+      entry({ ...tune, id: 'response' }),
+      entry({ ...tune, id: 'additional', tuneKind: 'additional' }),
+      entry({ id: 'direct', ownerId: 1001, damageType: 4 }),
+    ],
+    effects: [
+      effect({ id: 'general', kind: 'damageAmplify', value: 25 }),
+      effect({ id: 'selected', kind: 'damageAmplify', value: 15, scope: { kind: 'entry', entryId: 'execution' } }),
+      effect({ id: 'dedicated', kind: 'damageAmplify', value: 10, damageType: ['tune'] }),
+      effect({ id: 'boost', kind: 'tuneBreakBoost', unit: 'points', value: 50 }),
+    ],
+  });
+  const [execution, response, additional, direct] = report.entries;
+  assert.deepEqual(
+    report.entries.map(hit => hit.tuneKind),
+    ['execution', 'response', 'additional', undefined],
+  );
+  assert.deepEqual(
+    report.entries.map(hit => hit.zones?.amplify),
+    [1.1, 1.1, 1.1, 1.25],
+  );
+  assert.equal(execution.zones?.tuneBreak, 1.5);
+  assert.deepEqual(
+    execution.effects.filter(e => e.applied).map(e => e.effectId),
+    ['dedicated', 'boost'],
+  );
+  assert.match(execution.effects[0].reason, /execution excludes/);
+  assert.notEqual(response.mergeKey, additional.mergeKey);
+  assert.equal(direct.effects.find(e => e.effectId === 'dedicated')?.applied, false);
+  const legacy = deserializeSnapshot(
+    serializeSnapshot({ ...snapshot, ruleset: { ...snapshot.ruleset, version: '1' } }),
+  );
+  assert.ok(legacy.ok);
+  assert.equal(settle(legacy.snapshot).entries[0].zones?.amplify, 1.5);
+  const prior = deserializeSnapshot(serializeSnapshot({ ...snapshot, ruleset: { ...snapshot.ruleset, version: '2' } }));
+  assert.ok(prior.ok);
+  assert.deepEqual(
+    settle(prior.snapshot).entries.map(hit => hit.zones?.amplify),
+    [1.1, 1.35, 1.35, 1.25],
+  );
+  for (const hit of [execution, response, direct]) {
+    const invalid = structuredClone(snapshot);
+    const target = invalid.entries.find(e => e.id === hit.entryId);
+    assert.ok(target);
+    target.tuneKind = hit === execution ? 'response' : 'execution';
+    const parsed = deserializeSnapshot(serializeSnapshot(invalid));
+    assert.ok(parsed.ok);
+    assert.ok(parsed.issues.some(issue => issue.code === 'invalid-value' && issue.path.endsWith('.tuneKind')));
+    const replay = settle(parsed.snapshot);
+    assert.deepEqual(
+      replay.entries.filter(row => row.status === 'skipped').map(row => row.entryId),
+      [hit.entryId],
+    );
+    assert.deepEqual(replay.entries[2].total, additional.total);
+  }
+});
+
+test('effect damage uses dedicated deepen and enemy defense reduction without general defense ignore', () => {
+  const ownerId = 1001;
+  const { snapshot, report } = settleDraft({
+    enemies: [enemyWith({ 冷凝: 20, 气动: 20 }, 100)],
+    entries: [
+      entry({ id: 'frost', ownerId, damageType: 4, formula: 'effect', canCrit: false }),
+      entry({ id: 'erosion', ownerId, damageType: 4, formula: 'effect', element: 4, canCrit: false }),
+      entry({ id: 'direct', ownerId, damageType: 4, canCrit: false }),
+    ],
+    effects: [
+      effect({ id: 'general', kind: 'damageAmplify', value: 15 }),
+      effect({ id: 'frost', kind: 'damageAmplify', value: 60, damageType: ['effect'], element: ['冷凝'] }),
+      effect({ id: 'reduce', kind: 'defenseReduction', value: 12 }),
+      effect({ id: 'ignore', kind: 'ignoreDefense', value: 26 }),
+      effect({ id: 'boost', kind: 'tuneBreakBoost', unit: 'points', value: 40 }),
+      effect({ id: 'res', kind: 'resistanceReduction', value: 10 }),
+      effect({ id: 'final', kind: 'finalMultiplier', value: 20 }),
+    ],
+  });
+  assert.deepEqual(
+    report.entries.map(hit => hit.zones?.amplify),
+    [1.6, 1, 1.15],
+  );
+  const [frost, erosion, direct] = report.entries;
+  const defense = 1520 / (1520 + 1592 * 0.88);
+  assert.equal(frost.zones?.defense, defense);
+  assert.equal(erosion.zones?.defense, defense);
+  assert.equal(direct.zones?.defense, 1520 / (1520 + 1592 * 0.88 * 0.74));
+  assert.deepEqual(
+    frost.effects.filter(e => e.applied).map(e => e.effectId),
+    ['frost', 'reduce', 'res', 'final'],
+  );
+  assert.equal(frost.zones?.tuneBreak, 1);
+  assert.equal(frost.perHit?.nonCrit, Math.round(3674 * 1.6 * defense * 0.9 * 1.2));
+  assert.equal(frost.perHit?.crit, null);
+  assert.equal(erosion.effects.find(e => e.effectId === 'frost')?.applied, false);
+  const specialized = structuredClone(snapshot);
+  specialized.effects.push(effect({ id: 'effect-ignore', kind: 'ignoreDefense', value: 10, damageType: ['effect'] }));
+  assert.equal(settle(specialized).entries[0].zones?.defense, 1520 / (1520 + 1592 * 0.88 * 0.9));
+  const restored = deserializeSnapshot(serializeSnapshot(snapshot));
+  assert.ok(restored.ok);
+  assert.deepEqual(settle(restored.snapshot).entries, report.entries);
+  const previous = settle({ ...snapshot, ruleset: { ...snapshot.ruleset, version: '2' } });
+  assert.equal(previous.entries[0].zones?.amplify, 1.75);
+  assert.equal(previous.entries[0].zones?.defense, direct.zones?.defense);
+  assert.equal(previous.entries[0].zones?.tuneBreak, 1.4);
+});
+
 // Captured from AFYG CoconutCore cda06c0 with panel crit disabled to isolate the multiplier chain.
 test('AFYG ordinary, status and tune damage match the reference zones and pre-crit products', () => {
   const common = { ownerId: 1001, damageType: 4, canCrit: false };
-  const { report } = settleDraft({
+  const { snapshot } = settleDraft({
     enemies: [{ ...enemyWith({ 冷凝: 20 }, 100), dmgReduction: 20, tuneCoefficient: 10027.001 }],
     entries: [
       entry({ ...common, id: 'direct' }),
@@ -223,6 +333,7 @@ test('AFYG ordinary, status and tune damage match the reference zones and pre-cr
       effect({ id: 'unison', kind: 'unisonBoonLayer', unit: 'layers', value: 3 }),
     ],
   });
+  const report = settle({ ...snapshot, ruleset: { ...snapshot.ruleset, version: '2' } });
   assert.deepEqual(
     report.entries.map(r => r.perHit?.nonCrit),
     [6356, 5603, 449891],

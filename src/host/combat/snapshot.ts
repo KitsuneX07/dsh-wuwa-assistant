@@ -7,6 +7,7 @@ import {
   COMBAT_KERNEL_VERSION,
   effectUnit,
   isDamageFormula,
+  validTuneKind,
   COMBAT_RULESET_ID,
   COMBAT_RULESET_VERSION,
   COMBAT_SCHEMA,
@@ -565,6 +566,9 @@ function validateEntry(
     issues.push(issue('missing-field', 'error', `${path}.formula`, 'formula is required'));
   } else if (!isDamageFormula(formula)) {
     issues.push(issue('unknown-formula', 'error', `${path}.formula`, `formula "${String(formula)}" is not supported`));
+  }
+  if (!validTuneKind(entry)) {
+    issues.push(issue('invalid-value', 'error', `${path}.tuneKind`, 'tune kind conflicts with formula or element'));
   }
   if (typeof (entry as { canCrit?: unknown }).canCrit !== 'boolean') {
     issues.push(issue('missing-field', 'error', `${path}.canCrit`, 'canCrit must be declared as a boolean'));

@@ -282,6 +282,7 @@ function authoredHit(hit: PlanHit) {
     skill: hit.skill,
     move: hit.move,
     formula: hit.formula,
+    tuneKind: hit.tuneKind,
     trigger: hit.triggeredBy,
     element: hit.element,
     type: hit.damageType,
@@ -401,7 +402,7 @@ function hitLines(report: CombatReport): string[] {
   return report.entries
     .map(
       item =>
-        `${item.entryId}|hits=${item.hits}|skill=${item.skill.id ?? item.skill.name ?? ''}|type=${item.damageType ?? ''}|${item.formula}|${item.baseStat}|${item.multiplierPercent}|${item.status}`,
+        `${item.entryId}|hits=${item.hits}|skill=${item.skill.id ?? item.skill.name ?? ''}|type=${item.damageType ?? ''}|${item.tuneKind ?? item.formula}|${item.baseStat}|${item.multiplierPercent}|${item.status}`,
     )
     .sort();
 }

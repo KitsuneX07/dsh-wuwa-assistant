@@ -149,7 +149,7 @@ test('incompatible schema, kernel or ruleset versions are rejected with a locati
     { edit: copy => (copy.schemaVersion = 4), path: 'schemaVersion', code: 'schema' },
     { edit: copy => (copy.kernel.version = '1.0.0'), path: 'kernel.version', code: 'kernel-version' },
     { edit: copy => (copy.kernel.id = 'other-kernel'), path: 'kernel.id', code: 'kernel-version' },
-    { edit: copy => (copy.ruleset.version = '2'), path: 'ruleset.version', code: 'ruleset-version' },
+    { edit: copy => (copy.ruleset.version = '99'), path: 'ruleset.version', code: 'ruleset-version' },
     {
       edit: copy => (copy.provenance.gameData.version = ''),
       path: 'provenance.gameData.version',

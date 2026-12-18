@@ -38,6 +38,45 @@ function withSnapshot(options: Parameters<typeof draft>[0] = {}): CombatSnapshot
   return created.snapshot;
 }
 
+test('霜渐专属加深与队伍全伤加深按实际伤害类别分别生效', () => {
+  const luosela = { ...sanhuaCharacter(), id: 1109, name: '洛瑟菈' };
+  const moning = { ...sanhuaCharacter(), id: 1209, name: '莫宁' };
+  const frost = 'character.1109.inherent8.frost';
+  const general = 'moning.outro.all-damage';
+  let snapshot = withSnapshot({
+    characters: [luosela, moning, sanhuaCharacter()],
+    conditions: [frost],
+    entries: [
+      entry({ id: 'frost', ownerId: 1102, damageType: 4, formula: 'effect', canCrit: false }),
+      entry({ id: 'erosion', ownerId: 1102, damageType: 4, formula: 'effect', element: 4, canCrit: false }),
+      entry({ id: 'direct', ownerId: 1102, damageType: 4 }),
+    ],
+  });
+  for (const [definitionId, characterId] of [
+    [frost, 1109],
+    [general, 1209],
+  ] as const) {
+    const added = addMechanism(snapshot, { definitionId, characterId, instanceId: definitionId });
+    assert.ok(added.ok);
+    const confirmed = confirmMechanismState(added.snapshot, definitionId);
+    assert.ok(confirmed.ok);
+    snapshot = confirmed.snapshot;
+  }
+  const report = settle(snapshot);
+  assert.deepEqual(
+    report.entries.map(hit => hit.zones?.amplify),
+    [1.6, 1, 1.25],
+  );
+  assert.deepEqual(
+    report.entries[0].effects.filter(e => e.applied).map(e => e.rule?.definitionId),
+    [frost],
+  );
+  assert.equal(report.entries[0].effects.find(e => e.rule?.definitionId === general)?.applied, false);
+  const restored = deserializeSnapshot(serializeSnapshot(snapshot));
+  assert.ok(restored.ok);
+  assert.deepEqual(settle(restored.snapshot).entries, report.entries);
+});
+
 function sanhua(entries = true) {
   const character = sanhuaCharacter();
   character.name = '散华';

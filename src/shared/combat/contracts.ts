@@ -17,7 +17,7 @@ export const COMBAT_SCHEMA_VERSION = 2;
 export const COMBAT_KERNEL_ID = 'dsh-wuwa-combat-kernel';
 export const COMBAT_KERNEL_VERSION = '0.4.0';
 export const COMBAT_RULESET_ID = 'dsh-wuwa-combat-rules';
-export const COMBAT_RULESET_VERSION = '1';
+export const COMBAT_RULESET_VERSION = '3';
 
 /** Snapshot schema versions this build can read. 1 has no mechanisms; 2 adds them; 3 adds a plan. */
 export const SUPPORTED_SCHEMA_VERSIONS = [1, 2, 3] as const;
@@ -32,7 +32,7 @@ export const MECHANISM_SCHEMA_VERSION = 1;
 /** Kernel major versions whose snapshots and arithmetic are interchangeable. */
 export const SUPPORTED_KERNEL_MAJOR = 0;
 /** Ruleset versions this kernel can settle. An unknown ruleset is rejected, not coerced. */
-export const SUPPORTED_RULESET_VERSIONS = ['1'] as const;
+export const SUPPORTED_RULESET_VERSIONS = ['1', '2', COMBAT_RULESET_VERSION] as const;
 
 export type SourceKind = 'nanoka' | 'kurobbs' | 'manual' | 'rule';
 
@@ -283,6 +283,15 @@ export function isDamageFormula(formula: unknown): formula is DamageEntry['formu
   return formula === 'direct' || formula === 'triggered' || isCoefficientFormula(formula);
 }
 export const BOSS_TUNE_COEFFICIENT = 10027.001;
+
+/** Physical tune hits are executions. Elemental hits default to responses unless declared additional. */
+export function validTuneKind(hit: Pick<DamageEntry, 'formula' | 'element' | 'tuneKind'>): boolean {
+  if (hit.tuneKind === undefined) return true;
+  if (hit.formula !== 'tune') return false;
+  return hit.element === 0
+    ? hit.tuneKind === 'execution'
+    : hit.tuneKind === 'response' || hit.tuneKind === 'additional';
+}
 
 export type EffectScope =
   | { kind: 'global' }
@@ -696,6 +705,7 @@ export interface DamageEntry {
   enemyId?: string;
   skill: { type: string; name?: string; id?: string };
   formula: 'direct' | 'triggered' | 'effect' | 'tune';
+  tuneKind?: 'execution' | 'response' | 'additional';
   /** For triggered damage: the entry/event that caused this independent settlement. */
   triggeredBy?: { entryId?: string; event?: string };
   /** Set when a combat plan expanded this entry. Settlement still uses `turnId` as the round. */
@@ -806,6 +816,7 @@ export interface PlanHit {
   enemyId?: string;
   skill: DamageEntry['skill'];
   formula: DamageEntry['formula'];
+  tuneKind?: DamageEntry['tuneKind'];
   triggeredBy?: { hitId?: string; event?: string };
   element: number;
   damageType: number;
@@ -1229,6 +1240,7 @@ export interface DamageResult {
   element: Element | 'physical' | null;
   damageType: DamageType | null;
   formula: DamageEntry['formula'] | 'invalid';
+  tuneKind?: DamageEntry['tuneKind'];
   status: 'computed' | 'skipped';
   hits: number;
   baseStat: DamageEntry['baseStat'] | 'effectCoeff' | 'tuneCoeff';

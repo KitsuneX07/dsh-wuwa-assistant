@@ -1097,6 +1097,7 @@ export function createCombatService(options: CombatServiceOptions = {}) {
           status: entry.status,
           hits: entry.hits,
           formula: entry.formula,
+          ...(entry.tuneKind === undefined ? {} : { tuneKind: entry.tuneKind }),
           ...(entry.triggeredBy ? { triggeredBy: entry.triggeredBy } : {}),
           baseStat: entry.baseStat,
           baseValue: entry.baseValue ?? null,

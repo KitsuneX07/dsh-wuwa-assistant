@@ -12,6 +12,7 @@ import {
   effectUnit,
   isCoefficientFormula,
   isDamageFormula,
+  validTuneKind,
   SUPPORTED_EFFECT_KINDS,
 } from '../../shared/combat/contracts.ts';
 import type {
@@ -155,6 +156,9 @@ function resolveEffects(context: EntryContext): ResolvedEffect[] {
   const type = damageTypeOf(entry) ?? null;
   const decisions: ResolvedEffect[] = [];
   const active = new Set(snapshot.conditions);
+  const execution = snapshot.ruleset.version !== '1' && entry.formula === 'tune' && entry.element === 0;
+  const coefficientEligibility = snapshot.ruleset.version === '3' && isCoefficientFormula(entry.formula);
+  const statusEligibility = coefficientEligibility && entry.formula === 'effect';
 
   for (const effect of snapshotEffects(context)) {
     let reason = scopeMatches(effect, entry);
@@ -203,6 +207,14 @@ function resolveEffects(context: EntryContext): ResolvedEffect[] {
         reason = 'coefficient formula excludes damage bonus';
       if (kind === 'effectCoeff' && entry.formula !== 'effect') reason = 'requires effect damage';
       if (kind === 'tuneCoeff' && entry.formula !== 'tune') reason = 'requires tune damage';
+      // Entry selection declares coverage. Only a matching coefficient-only damage filter denotes a dedicated effect.
+      const dedicated = effect.damageType?.length === 1 && effect.damageType[0] === type;
+      if (kind === 'damageAmplify' && (execution || coefficientEligibility) && !dedicated) {
+        reason = `${execution ? 'execution' : entry.formula} excludes general damage amplification`;
+      }
+      if (statusEligibility && kind === 'ignoreDefense' && !dedicated)
+        reason = 'effect excludes general defense ignore';
+      if (statusEligibility && kind === 'tuneBreakBoost') reason = 'effect excludes tune break boost';
       if (!entry.canCrit && (kind === 'critRateBonus' || kind === 'critDamageBonus')) reason = 'hit cannot crit';
     }
     decisions.push({
@@ -475,6 +487,12 @@ export function settleEntry(
         `unknown formula "${String(formula)}"`,
         typeof entry.id === 'string' ? entry.id : undefined,
       ),
+    );
+    return skipped(entry, type, element, issues);
+  }
+  if (!validTuneKind(entry)) {
+    issues.push(
+      issue('invalid-value', 'error', `${entryPath}.tuneKind`, 'tune kind conflicts with formula or element', entry.id),
     );
     return skipped(entry, type, element, issues);
   }
@@ -958,6 +976,9 @@ export function settleEntry(
     ...(ruleDecisions.length === 0 ? {} : { mechanisms: ruleDecisions }),
     issues,
   };
+  if (formula === 'tune' && snapshot.ruleset.version !== '1') {
+    result.tuneKind = entry.tuneKind ?? (entry.element === 0 ? 'execution' : 'response');
+  }
   if (entry.source !== undefined) result.source = entry.source;
   if (entry.triggeredBy !== undefined) result.triggeredBy = entry.triggeredBy;
   if (multiplierPercent !== undefined && entry.multiplier.kind === 'rate_lv')
@@ -974,7 +995,7 @@ export function settleEntry(
     skillReference(entry.skill).key,
     element,
     type,
-    entry.formula,
+    result.tuneKind ?? entry.formula,
     entry.baseStat,
     entry.canCrit ? 'crit' : 'no-crit',
     multiplierPercent,

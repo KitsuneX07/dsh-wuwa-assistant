@@ -923,6 +923,9 @@ function synthesizeEventEffects(
         value,
         unit: effectUnit(kind),
         scope: { kind: 'entry', entryId },
+        ...((kind === 'damageAmplify' || kind === 'ignoreDefense') && prepared.definition.scope.damageTypes
+          ? { damageType: prepared.definition.scope.damageTypes }
+          : {}),
         source: prepared.instance.source,
         rule: mechanismRef(prepared.instance),
       };

@@ -1001,6 +1001,7 @@ function hitsFromCaller(
       });
       if (!adapted.value) return { ok: false, issues: adapted.issues };
       const planHit = entryToHit(adapted.value);
+      if (hit.tuneKind !== undefined) planHit.tuneKind = hit.tuneKind;
       if (hit.element !== undefined) planHit.element = hit.element;
       if (hit.damageType !== undefined) planHit.damageType = hit.damageType;
       hits.push(planHit);
@@ -1027,12 +1028,15 @@ function hitsFromCaller(
             : hit.formula === 'tune'
               ? hit.element === 0
                 ? '谐度破坏'
-                : '偏谐响应'
+                : hit.tuneKind === 'additional'
+                  ? '偏谐追加'
+                  : '偏谐响应'
               : '技能'),
         ...(hit.skillName === undefined ? {} : { name: hit.skillName }),
         ...(hit.skillId === undefined ? {} : { id: hit.skillId }),
       },
       formula: hit.formula ?? 'direct',
+      ...(hit.tuneKind === undefined ? {} : { tuneKind: hit.tuneKind }),
       element: hit.element,
       damageType,
       baseStat: hit.baseStat ?? 'atk',
