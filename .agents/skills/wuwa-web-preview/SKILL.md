@@ -18,17 +18,29 @@ DSH model access and KuroBBS authorization are separate. Configure the model or 
 
 Use npm for this repository's build. Use pnpm outside the checkout to avoid an implicit install in an npm project. From the repository root in a dedicated Bash shell, run each step only after the preceding one succeeds. In PowerShell use equivalent absolute paths and process-scoped `$env:DSH_HOME`.
 
+Resolve the highest stable DSH version once per preview. If npm lists only prereleases, use the publisher's `latest` tag and report the prerelease explicitly. Reuse the resolved CLI for setup, startup and restarts. Stop on registry or resolution errors.
+
 ```bash
 npm run build
 repo="$PWD"
 work=$(mktemp -d)
 cd "$work" || exit 1
 export DSH_HOME="$work/home"
-cli='@deepseek-ai/dsh@0.2.2-rc.5'
+metadata=$(npm view @deepseek-ai/dsh versions dist-tags.latest --json --prefer-online) || exit 1
+version=$(node -e '
+  const data = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
+  const stable = data.versions.filter(v => /^\d+\.\d+\.\d+$/.test(v))
+  const version = stable.sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1) ?? data["dist-tags.latest"]
+  if (!version || !data.versions.includes(version)) throw Error("Cannot resolve DSH version")
+  if (!stable.length) console.error("No stable DSH release available. Using prerelease", version)
+  console.log(version)
+' <<< "$metadata") || exit 1
+cli="@deepseek-ai/dsh@$version"
+printf 'Preview CLI %s\n' "$cli"
 bundle="$repo"
 ```
 
-For another DSH release, [identify the target version](../dsh-doc/references/locate-docs.md), adjust the tested CLI pin and check `--help` and `web --help`.
+When the resolved version changes, check `pnpm dlx "$cli" --help`, `plugin --help` and `web --help` before launch. To reproduce a specific installation, [identify its exact version](../dsh-doc/references/locate-docs.md) and use it for that preview.
 
 ```bash
 pnpm dlx "$cli" plugin --profile web add "link:$bundle"
