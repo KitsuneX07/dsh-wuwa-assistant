@@ -78,7 +78,7 @@ console.log(first?.event, first?.input, first?.damage, report.unresolved);
 {"operation":"detail","characters":[1408],"include":["panel"]}
 ```
 
-[Host 面板重建](../../src/host/combat/panel.ts)按等级与突破分别查角色和武器基础值。声骸主副词条逐件计入，套装按实际件数激活。库街区面板只参与校验。
+[面板重建](../../src/combat/builds/panel.ts)按等级与突破分别查角色和武器基础值。声骸主副词条逐件计入，套装按实际件数激活。库街区面板只参与校验。
 
 根据开发者提供的秧秧、相里要游戏面板和导出记录，静态面板采用分阶段向下取整。守岸人的出战加成不参与推导。
 
@@ -89,10 +89,14 @@ console.log(first?.event, first?.input, first?.damage, report.unresolved);
 `contributions` 保留原始来源数值，`stats` 为取整后的静态面板。已保存角色以该面板为起点加入首位声骸和命中修正。伤害内核继续保留逐击与汇总的小数精度。这里验证的是面板显示值，游戏内部伤害计算的精度尚无实测对照。
 
 - `stats` 的百分比以百分点表示。`contributions` 区分基础值、固定值和百分比，声骸槽位从 1 开始。`comparison` 按库街区返回的属性列出重建值、显示值及两者之差。词条显示精度可能影响差值，不能据此断言所有差异均由取整造成。
-- `leadBonuses` 单列首位声骸常驻效果，已建模的梦魇·无冠者在命中事件中计入，其余首位加成在生成结算面板时计入。武器百分比增攻以分别截断后合计的角色和武器白值 `baseAttack` 为基数，增量加到静态攻击后保留小数。详见[装备模型](equipment-models.md)。`excluded` 列出未模拟的条件武器效果、套装触发效果和主动声骸技能。共鸣效率可核对，回放仍按基础回能。
+- `leadBonuses` 单列首位声骸常驻效果，已建模的梦魇·无冠者在命中事件中计入，其余首位加成在生成结算面板时计入。武器百分比增攻以分别截断后合计的角色和武器白值 `baseAttack` 为基数，增量加到静态攻击后保留小数。详见[装备模型](equipment-models.md)。`excluded` 列出未模拟的条件武器效果、套装触发效果和主动声骸技能。共鸣效率只用于核对面板和估算回能，单人回放记录基础回能，队伍回放按效率记录命中回能。伤害公式不读取共鸣效率。战斗轴指定解放时，即使共鸣能量为零也可施放。
 - `gaps` 非空时只能核对已知部分。技能树位置码 2-1 至 2-5、3-1 至 3-5 全部出现时计入八个属性节点和两个固有技能，空数组表示全部未开。部分、缺失或异常时报告 `unknown_nodes`，不按角色等级推断。
 
-在 `wuwa_combat` 中传入 `saved` 使用当前选中账号的暗主详情。敌人抗性使用比例。省略 `saved` 保留纯行为模拟。
+在 `wuwa_combat` 中仅指定角色时，优先使用[开发者模板](../../src/combat/builds/templates.ts)。已配置[暗主](characters/1_0/漂泊者-湮灭/README.md#默认模板)、[散华](characters/1_0/散华/README.md#默认模板)和[维里奈](characters/1_0/维里奈/README.md#默认模板)。传入 `{"character":1604}` 可查看面板、技能等级、五件声骸与来源。默认敌人 100 级，各抗性 10%。用 `enemy` 单独指定模板的敌人条件，如 `{"character":1604,"enemy":{"enemyLevel":90,"havocResistance":0.2}}`。暗主还可使用 `compareEcho` 做单件对比。手填链数或被动会进入手动行为模拟。无模板角色默认只模拟行为。
+
+仅用户明确要求使用个人练度时传入 `saved`，空对象沿用默认敌人条件。指定其他条件时放在 `saved` 内，不能同时传入 `enemy`。账号缺失或形态不匹配时返回错误。通过 `build.source` 区分 `template` 和 `saved`。
+
+`createBattle` 和 `createTeam` 在只提供角色和战斗起点时自动使用模板。显式提供 `sequence`、`passives`、`equipment` 或 `healingStats` 时按手动配置执行。模板回放可直接调用 `settleCharacterDamage(id, events)`，自定义练度则传入匹配的第三个参数。
 
 ```json
 {

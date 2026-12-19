@@ -6,7 +6,7 @@
 
 装备资料沿用开发者已有裁定。同版本、同条件下，其他来源与 Nanoka 冲突时采用 Nanoka。若 Nanoka 内部字段互相矛盾且尚无裁定，列出各自对结果的影响，请开发者确认。
 
-当前 [Host](../../src/host/combat/panel.ts) 已能重建常驻面板，[已保存练度适配](../../src/host/combat/combatant.ts) 按配装选择已有规则并准备参数。静态核对保留面板之外的效果清单，战斗入口从 `build.panel.excluded` 中移除已接入项。
+当前[共用面板模块](../../src/combat/builds/panel.ts) 已能重建常驻面板，[配装适配](../../src/combat/builds/combatant.ts) 按配装选择已有规则并准备参数。静态核对保留面板之外的效果清单，战斗入口从 `build.panel.excluded` 中移除已接入项。
 
 | 资料 | 当前来源 | 接入模型时如何使用 |
 | --- | --- | --- |

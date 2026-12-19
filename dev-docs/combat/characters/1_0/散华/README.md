@@ -2,6 +2,12 @@
 
 散华首次实装于 1.0，角色 ID 1102。[角色模型](../../../../../src/combat/characters/1_0/散华/index.ts)复用施放、资源、逐击回能和增益处理。冰绽使用通用的动作完成与状态到期事件。[倍率表](../../../../../src/combat/characters/1_0/散华/data.ts)取自 [Nanoka 3.8](https://static.nanoka.cc/ww/3.8/zh/character/1102.json) 的技能节点 1、2、3、6、7，倍率用 rate_lv 除以 10000，基础共鸣用 energy 除以 100。模拟器不计算协奏。数值冲突时优先 Nanoka。
 
+## 默认模板
+
+向 `wuwa_combat` 传入 `{"character":1102}` 即可查看[默认配装](../../../../../src/combat/characters/1_0/散华/template.ts)。角色与武器 90 级满突破，技能和节点全满。六链、精一千古洑流、轻云出月五件套，首位无常凶鹭。4C 暴击伤害 44%，两件 3C 各有冷凝伤害加成 30% 和共鸣解放伤害加成 8.6%。
+
+常驻攻击 1774，生命 14622，暴击 69.8%，暴击伤害 275%，冷凝伤害加成 72%，共鸣解放伤害加成 17.2%。共鸣效率 122.8% 来自基础值、千古洑流和轻云出月两件套。
+
 ## 变奏、战技、解放与爆裂
 
 将下例传给 `wuwa_combat`。变奏条件视为已满足。按单目标、全命中、全部冰造物在范围内计算。未设置耐力时不检查消耗。
@@ -9,6 +15,7 @@
 ```json
 {
   "character": 1102,
+  "sequence": 0,
   "active": false,
   "resources": {"resonance": 100},
   "steps": [
@@ -49,6 +56,6 @@
 
 ## 已保存配装
 
-加入 `"saved":{"enemyLevel":90,"glacioResistance":0.1,"havocResistance":0.1}` 读取保存的散华。千古洑流沿用通用武器模型。首位[无常凶鹭](https://static.nanoka.cc/ww/3.8/zh/echo/6000052.json)用 `execute` 指定中文名。短按下砸一次，长按给出 `holdHits`（1–64）只计喷火。首次命中额外回复 10 共鸣，冷却 20 秒。技能等级默认 5。声骸独立使用湮灭增伤和抗性，未提供湮灭抗性时保留缺口。
+移除 `sequence` 后加入 `"saved":{"enemyLevel":90,"glacioResistance":0.1,"havocResistance":0.1}` 读取保存的散华。千古洑流沿用通用武器模型。首位[无常凶鹭](https://static.nanoka.cc/ww/3.8/zh/echo/6000052.json)用 `execute` 指定中文名。短按下砸一次，长按给出 `holdHits`（1–64）只计喷火。首次命中额外回复 10 共鸣，冷却 20 秒。技能等级默认 5。声骸独立使用湮灭增伤和抗性，未提供湮灭抗性时保留缺口。
 
-`swapOut` 恒为普通切出，延奏用 `{"type":"execute","action":"凛絜"}` 显式指定。轻云出月两件套已计入面板。五件套、凛絜和无常凶鹭给下一位角色的效果留到队伍阶段。详见[角色测试](../../../../../src/combat/characters/1_0/散华/model.test.ts)与[保存配装测试](../../../../../test/combat-panel.test.ts)。
+`swapOut` 恒为普通切出，延奏用 `{"type":"execute","action":"凛絜"}` 显式指定。轻云出月两件套已计入面板。五件套、凛絜和无常凶鹭给下一位角色的效果在队伍变奏交接时生效。详见[角色测试](../../../../../src/combat/characters/1_0/散华/model.test.ts)与[保存配装测试](../../../../../test/combat-panel.test.ts)。
