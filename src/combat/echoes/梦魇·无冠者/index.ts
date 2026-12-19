@@ -1,4 +1,4 @@
-import { leadEchoEffects } from '../../../../shared/effects/lead-echo-effects.ts';
+import { leadEchoEffects } from '../../../shared/effects/lead-echo-effects.ts';
 
 // Nanoka 3.8 zh/echo/6000090.json skill.damage[28002201], energy in hundredths.
 export function 梦魇无冠者(level: number) {

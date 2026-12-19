@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle, settleHavocRoverDamage } from '../../../index.ts';
+import { createBattle, settleHavocRoverDamage } from '../../index.ts';
 import { 梦魇无冠者 } from './index.ts';
 
 test('梦魇·无冠者首击后强化，仅作用于自身，三次后需要恢复次数', () => {
