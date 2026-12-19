@@ -1,6 +1,7 @@
 import type { Action, CharacterModel, BattleEvent, Modifier, State } from './model.ts';
 
 export interface Buff extends Modifier {
+  maxStacks?: number;
   seconds: number;
   scope: 'team' | 'self';
 }
@@ -15,6 +16,8 @@ export interface Healing {
   seconds?: number;
 }
 export interface Support {
+  states?: { name: string; seconds: number }[];
+  resonance?: number;
   buffs?: readonly Buff[];
   heals?: Healing[];
 }
@@ -23,7 +26,10 @@ export interface FollowUp {
   node: number;
   damageId: number;
   damageType: NonNullable<Action['damageType']>;
-  heal: Healing;
+  heal?: Healing;
+  consumeState?: string;
+  buff?: Buff;
+  hitEnergy?: boolean;
   cooldown?: number;
 }
 export interface HealingStats {
@@ -53,8 +59,11 @@ export function startSupport(
   function apply(effect: Support, events: BattleEvent[]) {
     for (const buff of effect.buffs ?? []) {
       const key = `${buff.source}/${buff.stat}`;
-      events.push({ ...buff, type: 'buff', refresh: buffs.has(key) });
-      buffs.set(key, { ...buff });
+      const value = buff.maxStacks
+        ? Math.min(buff.value * buff.maxStacks, (buffs.get(key)?.value ?? 0) + buff.value)
+        : buff.value;
+      events.push({ ...buff, value, type: 'buff', refresh: buffs.has(key) });
+      buffs.set(key, { ...buff, value });
     }
     for (const heal of effect.heals ?? []) {
       const level = heal.node && stats?.skillLevels[heal.node];

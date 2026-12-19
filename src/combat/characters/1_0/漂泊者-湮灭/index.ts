@@ -7,7 +7,7 @@ export const havocRover: CharacterModel = {
   version: '3',
   modeledSequences: [1, 2, 3, 4, 5, 6],
   dataVersion: '3.8',
-  resources: { 暗流: 100, resonance: 125, concerto: 100 },
+  resources: { 暗流: 100, resonance: 125 },
   hitEnergy,
   validInitialState({ states, resources }) {
     return [...states].every(name => name === '暗涌' && resources.暗流.value > 0);
@@ -42,7 +42,7 @@ export const havocRover: CharacterModel = {
   resolve({ resources, states, previous }) {
     const surge = states.has('暗涌');
     return {
-      swapOut: resources.concerto.value === resources.concerto.max ? '唤声' : '切出',
+      swapOut: '切出',
       swapIn: '切入',
       intro: '化刹',
       jump: '起跳',
@@ -55,8 +55,6 @@ export const havocRover: CharacterModel = {
   },
   check(action, { resources, states, previous }) {
     if (action === '起跳' && previous === '起跳') return { type: 'airborne' };
-    if (action === '唤声' && resources.concerto.value < 100)
-      return { type: 'insufficient_resource', resource: 'concerto', current: resources.concerto.value, required: 100 };
     if (states.has('暗涌')) return;
     const current = resources.暗流.value;
     if (action === '灭音' && current < 100)

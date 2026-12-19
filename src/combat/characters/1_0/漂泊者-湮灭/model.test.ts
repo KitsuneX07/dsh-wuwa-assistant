@@ -345,7 +345,7 @@ test('估测满条进入暗涌后再次请求灭音，由形态决定拒绝', ()
   assert.deepEqual(battle.execute('灭音'), { ok: false, reason: { type: 'replaced', by: '强化重击' } });
 });
 
-test('临渊死寂需要125共鸣能量，施放后独立冷却，暗涌保留', () => {
+test('临渊死寂标称消耗125，实际扣到零，施放后独立冷却，暗涌保留', () => {
   const battle = createBattle({ character: 1604, resources: { resonance: 125, 暗流: 50 }, states: ['暗涌'] });
   const result = battle.input('liberation');
   assert.ok(result.ok);
@@ -354,16 +354,20 @@ test('临渊死寂需要125共鸣能量，施放后独立冷却，暗涌保留',
   assert.equal(hit?.damageId, 1604007004);
   assert.equal(hit?.node, 3);
   assert.equal(hit?.damageType, 'liberation');
+  const spent = result.events.find(event => event.type === 'resource' && event.kind === 'cost');
+  assert.equal(spent?.type === 'resource' ? spent.nominal : undefined, 125);
+  assert.equal(spent?.type === 'resource' ? spent.amount : undefined, -125);
   assert.equal(battle.observe().resources.resonance.value, 0);
   assert.deepEqual(battle.observe().states, ['暗涌']);
   assert.equal(battle.observe().actions.临渊死寂?.type, 'cooldown');
   battle.assumeCooldownReady('liberation');
-  const before = battle.observe();
-  assert.deepEqual(battle.execute('临渊死寂'), {
-    ok: false,
-    reason: { type: 'insufficient_resource', resource: 'resonance', current: 0, required: 125 },
-  });
-  assert.deepEqual(battle.observe(), before);
+  // 冷却结束后零共鸣也能再放：消耗为零，标称值照常记录。
+  const again = battle.execute('临渊死寂');
+  assert.ok(again.ok);
+  const second = again.events.find(event => event.type === 'resource' && event.kind === 'cost');
+  assert.equal(second?.type === 'resource' ? second.nominal : undefined, 125);
+  assert.equal(second?.type === 'resource' ? second.amount : undefined, 0);
+  assert.equal(battle.observe().resources.resonance.value, 0);
 });
 
 test('起跳或成功闪避后短按普攻解析为对应招式，一次后恢复；暗涌中换为强化版本', () => {
@@ -387,21 +391,18 @@ test('起跳或成功闪避后短按普攻解析为对应招式，一次后恢�
   }
 });
 
-test('行刃两击累计12共鸣，固定协奏只回复一次，解放支出与普攻逐击收益可追溯', () => {
-  const b = createBattle({ character: 1604, resources: { resonance: 113, concerto: 70 } });
+test('行刃两击累计12共鸣，解放支出与普攻逐击收益可追溯', () => {
+  const b = createBattle({ character: 1604, resources: { resonance: 113 } });
   const e = b.execute('行刃');
   assert.ok(e.ok);
   assert.equal(b.observe().resources.resonance.value, 125);
-  assert.equal(b.observe().resources.concerto.value, 85);
   const ult = b.execute('临渊死寂');
   assert.ok(ult.ok);
-  assert.equal(b.observe().resources.concerto.value, 100);
   assert.equal(b.observe().resources.resonance.value, 0);
   const basics = createBattle({ character: 1604 });
   basics.input('basicAttack');
   basics.input('basicAttack');
   assert.equal(basics.observe().resources.resonance.value, 1.8);
-  assert.equal(basics.observe().resources.concerto.value, 2.22);
 });
 
 test('固有技能独立解锁，拢音每个冷却窗口只回一次共鸣，声明恢复后再触发', () => {
@@ -492,7 +493,6 @@ test('常态离场保留暗流和冷却，前台不可重复变奏，后台不�
   const b = createBattle({ character: 1604 });
   assert.equal(b.execute('化刹').ok, false);
   b.execute('行刃');
-  assert.equal(b.execute('唤声').ok, false);
   assert.ok(b.input('swapOut').ok);
   assert.equal(b.observe().active, false);
   assert.equal(b.observe().resources.暗流.value, 40);
@@ -503,19 +503,17 @@ test('常态离场保留暗流和冷却，前台不可重复变奏，后台不�
   assert.ok(intro.ok);
   assert.equal(intro.events.find(e => e.type === 'hit')?.damageId, 1604009003);
   assert.deepEqual(b.observe().resources.暗流, { value: 70, max: 100, confidence: 'confirmed' });
-  assert.equal(b.observe().resources.concerto.value, 25);
   assert.ok(b.input('swapOut').ok);
   assert.ok(b.input('swapIn').ok);
   assert.equal(b.observe().resources.暗流.value, 70);
   assert.equal(b.input('swapIn').ok, false);
 });
 
-test('满协奏切出自动唤声，生成三次独立文本倍率，暗涌可在后台保留、补充或声明到期', () => {
-  const b = createBattle({ character: 1604, resources: { 暗流: 35, concerto: 100 }, states: ['暗涌'], target: 'boss' });
-  const result = b.input('swapOut');
+test('显式指定唤声生成三次独立文本倍率，暗涌可在后台保留、补充或声明到期', () => {
+  const b = createBattle({ character: 1604, resources: { 暗流: 35 }, states: ['暗涌'], target: 'boss' });
+  const result = b.execute('唤声');
   assert.ok(result.ok);
   assert.equal(result.action, '唤声');
-  assert.equal(b.observe().resources.concerto.value, 0);
   const ticks = result.events.filter(e => e.type === 'outroHit');
   assert.deepEqual(
     ticks.map(e => e.attackMultiplier),
@@ -552,11 +550,16 @@ test('视频 07:52–08:06 满暗流、三套强化普攻穿插破命和闪避�
   assert.deepEqual(replay.observe(), b.observe());
 });
 
-test('共鸣能量的非整百分位起点不能被提前舍入到满条，冷却组需要对应技能', () => {
+test('共鸣能量的非整百分位起点不能被提前舍入到满条，解放不再检查是否足够，冷却组需要对应技能', () => {
   const b = createBattle({ character: 1604, resources: { resonance: 124.399 } });
   b.input('basicAttack');
   assert.equal(b.observe().resources.resonance.value, 124.999);
-  assert.equal(b.input('liberation').ok, false);
+  const liberation = b.input('liberation');
+  assert.ok(liberation.ok);
+  const spent = liberation.events.find(event => event.type === 'resource' && event.kind === 'cost');
+  assert.equal(spent?.type === 'resource' ? spent.nominal : undefined, 125);
+  assert.equal(spent?.type === 'resource' ? spent.amount : undefined, -124.999);
+  assert.equal(b.observe().resources.resonance.value, 0);
   assert.throws(() => createBattle({ character: 1604, passives: ['变格'], cooldowns: ['变格'] }), RangeError);
   assert.throws(() => createBattle({ character: 1604, hp: { current: 1001, max: 1000 } }), RangeError);
 });

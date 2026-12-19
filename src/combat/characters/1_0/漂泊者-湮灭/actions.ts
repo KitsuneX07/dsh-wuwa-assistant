@@ -64,7 +64,9 @@ export const actions: Action[] = [
     input: 'swapOut',
     swap: 'out',
     hits: [],
-    cost: { resource: 'concerto', amount: 100 },
+    // 延奏由轴显式指定，不依赖状态解析出的切出招式。
+    explicitVariant: true,
+    handover: true,
     outro: { node: 8, count: 3, attackMultiplier: 1.433 },
   },
   { id: '切出', input: 'swapOut', swap: 'out', hits: [] },
@@ -72,7 +74,6 @@ export const actions: Action[] = [
     id: '化刹',
     input: 'intro',
     swap: 'in',
-    concerto: 10,
     gain: { resource: '暗流', amount: 30 },
     node: 6,
     damageType: 'intro',
@@ -81,7 +82,6 @@ export const actions: Action[] = [
   ...standard,
   {
     id: '临渊死寂',
-    concerto: 20,
     input: 'liberation',
     cooldown: 'liberation',
     cost: { resource: 'resonance', amount: 125 },
@@ -131,7 +131,6 @@ export const actions: Action[] = [
   // 开发者采纳配队网的 40 点，作为模型确定值。
   {
     id: '破命',
-    concerto: 15,
     gain: { resource: '暗流', amount: 40 },
     input: 'resonanceSkill',
     cooldown: 'resonanceSkill',
@@ -150,7 +149,6 @@ export const actions: Action[] = [
   },
   {
     id: '行刃',
-    concerto: 15,
     input: 'resonanceSkill',
     cooldown: 'resonanceSkill',
     gain: { resource: '暗流', amount: 40 },

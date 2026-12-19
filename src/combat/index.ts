@@ -1,3 +1,5 @@
+import { sanhua } from './characters/1_0/散华/index.ts';
+import { rates as sanhuaRates } from './characters/1_0/散华/data.ts';
 import { rates as verinaRates } from './characters/1_0/维里奈/data.ts';
 import { rates as roverRates } from './characters/1_0/漂泊者-湮灭/rates.ts';
 import { settleDamage, type DamageSetup } from './engine/settlement.ts';
@@ -6,7 +8,16 @@ import { havocRover } from './characters/1_0/漂泊者-湮灭/index.ts';
 import { startBattle } from './engine/battle.ts';
 import type { BattleOptions, BattleEvent } from './engine/model.ts';
 
-export type { BattleOptions, BattleEvent, Input, Command, Blocked, Resource, Confidence } from './engine/model.ts';
+export type {
+  BattleOptions,
+  BattleEvent,
+  Input,
+  Command,
+  Blocked,
+  Resource,
+  ResourceKind,
+  Confidence,
+} from './engine/model.ts';
 
 export type { Estimate, UsedEstimate } from './engine/estimates.ts';
 export { calculateDirectDamage, type DirectDamageInput } from './engine/damage.ts';
@@ -14,6 +25,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: sanhua, rates: sanhuaRates, element: 'glacio' },
   { model: havocRover, rates: roverRates, element: 'havoc' },
   { model: verina, rates: verinaRates, element: 'spectro' },
 ] as const;
@@ -22,18 +34,22 @@ function lookup(character: number) {
   if (!entry) throw new RangeError('unknown_character');
   return entry;
 }
+// Sanhua can also land Havoc hits with her lead Echo. Resolve missing Echo resistance per hit.
+export function validResistances(character: number, enemy: Partial<DamageSetup['enemy']>) {
+  const { element } = lookup(character);
+  if (enemy[`${element}Resistance`] === undefined) return false;
+  if (element !== 'glacio' && enemy.glacioResistance !== undefined) return false;
+  if (element !== 'spectro' && enemy.spectroResistance !== undefined) return false;
+  return element !== 'spectro' || enemy.havocResistance === undefined;
+}
 export function settleCharacterDamage(
   character: number,
   events: readonly (readonly BattleEvent[])[],
   setup: DamageSetup,
 ) {
   const { rates, element } = lookup(character);
-  if (
-    (setup.enemy.havocResistance !== undefined) !== (element === 'havoc') ||
-    (setup.enemy.spectroResistance !== undefined) !== (element === 'spectro')
-  )
-    throw new RangeError('invalid_resistance');
-  return settleDamage(character, rates, events, setup);
+  if (!validResistances(character, setup.enemy)) throw new RangeError('invalid_resistance');
+  return settleDamage(character, rates, events, setup, element);
 }
 
 export function createBattle(options: BattleOptions) {
@@ -45,3 +61,4 @@ export { 沉日劫明 } from './sonatas/沉日劫明/index.ts';
 export { 奇幻变奏 } from './weapons/奇幻变奏/index.ts';
 export { 隐世回光 } from './sonatas/隐世回光/index.ts';
 export { 无归的谬误 } from './echoes/无归的谬误/index.ts';
+export { 无常凶鹭 } from './echoes/无常凶鹭/index.ts';

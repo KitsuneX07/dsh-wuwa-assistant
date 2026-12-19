@@ -1,7 +1,8 @@
 import type { Buff } from './support.ts';
-import type { Action, BattleEvent, Input, Modifier } from './model.ts';
+import type { Action, BattleEvent, Input, Modifier, Transfer } from './model.ts';
 
 interface EquipmentModel {
+  transfer?: Transfer;
   version: string;
   id: number;
   source: string;
@@ -25,7 +26,9 @@ export interface Equipment {
     EchoHit & {
       level: number;
       attribute?: 'maxHp';
-      hold?: { repeat: EchoHit; finish: EchoHit };
+      element?: 'havoc';
+      firstHitResonance?: number;
+      hold?: { repeat: EchoHit; finish: EchoHit; replace?: false } | { repeat: EchoHit; replace: true };
       buffs?: readonly Buff[];
       lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
       charges: number;
@@ -34,11 +37,8 @@ export interface Equipment {
       bonus?: number;
       seconds?: number;
     };
-  weapon?: (
-    | StackEffect
-    | (EquipmentModel & { trigger: readonly Input[]; resource: string; amount: number; seconds: number })
-  ) & { rank: number };
-  sonata?: (StackEffect | (EquipmentModel & { onHeal: Buff })) & { pieces: number };
+  weapon?: (StackEffect | EquipmentModel) & { rank: number };
+  sonata?: (StackEffect | (EquipmentModel & ({ onHeal: Buff } | { transfer: Transfer }))) & { pieces: number };
 }
 
 export function startEquipment(loadout: Equipment) {
@@ -58,7 +58,6 @@ export function startEquipment(loadout: Equipment) {
   }
   const effects: StackEffect[] = [];
   for (const item of [loadout.weapon, loadout.sonata]) if (item && 'stat' in item) effects.push(item);
-  const gain = loadout.weapon && 'resource' in loadout.weapon ? loadout.weapon : undefined;
   const onHeal = loadout.sonata && 'onHeal' in loadout.sonata ? loadout.sonata.onHeal : undefined;
   const stacks = new Map<string, number>();
   function cast(input: Input, events: BattleEvent[]) {
@@ -85,7 +84,6 @@ export function startEquipment(loadout: Equipment) {
   }
   return {
     cast,
-    gain,
     onHeal,
     modifiers,
     recharge,

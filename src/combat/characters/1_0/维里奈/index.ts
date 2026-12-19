@@ -7,7 +7,7 @@ const ground = ['一', '二', '三', '四', '五'].map(n => `普攻第${n}段`);
 const air = (enhanced: boolean, i: number) => `${enhanced ? '空中攻击·星星花绽放' : '空中攻击'}第${'一二三'[i]}段`;
 const third = [1503003002, 1503003002];
 const actions: Action[] = [
-  { id: '蔓延', input: 'intro', swap: 'in', gain, concerto: 10, node: 6, damageType: 'intro', hits: [1503401011] },
+  { id: '蔓延', input: 'intro', swap: 'in', gain, node: 6, damageType: 'intro', hits: [1503401011] },
   { id: '闪避', input: 'dodge', hits: [] },
   { id: '闪避反击', input: 'basicAttack', node: 1, damageType: 'basic', hits: [1503007002] },
   { id: '重击', input: 'heavyAttack', node: 1, damageType: 'heavy', hits: [1503608011], staminaCost: 30 },
@@ -19,7 +19,6 @@ const actions: Action[] = [
     hits: [1503608014, 1503608015],
     cost: gain,
     staminaCost: 30,
-    concerto: 12,
   },
   { id: '空中重击', input: 'heavyAttack', node: 1, damageType: 'heavy', hits: [1503103001], staminaCost: 30 },
   { id: '落地', input: 'land', hits: [] },
@@ -36,7 +35,7 @@ const actions: Action[] = [
   ),
   { id: '切入', input: 'swapIn', swap: 'in', node: 1, damageType: 'basic', hits: third },
   { id: '切出', input: 'swapOut', swap: 'out', hits: [] },
-  { id: '盛放', input: 'swapOut', swap: 'out', hits: [], cost: { resource: 'concerto', amount: 100 } },
+  { id: '盛放', input: 'swapOut', swap: 'out', hits: [], explicitVariant: true, handover: true },
   {
     id: '扩繁试验',
     input: 'resonanceSkill',
@@ -44,7 +43,6 @@ const actions: Action[] = [
     damageType: 'resonanceSkill',
     hits: [1503021002, 1503021002, 1503021002, 1503021003],
     gain,
-    concerto: 30,
     cooldown: 'resonanceSkill',
   },
   {
@@ -54,7 +52,6 @@ const actions: Action[] = [
     damageType: 'liberation',
     hits: [1503031101],
     cost: { resource: 'resonance', amount: 175 },
-    concerto: 20,
     cooldown: 'liberation',
   },
   { id: '起跳', input: 'jump', hits: [] },
@@ -68,7 +65,6 @@ const actions: Action[] = [
         hits: Array(i === 2 ? 3 : 1).fill(1503011101 + 1000 * i + (enhanced ? 10 : 0)),
         staminaCost: 5,
         cost: enhanced ? gain : undefined,
-        concerto: enhanced ? 12 : 0,
       }),
     ),
   ),
@@ -84,7 +80,7 @@ export const verina: CharacterModel = {
   dataVersion: '3.8',
   actions,
   hitEnergy,
-  resources: { 光合能量: 4, resonance: 175, concerto: 100 },
+  resources: { 光合能量: 4, resonance: 175 },
   passives: ['自然的献礼', '生命的恩惠'],
   deathProtection: { source: '生命的恩惠', ratio: 1.2, seconds: 10, cooldown: 600 },
   passiveCooldowns: ['生命的恩惠'],
@@ -135,7 +131,7 @@ export const verina: CharacterModel = {
     return follow;
   },
   adjustAction(action, { sequence }) {
-    if (sequence >= 2 && action.id === '扩繁试验') return { ...action, concerto: 40, gain: { ...gain, amount: 2 } };
+    if (sequence >= 2 && action.id === '扩繁试验') return { ...action, gain: { ...gain, amount: 2 } };
     return action;
   },
   check(action, { previous }) {
@@ -150,7 +146,7 @@ export const verina: CharacterModel = {
     const next = previous === '切入' ? 3 : (ground.indexOf(previous ?? '') + 1) % 5;
     return {
       swapIn: '切入',
-      swapOut: resources.concerto.value === 100 ? '盛放' : '切出',
+      swapOut: '切出',
       intro: '蔓延',
       land: '落地',
       basicAttack:

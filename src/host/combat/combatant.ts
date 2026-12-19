@@ -1,8 +1,8 @@
 import type { Character } from '../../shared/protocol.ts';
 import { leadEcho, leadEffect } from '../../shared/effects/index.ts';
 import {
+  无常凶鹭,
   无归的谬误,
-  奇幻变奏,
   隐世回光,
   千古洑流,
   梦魇无冠者,
@@ -21,33 +21,39 @@ const nodes = new Map([
 
 export function prepareCombatant(
   c: Character,
-  enemy: { enemyLevel: number; havocResistance?: number; spectroResistance?: number; echoSkillLevel?: number },
+  enemy: {
+    enemyLevel: number;
+    glacioResistance?: number;
+    havocResistance?: number;
+    spectroResistance?: number;
+    echoSkillLevel?: number;
+  },
   updatedAt?: number,
   issue?: string,
 ) {
   const panel = preparePanel(c);
   const lead = leadEffect(c.echoes.items);
-  const rank = c.weapon?.resonanceLevel;
-  if (c.weapon?.id === 21050024 && (!rank || rank > 5 || !Number.isInteger(rank))) panel.gaps.push('weapon_rank');
   const first = leadEcho(c.echoes.items);
+  const heron = first && (first.id === 6000052 || first.id === 60000525 || first.name === '无常凶鹭');
   const fallacy = first && (first.id === 6000060 || first.id === 60000605 || first.name === '无归的谬误');
   const equipment = {
+    // 奇幻变奏的条件效果只回协奏，已不建模，面板的 weapon_conditional 继续列为未计入项。
     weapon:
-      c.weapon?.id === 21050024 && rank && !panel.gaps.includes('weapon_rank')
-        ? 奇幻变奏(rank)
-        : c.weapon?.id === 21020015 &&
-            c.weapon.resonanceLevel !== undefined &&
-            !panel.gaps.includes('weapon_rank') &&
-            !panel.gaps.includes('weapon_base')
-          ? 千古洑流(c.weapon.resonanceLevel)
-          : undefined,
+      c.weapon?.id === 21020015 &&
+      c.weapon.resonanceLevel !== undefined &&
+      !panel.gaps.includes('weapon_rank') &&
+      !panel.gaps.includes('weapon_base')
+        ? 千古洑流(c.weapon.resonanceLevel)
+        : undefined,
     sonata: 隐世回光(panel.sets[7] ?? 0) ?? (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
     echo:
-      c.element.id === 5 && fallacy
-        ? 无归的谬误(enemy.echoSkillLevel ?? 5)
-        : c.element.id === 6 && lead?.id === 6000090
-          ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-          : undefined,
+      c.id === 1102 && heron
+        ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
+        : c.element.id === 5 && fallacy
+          ? 无归的谬误(enemy.echoSkillLevel ?? 5)
+          : c.element.id === 6 && lead?.id === 6000090
+            ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
+            : undefined,
   };
   const covered = new Set([
     equipment.weapon && 'weapon_conditional',
@@ -70,9 +76,11 @@ export function prepareCombatant(
     baseAttack: panel.baseAttack,
     critRate: percent('暴击'),
     critDamage: percent('暴击伤害'),
-    ...(c.id === 1503
-      ? { spectroBonus: percent('衍射伤害加成'), maxHp: stats.生命 }
-      : { havocBonus: percent('湮灭伤害加成') }),
+    ...(c.id === 1102
+      ? { glacioBonus: percent('冷凝伤害加成'), havocBonus: percent('湮灭伤害加成') }
+      : c.id === 1503
+        ? { spectroBonus: percent('衍射伤害加成'), maxHp: stats.生命 }
+        : { havocBonus: percent('湮灭伤害加成') }),
     skillLevels,
     typeBonus: {
       basic: percent('普攻伤害加成'),
@@ -83,14 +91,17 @@ export function prepareCombatant(
     enemy: {
       id: 'enemy',
       level: enemy.enemyLevel,
+      glacioResistance: enemy.glacioResistance,
       havocResistance: enemy.havocResistance,
       spectroResistance: enemy.spectroResistance,
     },
   };
-  const passives: ('自然的献礼' | '生命的恩惠' | '变格' | '拢音')[] = panel.full
-    ? c.id === 1503
-      ? ['自然的献礼', '生命的恩惠']
-      : ['变格', '拢音']
+  const passives: ('凝冰' | '瀑雪' | '自然的献礼' | '生命的恩惠' | '变格' | '拢音')[] = panel.full
+    ? c.id === 1102
+      ? ['凝冰', '瀑雪']
+      : c.id === 1503
+        ? ['自然的献礼', '生命的恩惠']
+        : ['变格', '拢音']
     : [];
   const healingStats =
     c.id === 1503

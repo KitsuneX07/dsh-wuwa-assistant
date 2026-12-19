@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { createBattle, type Input } from '../../../index.ts';
 
 const inputs = (...keys: Input[]) => keys.map(input => ({ type: 'input' as const, input }));
-test('08:04 普通切入接四五段，技能解放后两次强化空攻接普通第三段，满协奏盛放', () => {
+test('08:04 普通切入接四五段，技能解放后两次强化空攻接普通第三段，显式指定盛放', () => {
   const b = createBattle({ character: 1503, active: false, resources: { resonance: 175 } });
   const r = b.run(
     inputs(
@@ -44,10 +44,11 @@ test('08:04 普通切入接四五段，技能解放后两次强化空攻接普�
     [1, 2, 1, 0],
   );
   assert.equal(r.state.resources.resonance.value, 4.63);
-  assert.equal(r.state.resources.concerto.value, 100);
-  assert.equal(r.state.inputs.swapOut, '盛放');
-  assert.ok(b.input('swapOut').ok);
-  assert.equal(b.observe().resources.concerto.value, 0);
+  assert.equal(r.state.inputs.swapOut, '切出');
+  const outro = b.execute('盛放');
+  assert.ok(outro.ok);
+  assert.ok(b.observe().buffs.some(x => x.source === '盛放'));
+  assert.equal(b.observe().active, false);
 });
 
 test('变奏可接强化空攻，空中禁止技能，落地后二链扩繁试验与重击衔接', () => {
@@ -59,11 +60,9 @@ test('变奏可接强化空攻，空中禁止技能，落地后二链扩繁试�
   const ground = b.run([{ type: 'execute', action: '落地' }, ...inputs('resonanceSkill')]);
   assert.ok(ground.ok);
   assert.equal(ground.state.resources.光合能量.value, 2);
-  assert.equal(ground.state.resources.concerto.value, 66.53);
   const combo = b.run(inputs('heavyAttack', 'basicAttack'));
   assert.ok(combo.ok);
   assert.equal(combo.state.resources.光合能量.value, 0);
-  assert.equal(combo.state.resources.concerto.value, 99.72);
   assert.equal(combo.state.inputs.heavyAttack, '空中重击');
 });
 
@@ -100,10 +99,9 @@ test('盛放记录下位治疗、一链持续治疗和全队增益，显式到�
     character: 1503,
     sequence: 4,
     passives: ['自然的献礼'],
-    resources: { concerto: 100 },
     healingStats: { attack: 1000, baseAttack: 500, healingBonus: 0, skillLevels: {} },
   });
-  const r = b.run(inputs('swapOut'));
+  const r = b.run([{ type: 'execute', action: '盛放' }]);
   assert.ok(r.ok);
   assert.deepEqual(
     r.state.buffs.map(x => x.value),
@@ -166,7 +164,6 @@ test('光合四层封顶，三击只消耗一层，缺耐力拒绝时保留资�
   assert.ok(!r.ok);
   assert.equal(r.reason.type, 'insufficient_resource');
   assert.equal(r.state.resources.光合能量.value, 1);
-  assert.equal(r.state.resources.concerto.value, 90.93);
   assert.equal(r.events[4].filter(e => e.type === 'hit').length, 3);
   const swap = b.run(inputs('swapOut'));
   assert.ok(swap.ok);

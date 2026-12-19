@@ -253,22 +253,23 @@ test('wuwa_combat exposes chain effects, all resource changes, swaps and passive
     sequence: 6,
     passives: ['变格', '拢音'],
     hp: { current: 500, max: 1000 },
-    resources: { 暗流: 70, resonance: 125, concerto: 90 },
+    resources: { 暗流: 70, resonance: 125 },
     steps: [
       { type: 'input', input: 'intro' },
       { type: 'execute', action: '灭音' },
       ...Array.from({ length: 5 }, () => ({ type: 'input', input: 'basicAttack' })),
       { type: 'cooldownReady', group: '拢音' },
       { type: 'execute', action: '临渊死寂' },
-      { type: 'input', input: 'swapOut' },
+      { type: 'execute', action: '唤声' },
     ],
   };
   const result = await tool.execute(args);
   assert.ok(result.ok);
   assert.deepEqual(result, JSON.parse(tool.output.render(args, result)[0].text));
   assert.equal(result.trace[0].resources.暗流, 100);
-  assert.equal(result.trace[0].resources.concerto, 100);
   assert.equal(result.trace[0].resources.resonance, 125);
+  assert.equal('concerto' in result.state.resources, false);
+  await assert.rejects(tool.execute({ ...args, resources: { concerto: 90 } }));
   assert.equal(result.trace[1].modifiers?.length, 0);
   assert.deepEqual(
     result.trace[2].modifiers?.map(m => m.source),
@@ -277,7 +278,48 @@ test('wuwa_combat exposes chain effects, all resource changes, swaps and passive
   assert.ok(result.trace[6].effects.some(e => e.type === 'additionalDamage'));
   assert.equal(result.state.hp?.current, 550);
   assert.equal(result.state.active, false);
-  assert.equal(result.state.resources.concerto.value, 0);
   assert.equal(result.trace.at(-1)?.effects.filter(e => e.type === 'outroHit').length, 3);
   assert.deepEqual(result.assumptions, [{ step: 8, type: 'cooldownReady', group: '拢音' }]);
+});
+
+test('wuwa_combat rejects a step that tries to force a replaced variant', async () => {
+  const tool = combatTool(text);
+  await assert.rejects(
+    tool.execute({ character: 1604, steps: [{ type: 'execute', action: '强化普攻第五段', explicit: true }] }),
+    /参数/,
+  );
+  const result = await tool.execute({
+    character: 1604,
+    steps: [{ type: 'execute', action: '强化普攻第五段' }],
+  });
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.failure?.reason, { type: 'replaced', by: '普攻第一段' });
+});
+
+test('wuwa_combat casts a liberation at zero resonance and exposes a traceable energy ledger', async () => {
+  const tool = combatTool(text);
+  const result = await tool.execute({
+    character: 1604,
+    steps: [
+      { type: 'input', input: 'liberation' },
+      { type: 'input', input: 'basicAttack' },
+    ],
+  });
+  assert.ok(result.ok);
+  const cost = result.trace[0].ledger.find(entry => entry.kind === 'cost');
+  assert.equal(cost?.nominal, 125);
+  assert.equal(cost?.amount, 0);
+  assert.equal(cost?.source, 'cost:临渊死寂');
+  const hit = result.trace[1].ledger.find(entry => entry.kind === 'hit');
+  assert.equal(hit?.base, 0.6);
+  assert.equal(hit?.efficiency, 1);
+  assert.equal(hit?.source, 'hit:1604001001');
+  assert.equal(result.state.resources.resonance.value, 0.6);
+  const full = await tool.execute({
+    character: 1604,
+    resources: { resonance: 125 },
+    steps: [{ type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(full.ok);
+  assert.equal(full.trace[0].ledger.find(entry => entry.kind === 'hit')?.overflow, 0.6);
 });

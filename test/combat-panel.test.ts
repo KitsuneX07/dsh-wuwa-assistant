@@ -436,7 +436,7 @@ test('已保存维里奈用衍射抗性结算解放，治疗按施放时攻击�
   await assert.rejects(tool.execute({ ...verinaArgs, saved: compareArgs.saved }));
 });
 
-test('奇幻变奏精三一次施放回12协奏，独立冷却。隐世回光满血治疗也触发，当前治疗不追溯', async t => {
+test('奇幻变奏的条件效果不再建模，面板保留未计入项。隐世回光满血治疗也触发，当前治疗不追溯', async t => {
   const tool = comparisonFixture(t, []);
   const items = [0, 1, 2, 3, 4].map(slot => ({
     ...echo,
@@ -451,23 +451,16 @@ test('奇幻变奏精三一次施放回12协奏，独立冷却。隐世回光满
   const result = await tool.execute({
     ...verinaArgs,
     hp: { current: 1000, max: 1000 },
-    steps: [
-      skill,
-      ready,
-      skill,
-      ready,
-      { type: 'cooldownReady', group: '奇幻变奏' },
-      skill,
-      { type: 'input', input: 'liberation' },
-    ],
+    steps: [skill, ready, skill, ready, skill, { type: 'input', input: 'liberation' }],
   });
   assert.ok(result.ok && result.build && result.damage);
-  assert.deepEqual(
-    result.trace.slice(0, 3).map(t => t.resources.concerto),
-    [42, 72, 100],
+  assert.equal(
+    result.trace.some(step => 'concerto' in step.resources),
+    false,
   );
+  await assert.rejects(tool.execute({ ...verinaArgs, cooldowns: ['奇幻变奏'] }));
   const panel = result.build.panel;
-  assert.deepEqual(panel.excluded, ['echo_active']);
+  assert.deepEqual(panel.excluded, ['weapon_conditional', 'echo_active']);
   const heal = result.trace.at(-1)?.effects.find(e => e.type === 'healing');
   assert.equal(heal?.restored, 0);
   assert.ok(
@@ -499,11 +492,56 @@ test('无归的谬误按生命上限结算，短按后全队攻击提升，长�
     result.damage.hits[1].input.attribute,
     result.build.panel.stats.攻击 + result.build.panel.baseAttack * 0.1,
   );
-  assert.deepEqual(result.build.panel.excluded, []);
+  assert.deepEqual(result.build.panel.excluded, ['weapon_conditional']);
   const held = await tool.execute({ ...verinaArgs, steps: [{ ...cast, holdHits: 2 }] });
   assert.ok(held.ok);
   assert.deepEqual(
     held.damage?.hits.map(h => h.input.multiplier),
     [0.1585, 0.0158, 0.0158, 0.1982],
   );
+});
+
+test('已保存散华按冷凝结算，五链到期冰绽可追溯。无常凶鹭使用湮灭抗性，长按只计喷火', async t => {
+  const tool = comparisonFixture(t, []);
+  const items = [0, 1, 2, 3, 4].map(slot => ({
+    ...echo,
+    slot,
+    id: slot ? slot : 60000525,
+    name: slot ? '副声骸' : '无常凶鹭',
+    cost: [4, 3, 3, 1, 1][slot],
+    sonata: { id: 8, name: '轻云出月', pieces: 5 },
+  }));
+  localCharacter({
+    ...rover,
+    id: 1102,
+    name: '散华',
+    chainUnlocked: 6,
+    skillBreakList: allNodes,
+    element: { id: 1, name: '冷凝' },
+    echoes: { cost: 12, items },
+  });
+  const saved = { enemyLevel: 90, glacioResistance: 0.1, havocResistance: 0.3 };
+  const cast = { type: 'execute', action: '无常凶鹭' };
+  const steps = [{ type: 'input', input: 'resonanceSkill' }, { type: 'stateExpired', state: '冰棱' }, cast];
+  const r = await tool.execute({ character: 1102, saved, steps });
+  assert.ok(r.ok && r.build && r.damage);
+  assert.deepEqual(r.build.passives, ['凝冰', '瀑雪']);
+  assert.deepEqual(r.trace[1].damageIds, [1102020003]);
+  assert.deepEqual(
+    r.damage.hits.map(h => h.input.resistance),
+    [0.1, 0.1, 0.3],
+  );
+  assert.equal(r.damage.hits[2].input.multiplier, 3.1056);
+  assert.equal(r.state.resources.resonance.value, 31.85);
+  assert.deepEqual(r.build.panel.excluded, ['sonata:8:5']);
+  const held = await tool.execute({ character: 1102, saved, steps: [{ ...cast, holdHits: 2 }] });
+  assert.deepEqual(
+    held.damage?.hits.map(h => h.input.multiplier),
+    [0.5572, 0.5572],
+  );
+  assert.equal(held.state.resources.resonance.value, 11.74);
+  const missing = await tool.execute({ character: 1102, saved: { enemyLevel: 90, glacioResistance: 0.1 }, steps });
+  assert.equal(missing.damage?.totalExpected, null);
+  assert.equal(missing.damage?.unresolved[0].reason, 'missing_resistance');
+  await assert.rejects(tool.execute({ character: 1102, saved: compareArgs.saved }));
 });

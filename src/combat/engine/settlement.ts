@@ -14,14 +14,16 @@ export interface DamageSetup
   > {
   attack: number;
   baseAttack?: number;
+  glacioBonus?: number;
   havocBonus?: number;
   spectroBonus?: number;
   maxHp?: number;
   typeBonus?: Partial<Record<Hit['damageType'] | 'outro' | 'echo', number>>;
   skillLevels: Partial<Record<number, number>>;
-  enemy: { id: string; level: number; havocResistance?: number; spectroResistance?: number };
+  enemy: { id: string; level: number; glacioResistance?: number; havocResistance?: number; spectroResistance?: number };
 }
 
+type Element = 'glacio' | 'spectro' | 'havoc';
 type Hit = Extract<BattleEvent, { type: 'hit' }>;
 type DirectHit = Hit | Extract<BattleEvent, { type: 'outroHit' | 'echoHit' }>;
 type SettledHit = {
@@ -37,6 +39,7 @@ export function settleDamage(
   rates: Record<number, Record<number, readonly number[]>>,
   events: readonly (readonly BattleEvent[])[],
   setup: DamageSetup,
+  characterElement: Element,
 ) {
   const hits: SettledHit[] = [];
   const additional = [];
@@ -90,7 +93,13 @@ export function settleDamage(
         if (event.type === 'echoHit') skillLevel = event.skillLevel;
         multiplier = event.attackMultiplier;
       }
-      const input = prepareHit(event, multiplier, setup);
+      const element = event.type === 'echoHit' ? (event.element ?? characterElement) : characterElement;
+      const resistance = setup.enemy[`${element}Resistance`];
+      if (resistance === undefined) {
+        unresolved.push({ step: index + 1, event, reason: 'missing_resistance' });
+        continue;
+      }
+      const input = prepareHit(event, multiplier, setup, element, resistance);
       const damage = calculateDirectDamage(input);
       hits.push({ step: index + 1, event, skillLevel, input, damage });
       subtotalExpected += damage.expected;
@@ -99,15 +108,20 @@ export function settleDamage(
   return { hits, additional, subtotalExpected, unresolved, totalExpected: unresolved.length ? null : subtotalExpected };
 }
 
-function prepareHit(event: DirectHit, multiplier: number, setup: DamageSetup): DirectDamageInput {
+function prepareHit(
+  event: DirectHit,
+  multiplier: number,
+  setup: DamageSetup,
+  element: Element,
+  resistance: number,
+): DirectDamageInput {
   const type = event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
-  const spectro = setup.enemy.spectroResistance !== undefined;
-  let bonus = ((spectro ? setup.spectroBonus : setup.havocBonus) ?? 0) + (setup.typeBonus?.[type] ?? 0);
+  let bonus = (setup[`${element}Bonus`] ?? 0) + (setup.typeBonus?.[type] ?? 0);
   let attribute = event.type === 'echoHit' && event.attribute === 'maxHp' ? setup.maxHp : setup.attack;
   if (attribute === undefined) throw new RangeError('missing_max_hp');
   let critRate = setup.critRate;
-  let resistance = setup.enemy.spectroResistance ?? setup.enemy.havocResistance;
-  if (resistance === undefined) throw new RangeError('missing_resistance');
+  let critDamage = setup.critDamage;
+
   let amplification = setup.amplification;
   for (const modifier of event.modifiers) {
     switch (modifier.stat) {
@@ -119,20 +133,23 @@ function prepareHit(event: DirectHit, multiplier: number, setup: DamageSetup): D
         amplification = (amplification ?? 0) + modifier.value;
         break;
       case 'spectroBonus':
-        if (spectro) bonus += modifier.value;
+        if (element === 'spectro') bonus += modifier.value;
         break;
       case 'havocBonus':
-        if (!spectro) bonus += modifier.value;
+        if (element === 'havoc') bonus += modifier.value;
         break;
       case 'damageBonus':
       case 'resonanceSkillBonus':
         bonus += modifier.value;
         break;
+      case 'critDamage':
+        critDamage += modifier.value;
+        break;
       case 'critRate':
         critRate += modifier.value;
         break;
       case 'havocResistance':
-        if (!spectro) resistance += modifier.value;
+        if (element === 'havoc') resistance += modifier.value;
         break;
       default:
         throw new RangeError('unsupported_modifier');
@@ -144,7 +161,7 @@ function prepareHit(event: DirectHit, multiplier: number, setup: DamageSetup): D
     multiplier,
     bonus,
     critRate,
-    critDamage: setup.critDamage,
+    critDamage,
     amplification,
     defenseReduction: setup.defenseReduction,
     defenseIgnore: setup.defenseIgnore,

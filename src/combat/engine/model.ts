@@ -22,6 +22,7 @@ export interface BattleOptions {
   states?: readonly string[];
   cooldowns?: readonly string[];
   target?: string;
+  targetHpRatio?: number;
   /** Explicit stamina budget. Leave unset to exclude stamina checks. */
   stamina?: number;
   resources?: Record<string, number>;
@@ -33,6 +34,12 @@ export interface Resource {
   max: number;
   confidence: Confidence;
 }
+/**
+ * How a resource change came about.
+ * `hit` gains scale with energy regen, `fixed` gains do not, `gain` is a declared circuit gain,
+ * `cost` is a deduction and `state` is an expiry-driven change.
+ */
+export type ResourceKind = 'hit' | 'fixed' | 'gain' | 'cost' | 'state';
 export type Inputs = Record<Exclude<Input, 'land'>, string> & { land?: string };
 
 export interface Gain {
@@ -45,11 +52,13 @@ export type Blocked =
   | { type: 'off_field' | 'already_active' }
   | { type: 'airborne' | 'grounded' }
   | { type: 'cooldown'; group: string }
+  | { type: 'pending_state'; state: string }
   | { type: 'unknown_action' }
   | { type: 'replaced'; by: string }
   | { type: 'insufficient_resource'; resource: string; current: number; required: number };
 
 export interface State {
+  targetHpRatio?: number;
   sequence: number;
   active: boolean;
   previous?: string;
@@ -64,13 +73,17 @@ export interface ActionBase {
   id: string;
   input: Input;
   outro?: { node: number; count: number; attackMultiplier: number };
+  /** This exit performs the outro handover. The axis names it; nothing about the state decides it. */
+  handover?: boolean;
   swap?: 'in' | 'out';
   cooldown?: string;
   staminaCost?: number;
   cost?: { resource: string; amount: number };
+  explicitVariant?: boolean;
   selectionResource?: string;
   enter?: string;
-  concerto?: number;
+  seconds?: number;
+  consumeState?: string;
   gainOnHit?: Gain;
   gain?: Gain;
 }
@@ -94,6 +107,7 @@ export interface Modifier {
     | 'attackPercent'
     | 'resonanceSkillBonus'
     | 'havocBonus'
+    | 'critDamage'
     | 'critRate'
     | 'havocResistance';
   value: number;
@@ -105,18 +119,28 @@ export type HitEffect =
   | { type: 'additionalDamage'; source: string; ratio: number }
   | { type: 'energy'; source: string; amount: number; cooldown: string };
 
+export interface Transfer extends Modifier {
+  seconds: number;
+  damageType?: Action['damageType'];
+  untilSwap?: boolean;
+}
 export interface CharacterModel {
+  transfer?: Transfer;
   passives: readonly string[];
   passiveCooldowns: readonly string[];
   deathProtection?: { source: string; ratio: number; seconds: number; cooldown: number };
   lowHpHealing?: { sequence: number; threshold: number; bonus: number };
   onCast?(action: Action, state: State): Support;
+  expiringResources?: readonly string[];
+  onExpiry?(name: string, state: State): FollowUp[];
+  onComplete?(action: Action, state: State): FollowUp[];
   followUps?(action: Action | undefined, state: State): FollowUp[];
   afterHits?(action: Action, state: State): HitEffect[];
   id: number;
   version: string;
   dataVersion: string;
-  hitEnergy: Record<number, readonly [number, number]>;
+  /** Resonance energy in hundredths per damage ID. */
+  hitEnergy: Record<number, number>;
   modeledSequences: readonly number[];
   resources: Record<string, number>;
   actions: readonly Action[];
@@ -145,6 +169,7 @@ export type BattleEvent =
   | {
       type: 'echoHit';
       attribute?: 'maxHp';
+      element?: 'havoc';
       skillLevel: number;
       source: number;
       target: string;
@@ -172,8 +197,29 @@ export type BattleEvent =
   | { type: 'stamina'; before: number; after: number }
   | { type: 'cast'; action: string; estimatedResource?: string }
   | { type: 'cooldown'; group: string; active: boolean; seconds?: number; source?: string }
-  | { type: 'state'; state: string; active: boolean }
-  | { type: 'resource'; resource: string; before: Resource; after: Resource; confidence: Confidence; amount: number }
+  | { type: 'state'; state: string; active: boolean; seconds?: number }
+  | {
+      type: 'resource';
+      resource: string;
+      before: Resource;
+      after: Resource;
+      confidence: Confidence;
+      /** Credit before the cap for gains, actual deduction for costs. */
+      amount: number;
+      kind: ResourceKind;
+      /** `hit:<damageId>`, `echo:<name>`, `fixed:<name>`, `gain:<action>:<trigger>`, `cost:<action>` or `state:<name>`. */
+      source: string;
+      /** Raw amount credited to this gauge before efficiency. */
+      base?: number;
+      /** Multiplier applied to `base`. Only `hit` gains carry one. */
+      efficiency?: number;
+      /** Declared cost of the action, whatever the gauge could pay. */
+      nominal?: number;
+      /** Credit discarded by the cap. */
+      overflow?: number;
+      /** Character whose hit produced a shared gain. */
+      origin?: number;
+    }
   | {
       type: 'hit';
       source: number;

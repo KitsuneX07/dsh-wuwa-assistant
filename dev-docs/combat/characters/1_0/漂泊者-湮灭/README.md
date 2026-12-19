@@ -27,11 +27,11 @@ const replay = createBattle(saved.initial).run(saved.steps);
 - `basicAttack` 每次推进一段普攻。常态重击后接第四段，强化重击后接鸣刃，再接强化第三段。`jump` 后短按下落，`dodgeSuccess` 声明成功闪避后短按闪反。普通 `dodge` 打断连段，已记录的命中保留。提供 `stamina` 时普通和强化重击消耗 25 点，下落消耗 30 点，省略时不检查耐力。
 - 行刃与破命共用 `resonanceSkill` 冷却。解放和拢音分别使用 `liberation` 和 `拢音`。用 `cooldownReady` 声明指定冷却完成。模型不按动作数消耗暗流。`stateExpired` 声明暗涌到期时清空暗流、结束强化连段，保留冷却。两种声明和成功闪避计入 `assumptions`。
 
-## 共鸣、协奏与切换
+## 共鸣与切换
 
-[逐击能量表](../../../../../src/combat/characters/1_0/漂泊者-湮灭/energy.ts)取自 [Nanoka 3.8](https://static.nanoka.cc/ww/3.8/zh/character/1604.json) 的 `damage`，按伤害 ID 查 `energy` 和 `element_power`，分别除以 100 得到基础共鸣与协奏。例如常态普攻第一段回复 0.60 共鸣和 0.74 协奏，与[独立技能表](https://wiki.bittopup.com/de/wuthering/characters/1604)一致。重复的伤害 ID 逐击累计。固定协奏按施放计一次，行刃和破命各 15，化刹 10，临渊死寂 20。
+[逐击能量表](../../../../../src/combat/characters/1_0/漂泊者-湮灭/energy.ts)取自 [Nanoka 3.8](https://static.nanoka.cc/ww/3.8/zh/character/1604.json) 的 `damage`，按伤害 ID 查 `energy`，除以 100 得到基础共鸣。例如常态普攻第一段回复 0.60 共鸣，与[独立技能表](https://wiki.bittopup.com/de/wuthering/characters/1604)一致。重复的伤害 ID 逐击累计。模拟器不计算协奏。
 
-- 共鸣上限 125，临渊死寂消耗 125，不强制退出暗涌。协奏上限 100，满协奏 `swapOut` 自动施放唤声并消耗 100，未满则普通切出。切出保留暗流、暗涌和冷却。配队网说明暗涌在后台继续消耗暗流，无时钟模型由调用方在后台声明暗涌到期。
+- 共鸣上限 125，临渊死寂标称消耗 125，不检查是否足够，也不强制退出暗涌。实际扣减与标称值记在资源事件的 `amount` 与 `nominal` 上。`swapOut` 恒为普通切出并保留暗流、暗涌和冷却；延奏用 `{"type":"execute","action":"唤声"}` 显式指定。配队网说明暗涌在后台继续消耗暗流，无时钟模型由调用方在后台声明暗涌到期。
 - 唤声节点 8 文本写明每 2 秒一次、持续 6 秒。开发者确认切出时一次生成三条独立的 `outroHit`，各取攻击力的 143.3%，即 `attackMultiplier: 1.433`。每条标明 `rateSource: "description"` 和节点 8。该节点没有独立伤害 ID。三条记录使用切出时的修正，不推算后续增益覆盖。
 - 后台可用 `swapIn` 普通切入，或用 `intro` 施放化刹入场。后者假定队友已满足变奏条件。前台不能重复入场，后台不能主动攻击。
 

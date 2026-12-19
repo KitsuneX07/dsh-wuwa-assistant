@@ -79,10 +79,10 @@ test('唤声使用三次文本倍率，五链只取当段五次结算之和的�
     target: 'boss',
     sequence: 5,
     states: ['暗涌'],
-    resources: { 暗流: 100, concerto: 100 },
+    resources: { 暗流: 100 },
   }).run([
     ...Array.from({ length: 5 }, () => ({ type: 'input', input: 'basicAttack' }) as const),
-    { type: 'input', input: 'swapOut' },
+    { type: 'execute', action: '唤声' },
   ]);
   assert.ok(result.ok);
   const report = settleHavocRoverDamage(result.events, { ...setup, typeBonus: { basic: 0.5 } });
