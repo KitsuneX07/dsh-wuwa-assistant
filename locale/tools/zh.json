@@ -1,5 +1,9 @@
 {
-  "combat": "模拟漂泊者·湮灭（1604）单人全命中的动作、资源、固有技能和共鸣链。省略 steps 可查状态与估测目录。只验证动作顺序，不计算伤害或耗时。",
+  "combat": "模拟漂泊者·湮灭（1604）的单人动作和资源。提供 saved 时使用已保存的暗主练度结算直伤。省略 steps 查初始状态和估测目录。不计算耗时。",
+  "combatSaved": "从当前所选账号读取已保存练度，不能同时指定 sequence 或 passives。enemyLevel 为敌人等级，havocResistance 为湮灭抗性，10% 填 0.1。",
+  "combatMissing": "当前所选账号缺少漂泊者·湮灭（1604）详情。请切换到湮灭形态并更新保存数据。",
+  "combatGaps": "练度信息不足，无法结算。缺失项为 ",
+  "combatSavedScope": "按已保存的常驻面板、基础回能和全命中结算。build.panel.comparison 为重建值减库街区显示值，百分比用百分点。excluded 列出未计入的装备效果。请说明未计入项及差异。失败时只结算成功步骤，totalExpected 为空表示有未结算的命中。",
   "combatSteps": "最多 64 步。input 按当前状态选招，execute 指定中文招式。jump 后短按下落，dodgeSuccess 后短按闪反。后台用 intro 变奏或 swapIn 普通入场，swapOut 满协奏自动延奏。cooldownReady 和 stateExpired 声明自然到期。每次从所给起点独立运行。",
   "combatBasis": {
     "similar_basic": "常态空中攻击参考普攻第一段，估测回复 5 点。",
@@ -12,7 +16,7 @@
   "characters": "只读查询当前库街区游戏角色已保存的共鸣者、原始面板和声骸评分。不能联网更新。需要更新时请提醒用户在插件界面操作，频繁更新可能触发库街区风控。",
   "operation": "list 返回持有列表和练度摘要，detail 返回指定共鸣者详情。时间为 ISO 8601，slot 从 1 开始。",
   "targets": "detail 必填，共鸣者中文全名或数字 ID 数组，最多 8 名。",
-  "include": "仅 detail 可用，省略返回全部分组。skills 分组的 skillBreakList 是已解锁的技能树节点位置码，空数组表示未解锁任何节点，字段缺失表示未知。",
+  "include": "仅 detail 可用。显式选择 panel 核对常驻面板、词条来源和差值，比例使用百分点，gaps 非空表示不完整。省略 include 返回除 panel 外的常规分组。skills 的 skillBreakList 为空数组表示未解锁任何节点，缺失表示未知。",
   "login": "请先在鸣潮助手中登录库街区。",
   "role": "请先在鸣潮助手中选择绑定的游戏角色。",
   "update": "请在鸣潮助手的共鸣者页面手动更新所需数据。频繁更新可能触发库街区风控，请避免短时间内重复更新。",

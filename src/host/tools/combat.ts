@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { createBattle, type Estimate } from '../../combat/index.ts';
+import { selectedRoster } from './characters.ts';
+import type { Credentials } from '../grant.ts';
+import { prepareHavocRover } from '../combat/rover.ts';
+import { createBattle, settleHavocRoverDamage, type Estimate } from '../../combat/index.ts';
 import { output, type Text } from './common.ts';
 
 const name = z.string().min(1).max(64);
@@ -24,9 +27,13 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('stateExpired'), state: name }),
 ]);
 
-export function combatTool(text: Text) {
+export function combatTool(text: Text, credentials?: Credentials) {
   const args = z.strictObject({
     character: z.literal(1604),
+    saved: z
+      .strictObject({ enemyLevel: z.int().positive(), havocResistance: z.number() })
+      .optional()
+      .describe(text.combatSaved),
     active: z.boolean().optional(),
     passives: z
       .array(z.enum(['变格', '拢音']))
@@ -62,6 +69,8 @@ export function combatTool(text: Text) {
         ok: { type: 'boolean' },
         state: object,
         trace: list,
+        build: object,
+        damage: object,
         estimates: list,
         catalog: list,
         assumptions: list,
@@ -71,10 +80,21 @@ export function combatTool(text: Text) {
       },
       ['ok', 'state', 'trace', 'estimates', 'assumptions', 'modelVersion', 'dataVersion'],
     ),
-    async execute(raw: unknown) {
+    async execute(raw: unknown, exec?: { signal: AbortSignal }) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
-      const { steps = [], ...options } = parsed.data;
+      const { steps = [], saved, ...options } = parsed.data;
+      let prepared: ReturnType<typeof prepareHavocRover> | undefined;
+      if (saved) {
+        if (options.sequence !== undefined || options.passives !== undefined) throw new Error(text.invalid);
+        const { snapshot } = await selectedRoster(credentials, text, exec?.signal ?? new AbortController().signal);
+        const row = snapshot?.rows.find(row => row.id === options.character);
+        if (row?.character?.id !== 1604 || row.character.element.id !== 6) throw new Error(text.combatMissing);
+        prepared = prepareHavocRover(row.character, saved, row.updatedAt, row.issue);
+        if (prepared.panel.gaps.length) throw new Error(text.combatGaps + prepared.panel.gaps.join(', '));
+        options.sequence = prepared.sequence;
+        options.passives = prepared.passives;
+      }
       let battle: ReturnType<typeof createBattle>;
       try {
         battle = createBattle(options);
@@ -84,7 +104,8 @@ export function combatTool(text: Text) {
       }
       const result = battle.run(steps);
       const { modelVersion, dataVersion, assumptions } = battle.record();
-      const notices = [text.combatScope];
+      const notices = [prepared ? text.combatSavedScope : text.combatScope];
+      if (prepared?.issue) notices.push(text.update);
       if (result.estimates.length) notices.push(text.combatEstimates);
       const trace = result.events.flatMap((events, index) => {
         const cast = events.find(event => event.type === 'cast');
@@ -111,6 +132,7 @@ export function combatTool(text: Text) {
       });
       return {
         ok: result.ok,
+        ...(prepared ? { build: prepared, damage: settleHavocRoverDamage(result.events, prepared.setup) } : {}),
         modelVersion,
         dataVersion,
         state: result.state,

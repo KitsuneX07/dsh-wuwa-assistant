@@ -24,5 +24,5 @@ export function apply(ctx: ToolContext) {
   const text = toolText();
   ctx.effect(() => ctx.tools.register(characterTool(ctx.credentials, text)));
   ctx.effect(() => ctx.tools.register(scoreTool(text)));
-  ctx.effect(() => ctx.tools.register(combatTool(text)));
+  ctx.effect(() => ctx.tools.register(combatTool(text, ctx.credentials)));
 }

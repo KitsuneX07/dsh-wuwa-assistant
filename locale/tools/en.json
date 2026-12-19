@@ -1,5 +1,9 @@
 {
-  "combat": "Simulate Rover Havoc (1604) solo actions, energy, inherent skills and resonance chains with all hits landing. Omit steps to inspect the initial state and estimate catalog. No damage or timing calculation.",
+  "combat": "Simulate solo actions and resources for Rover Havoc (1604). Supply saved to calculate direct damage from your saved build. Omit steps to inspect the initial state and estimates. No timing simulation.",
+  "combatSaved": "Use the selected account’s saved build. Omit sequence and passives. Set enemyLevel and enter havocResistance as a ratio (0.1 for 10%).",
+  "combatMissing": "No saved Rover Havoc (1604) details for the selected account. Switch to Havoc and refresh the saved roster.",
+  "combatGaps": "Cannot calculate damage. Missing build information — ",
+  "combatSavedScope": "Uses the saved static build, base energy and full hits. build.panel.comparison gives reconstructed minus displayed stats in points or percentage points. Report differences and omitted effects in excluded. Only successful steps count. A null totalExpected indicates unresolved hits.",
   "combatSteps": "Up to 64 steps. input resolves the current move. execute requests a Chinese action ID. Use basicAttack after jump or dodgeSuccess to plunge or counter. From off field use intro or swapIn. Full concerto triggers outro on swapOut. Declare expiry via cooldownReady and stateExpired. Each call starts from the supplied initial state.",
   "combatBasis": {
     "similar_basic": "The plunge uses the estimated 5 points from the first basic attack.",
@@ -12,7 +16,7 @@
   "characters": "Read saved resonators, raw stats and Echo scores for the selected KuroBBS game role. No online updates. If needed, tell the user to update in the plugin and warn that frequent updates can trigger KuroBBS risk controls.",
   "operation": "list returns roster summaries. detail returns selected builds. Times use ISO 8601 and slots start at 1.",
   "targets": "Required for detail. Up to 8 full Chinese names or numeric resonator IDs.",
-  "include": "For detail only. Omit for all groups. In the skills group, skillBreakList lists unlocked skill tree positions. An empty array means none are unlocked. A missing field means unknown.",
+  "include": "For detail only. Request panel explicitly for reconstructed static stats, sources and differences in points or percentage points. Gaps indicate incomplete data. Omit include for all standard groups except panel. In skills, an empty skillBreakList means no unlocked nodes. An absent list means unknown.",
   "login": "Sign in to KuroBBS in the WuWa assistant first.",
   "role": "Select a bound game role in the WuWa assistant first.",
   "update": "Manually update the required data on the assistant's Resonators page. Frequent updates may trigger KuroBBS risk controls. Avoid repeated updates in a short period.",

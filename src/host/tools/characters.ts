@@ -1,3 +1,4 @@
+import { preparePanel } from '../combat/panel.ts';
 import type { Character, Role } from '../../shared/protocol.ts';
 import { createGrantStore } from '../grant.ts';
 import type { Credentials } from '../grant.ts';
@@ -8,7 +9,8 @@ import { fields, isTarget, output, target } from './common.ts';
 import type { Text } from './common.ts';
 import { scoreBatch } from './score.ts';
 
-const groups = ['basic', 'attributes', 'weapon', 'skills', 'chains', 'echoes', 'scoring'];
+const defaults = ['basic', 'attributes', 'weapon', 'skills', 'chains', 'echoes', 'scoring'];
+const groups = [...defaults, 'panel'];
 
 const omitAssets = (key: string, value: unknown) => (key.endsWith('Url') ? undefined : value);
 
@@ -69,6 +71,7 @@ function project(row: SavedRow, include: string[] | undefined, text: Text) {
     ...status,
     ...(include.includes('basic') && { basic }),
     ...(include.includes('attributes') && { attributes: c.attributes }),
+    ...(include.includes('panel') && { panel: preparePanel(c) }),
     ...(include.includes('weapon') && { weapon: weapon ?? null }),
     ...(include.includes('skills') && { skills: c.skills }),
     ...(include.includes('skills') && c.skillBreakList && { skillBreakList: c.skillBreakList }),
@@ -83,8 +86,29 @@ function project(row: SavedRow, include: string[] | undefined, text: Text) {
   };
 }
 
+export async function selectedRoster(credentials: Credentials | undefined, text: Text, signal: AbortSignal) {
+  const state = readState(omitAssets);
+  let role: Role | undefined;
+  let snapshot: Snapshot | undefined;
+  if (state.local) {
+    if (!state.imported || state.imported.disconnected) throw new Error(text.login);
+    ({ role, snapshot } = localSnapshot(state.imported));
+  } else {
+    if (!credentials) throw new Error(text.login);
+    const grant = await createGrantStore(credentials)(signal).read();
+    if (!grant || readState().local) throw new Error(text.login);
+    role = grant.roles?.find(item => item.id === grant.selected);
+    if (!role) throw new Error(text.role);
+    try {
+      snapshot = readSnapshot(grant, role, omitAssets);
+    } catch {
+      throw new Error(text.cache);
+    }
+  }
+  return { role, snapshot };
+}
+
 export function characterTool(credentials: Credentials, text: Text) {
-  const access = createGrantStore(credentials);
   const properties = {
     operation: { type: 'string', enum: ['list', 'detail'], description: text.operation },
     characters: { type: 'array', items: target, minItems: 1, maxItems: 8, description: text.targets },
@@ -120,23 +144,7 @@ export function characterTool(credentials: Credentials, text: Text) {
       ) {
         throw new Error(text.invalid);
       }
-      const state = readState(omitAssets);
-      let role: Role | undefined;
-      let snapshot: Snapshot | undefined;
-      if (state.local) {
-        if (!state.imported || state.imported.disconnected) throw new Error(text.login);
-        ({ role, snapshot } = localSnapshot(state.imported));
-      } else {
-        const grant = await access(signal).read();
-        if (!grant || readState().local) throw new Error(text.login);
-        role = grant.roles?.find(item => item.id === grant.selected);
-        if (!role) throw new Error(text.role);
-        try {
-          snapshot = readSnapshot(grant, role, omitAssets);
-        } catch {
-          throw new Error(text.cache);
-        }
-      }
+      const { role, snapshot } = await selectedRoster(credentials, text, signal);
       const roster = snapshot?.rows ?? [];
       const missing: (number | string)[] = [];
       const rows = Array.isArray(characters)
@@ -151,7 +159,7 @@ export function characterTool(credentials: Credentials, text: Text) {
       const notices = [];
       if (missing.length && snapshot) notices.push(text.missing);
       if (!snapshot || missing.length || rows.some(row => !row.character || row.issue)) notices.push(text.update);
-      const selection = operation === 'detail' ? ((include as string[] | undefined) ?? groups) : undefined;
+      const selection = operation === 'detail' ? ((include as string[] | undefined) ?? defaults) : undefined;
       return {
         operation,
         roleName: role.roleName,
