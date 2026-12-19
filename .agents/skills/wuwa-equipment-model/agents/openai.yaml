@@ -1,0 +1,4 @@
+interface:
+  display_name: "鸣潮装备适配"
+  short_description: "复用战斗机制，适配武器、首位声骸与套装并验证逐击收益"
+  default_prompt: "使用 $wuwa-equipment-model 检查已有规则，适配指定装备并验证触发时序。"
