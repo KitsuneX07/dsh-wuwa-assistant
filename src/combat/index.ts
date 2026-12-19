@@ -13,6 +13,8 @@ import { verina } from './characters/1_0/维里奈/index.ts';
 import { havocRover } from './characters/1_0/漂泊者-湮灭/index.ts';
 import { startBattle } from './engine/battle.ts';
 import type { BattleOptions, BattleEvent } from './engine/model.ts';
+export { TARGET_CONDITIONS } from './engine/model.ts';
+export { equipmentNeedsHp } from './engine/equipment.ts';
 
 export type {
   BattleOptions,
@@ -83,6 +85,15 @@ export function createBattle(options: BattleOptions) {
   return startBattle(lookup(options.character).model, withBuild(options, defaultBuild(options)));
 }
 export { 千古洑流 } from './weapons/迅刀/千古洑流/index.ts';
+export { 源能机锋 } from './weapons/长刃/源能机锋/index.ts';
+export { 浩境粼光 } from './weapons/长刃/浩境粼光/index.ts';
+export { 镭射切变 } from './weapons/迅刀/镭射切变/index.ts';
+export { 相位涟漪 } from './weapons/佩枪/相位涟漪/index.ts';
+export { 停驻之烟 } from './weapons/佩枪/停驻之烟/index.ts';
+export { 擎渊怒涛 } from './weapons/臂铠/擎渊怒涛/index.ts';
+export { 脉冲协臂 } from './weapons/臂铠/脉冲协臂/index.ts';
+export { 玻色星仪 } from './weapons/音感仪/玻色星仪/index.ts';
+export { 漪澜浮录 } from './weapons/音感仪/漪澜浮录/index.ts';
 export { 梦魇无冠者 } from './echoes/梦魇·无冠者/index.ts';
 export { 沉日劫明 } from './sonatas/沉日劫明/index.ts';
 export { 奇幻变奏 } from './weapons/音感仪/奇幻变奏/index.ts';

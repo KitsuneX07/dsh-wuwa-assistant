@@ -1,21 +1,22 @@
 import { startSupport, type FollowUp } from './support.ts';
 import { startEquipment } from './equipment.ts';
 import { createEstimates } from './estimates.ts';
-import type {
-  CastCommand,
-  Assumption,
-  Command,
-  Action,
-  Blocked,
-  BattleEvent,
-  BattleOptions,
-  CharacterModel,
-  HitEffect,
-  Gain,
-  Input,
-  Inputs,
-  Resource,
-  ResourceKind,
+import {
+  isTargetCondition,
+  type CastCommand,
+  type Assumption,
+  type Command,
+  type Action,
+  type Blocked,
+  type BattleEvent,
+  type BattleOptions,
+  type CharacterModel,
+  type HitEffect,
+  type Gain,
+  type Input,
+  type Inputs,
+  type Resource,
+  type ResourceKind,
 } from './model.ts';
 
 export interface TeamHooks {
@@ -31,7 +32,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   if (hp && (!Number.isFinite(hp.current) || !Number.isFinite(hp.max) || hp.current <= 0 || hp.current > hp.max))
     throw new RangeError('invalid_hp');
   const initial = structuredClone(options);
-  const gear = startEquipment(initial.equipment ?? {}, () => state.active);
+  const gear = startEquipment(initial.equipment ?? {}, {
+    isActive: () => state.active,
+    hpRatio: () => (hp ? hp.current / hp.max : undefined),
+    hasHp: () => hp !== undefined,
+    fixed: (amount, source, events) => fixed(amount, events, `fixed:${source}`),
+    heal: (ratio, source, events) =>
+      support.apply({ heals: [{ source, target: 'active', maxHpRatio: ratio }] }, events),
+  });
   const echo = initial.equipment?.echo;
   function echoBlocked(): Blocked | null {
     if (!state.active) return { type: 'off_field' };
@@ -79,19 +87,26 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   const guaranteed = Object.fromEntries(Object.entries(resources).map(([name, gauge]) => [name, gauge.value]));
   const passives = new Set(options.passives);
   for (const name of passives) if (!model.passives.includes(name)) throw new RangeError('unknown_passive');
-  const cooldowns = new Set(options.cooldowns);
-  for (const group of cooldowns) {
+  const cooldowns = new Set<string>();
+  for (const group of options.cooldowns ?? []) {
+    const equipmentCooldown = gear.knowsCooldownGroup(group);
     if (
+      !equipmentCooldown &&
       !(passives.has(group) && model.passiveCooldowns.includes(group)) &&
       !model.actions.some(action => action.cooldown === group) &&
       !model.cooldownGroups?.includes(group)
     )
       throw new RangeError('unknown_cooldown');
+    if (equipmentCooldown) gear.startCooldown(group);
+    else cooldowns.add(group);
   }
   const target = options.target ?? 'enemy';
 
+  const targetStates = options.targetStates ?? [];
+  if (!Array.isArray(targetStates) || targetStates.some(name => typeof name !== 'string' || !isTargetCondition(name)))
+    throw new RangeError('invalid_target_state');
   const states = new Set(options.states);
-  const debuffs = new Set<string>();
+  const debuffs = new Set<string>(targetStates);
   const { targetHpRatio } = options;
   if (targetHpRatio !== undefined && (!Number.isFinite(targetHpRatio) || targetHpRatio < 0 || targetHpRatio > 1))
     throw new RangeError('invalid_target_hp');
@@ -106,7 +121,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     sequence,
     previous: undefined as string | undefined,
   };
-  const support = startSupport(state, hp, initial.healingStats, model.lowHpHealing, gear.onHeal);
+  const support = startSupport(state, hp, initial.healingStats, model.lowHpHealing, gear.onHeal, () =>
+    gear.modifiers(),
+  );
   if (!model.validInitialState(state)) throw new RangeError('invalid_state');
   function check(action: Action, inputs: Inputs): Blocked | null {
     if (action.swap === 'in' && state.active) return { type: 'already_active' };
@@ -167,7 +184,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         level => !model.modeledSequences.includes(level),
       ),
       resources: structuredClone(resources),
-      cooldowns: [...cooldowns],
+      cooldowns: [...new Set([...cooldowns, ...gear.cooldowns])],
       inputs,
       estimatedInputs,
       actions,
@@ -324,7 +341,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           ...gear.modifiers(damageType, follow.coordinated),
         ],
       });
-      gear.hit(damageType, events);
+      gear.hit(damageType, events, debuffs);
       gain(source, 'hit', follow.gain, events);
       gain(source, 'hit', follow.extraGain, events);
       if (follow.cost) spend(follow.cost.resource, follow.cost.amount, source, events);
@@ -369,15 +386,19 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
   }
 
+  function holdBlocked(id: string | undefined, hold: number | undefined): Blocked | null {
+    if (hold === undefined) return null;
+    if (echo?.hold && id === echo.source && Number.isInteger(hold) && hold >= (echo.hold.replace ? 1 : 0) && hold <= 64)
+      return null;
+    return { type: 'unknown_action' };
+  }
+
   function cast(command: CastCommand) {
+    const hold = command.type === 'execute' ? command.holdHits : undefined;
     const inputs = model.resolve(state);
     const id = command.type === 'input' ? inputs[command.input] : command.action;
-    const hold = command.type === 'execute' ? command.holdHits : undefined;
-    if (
-      hold !== undefined &&
-      (!echo?.hold || id !== echo.source || !Number.isInteger(hold) || hold < (echo.hold.replace ? 1 : 0) || hold > 64)
-    )
-      return { ok: false as const, reason: { type: 'unknown_action' } as const };
+    const holdReason = holdBlocked(id, hold);
+    if (holdReason) return { ok: false as const, reason: holdReason };
     if (echo && id === echo.source) {
       const reason = echoBlocked();
       if (reason) return { ok: false as const, reason };
@@ -402,11 +423,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           action: id,
           damageId: hit.damageId,
           attackMultiplier: hit.multiplier,
-          modifiers: [
-            ...(model.modifiers?.({}, state) ?? []),
-            ...support.modifiers(),
-            ...gear.modifiers('echo'),
-          ].filter(m => echo.attribute !== 'maxHp' || m.stat !== 'attackPercent'),
+          modifiers: [...(model.modifiers?.({}, state) ?? []), ...support.modifiers(), ...gear.modifiers('echo')],
         });
         shareEnergy(hit.energy, events, `echo:${echo.source}`);
         if (!i) {
@@ -415,6 +432,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           support.apply({ buffs: echo.buffs }, events);
           followUps(events, model.followUps?.(undefined, state), command.coordinatedCrit);
         }
+        gear.hit('echo', events, debuffs);
       }
       state.previous = undefined;
       steps.push({ ...command });
@@ -423,6 +441,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     const base = model.actions.find(action => action.id === id);
     const action = base && (model.adjustAction?.(base, state) ?? base);
     if (!action) return { ok: false as const, reason: { type: 'unknown_action' } as const };
+    const counter = action.counter === true || (state.previous === 'dodgeSuccess' && action.input === 'basicAttack');
     const reason = check(action, inputs);
     const estimatedResource = estimatedSelection(action, reason);
     const dependency = estimatedResource ? { estimatedResource } : {};
@@ -431,10 +450,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (action.swap === 'out')
       for (const name of model.clearDebuffsOnExit ?? [])
         if (debuffs.delete(name)) events.push({ type: 'state', state: name, active: false });
-    gear.cast(action.input, events);
+    gear.cast(action.input, events, { counter });
     if (action.swap) {
       state.active = action.swap === 'in';
       events.push({ type: 'swap', active: state.active });
+      if (action.swap === 'out') gear.exit(events);
     }
     if (action.staminaCost && stamina !== undefined) {
       const before = stamina;
@@ -470,7 +490,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
     if (action.outro) {
       const { node, count, attackMultiplier } = action.outro;
-      for (let i = 0; i < count; i++)
+      for (let i = 0; i < count; i++) {
         events.push({
           type: 'outroHit',
           source: model.id,
@@ -486,6 +506,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
             ...gear.modifiers(action.damageType),
           ],
         });
+        gear.hit('outro', events, debuffs);
+      }
     }
     if (action.damageType)
       for (const [index, damageId] of action.hits.entries()) {
@@ -501,12 +523,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
             ...(model.modifiers?.(action, state) ?? []),
             ...(action.modifiers ?? []),
             ...support.modifiers(action.damageType),
-            ...gear.modifiers(action.damageType),
+            ...gear.modifiers(action.damageType, false, { counter }),
           ],
         });
         recoverHit(damageId, events);
         gain(action.id, 'hit', action.gainPerHit, events);
-        gear.hit(action.damageType, events);
+        gear.hit(action.damageType, events, debuffs);
         support.apply(model.onHit?.(action, state, index) ?? {}, events);
         if (index === 0) {
           applyHitEffects(model.onFirstHit?.(action, state) ?? [], action, events);
@@ -557,14 +579,54 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         { type: 'shield', source, seconds, ratio, amount: attack === undefined ? undefined : attack * ratio },
         { type: 'cooldown', group: source, active: true, seconds: cooldown },
       );
+    } else if (change.type === 'tuneBreak') {
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      events.push({ type: 'tuneBreak', source: model.id });
+      gear.teamTuneBreak(events);
     } else if (change.type === 'dodgeSuccess') {
       if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
       state.previous = 'dodgeSuccess';
       events.push({ type: 'dodgeSuccess' });
+    } else if (change.type === 'sprint') {
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (!gear.knowsSprint()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      events.push({ type: 'sprint' });
+      gear.sprint(events);
+    } else if (change.type === 'damageTaken') {
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (!gear.knowsDamageTaken()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      events.push({ type: 'damageTaken' });
+      gear.damageTaken(events);
+    } else if (change.type === 'defeat') {
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (!gear.knowsDefeat()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      events.push({ type: 'defeat' });
+      gear.defeat(events);
+    } else if (change.type === 'periodicTick') {
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (!gear.knowsPeriodic()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      events.push({ type: 'periodicTick' });
+      gear.tick(events);
+    } else if (change.type === 'periodicReset') {
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (!gear.knowsPeriodicReset()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      if (!gear.reset(events)) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      events.unshift({ type: 'periodicReset' });
     } else if (change.type === 'cooldownReady') {
-      if (!gear.recharge(change.group) && !cooldowns.delete(change.group))
+      if (!gear.recharge(change.group) && !gear.ready(change.group) && !cooldowns.delete(change.group))
         return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
       events.push({ type: 'cooldown', group: change.group, active: false });
+    } else if (change.type === 'targetState') {
+      if (!isTargetCondition(change.state))
+        return { ok: false as const, reason: { type: 'unknown_target_state', state: change.state } as const };
+      if (change.active) {
+        const refresh = debuffs.has(change.state);
+        debuffs.add(change.state);
+        events.push({ type: 'debuff', source: change.state, target, refresh });
+      } else {
+        if (!debuffs.delete(change.state)) return { ok: false as const, reason: { type: 'inactive_state' } as const };
+        events.push({ type: 'state', state: change.state, active: false });
+      }
     } else {
       if (model.expiringResources?.includes(change.state) && resources[change.state].value > 0) {
         const before = resources[change.state];
@@ -664,13 +726,21 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       },
       { type: 'cooldown', group: effect.source, active: true, seconds: effect.cooldown },
     ];
+    gear.hit('outro', events, debuffs);
     const action = model.actions.find(action => action.id === effect.source);
     if (action) support.apply(model.onHit?.(action, state, 0) ?? {}, events);
     return events;
   }
 
+  function receiveTuneBreak() {
+    const events: BattleEvent[] = [];
+    gear.teamTuneBreak(events);
+    return events;
+  }
+
   return {
     coordinatedHit,
+    receiveTuneBreak,
     estimateCatalog: estimates.catalog,
     observe,
     blocked,
@@ -679,7 +749,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     input: (input: Input) => cast({ type: 'input', input }),
     execute: (action: string) => cast({ type: 'execute', action }),
     assumeDodgeSuccess: () => assume({ type: 'dodgeSuccess' }),
+    assumeSprint: () => assume({ type: 'sprint' }),
+    assumeDamageTaken: () => assume({ type: 'damageTaken' }),
+    assumeDefeat: () => assume({ type: 'defeat' }),
+    assumePeriodicTick: () => assume({ type: 'periodicTick' }),
+    assumePeriodicReset: () => assume({ type: 'periodicReset' }),
     assumeStateExpired: (state: string) => assume({ type: 'stateExpired', state }),
     assumeCooldownReady: (group: string) => assume({ type: 'cooldownReady', group }),
+    assumeTargetState: (state: string, active = true) => assume({ type: 'targetState', state, active }),
   };
 }

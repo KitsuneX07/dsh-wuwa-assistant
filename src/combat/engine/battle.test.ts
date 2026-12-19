@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBattle, settleCharacterDamage, 无常凶鹭, type BattleEvent } from '../index.ts';
+import { createBattle, settleCharacterDamage, 无常凶鹭, 相位涟漪, type BattleEvent } from '../index.ts';
 
 type Change = Extract<BattleEvent, { type: 'resource' }>;
 const changes = (events: readonly BattleEvent[], kind: string) =>
@@ -123,4 +123,40 @@ test('暗主单人默认模板可直接结算，显式手动配装保留独立�
   assert.equal(result.state.sequence, 6);
   assert.equal(settleCharacterDamage(1604, result.events).hits[0].input.attribute, 2000);
   assert.equal(createBattle({ character: 1604, equipment: {} }).observe().sequence, 0);
+});
+
+test('声明谐度破坏保留五名角色的连招和空中状态，仅记录假设与装备触发', () => {
+  for (const character of [1102, 1302, 1404, 1503, 1604]) {
+    for (const input of ['basicAttack', 'jump'] as const) {
+      const battle = createBattle({ character, equipment: { weapon: 相位涟漪(1) } });
+      assert.ok(battle.input(input).ok);
+      const before = battle.observe();
+      assert.ok(!('tuneBreak' in before.inputs));
+      for (const name of ['谐度破坏', '谐度破坏技', 'tuneBreak']) {
+        assert.ok(!(name in before.actions));
+        assert.deepEqual(battle.blocked(name), { type: 'unknown_action' });
+        assert.equal(battle.execute(name).ok, false);
+      }
+      const result = battle.run([{ type: 'tuneBreak' }]);
+      assert.ok(result.ok);
+      assert.deepEqual(result.events, [
+        [
+          { type: 'tuneBreak', source: character },
+          { type: 'equipment', source: '相位涟漪', stacks: 1, seconds: 14 },
+        ],
+      ]);
+      assert.deepEqual(result.state, { ...before, equipment: { stacks: { 相位涟漪: 1 } } });
+      assert.deepEqual(battle.record().assumptions, [{ type: 'tuneBreak', step: 2 }]);
+    }
+  }
+});
+
+test('后台声明谐度破坏失败且不写入回放', () => {
+  const battle = createBattle({ character: 1604, active: false, equipment: { weapon: 相位涟漪(1) } });
+  const before = battle.observe();
+  const result = battle.run([{ type: 'tuneBreak' }]);
+  assert.equal(result.ok, false);
+  assert.deepEqual(result.reason, { type: 'off_field' });
+  assert.deepEqual(result.state, before);
+  assert.deepEqual(battle.record().steps, []);
 });

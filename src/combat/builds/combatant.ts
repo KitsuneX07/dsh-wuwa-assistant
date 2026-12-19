@@ -13,6 +13,15 @@ import { 苍鳞千嶂 } from '../weapons/长刃/苍鳞千嶂/index.ts';
 import { 啸谷长风 } from '../sonatas/啸谷长风/index.ts';
 import { 梦魇飞廉之猩 } from '../echoes/梦魇·飞廉之猩/index.ts';
 import { 千古洑流 } from '../weapons/迅刀/千古洑流/index.ts';
+import { 源能机锋 } from '../weapons/长刃/源能机锋/index.ts';
+import { 浩境粼光 } from '../weapons/长刃/浩境粼光/index.ts';
+import { 镭射切变 } from '../weapons/迅刀/镭射切变/index.ts';
+import { 相位涟漪 } from '../weapons/佩枪/相位涟漪/index.ts';
+import { 停驻之烟 } from '../weapons/佩枪/停驻之烟/index.ts';
+import { 擎渊怒涛 } from '../weapons/臂铠/擎渊怒涛/index.ts';
+import { 脉冲协臂 } from '../weapons/臂铠/脉冲协臂/index.ts';
+import { 玻色星仪 } from '../weapons/音感仪/玻色星仪/index.ts';
+import { 漪澜浮录 } from '../weapons/音感仪/漪澜浮录/index.ts';
 import type { Equipment } from '../engine/equipment.ts';
 import type { DamageSetup } from '../engine/settlement.ts';
 import { preparePanel } from './panel.ts';
@@ -21,6 +30,15 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
   21020015: 千古洑流,
   21010016: 苍鳞千嶂,
   21050016: 掣傀之手,
+  21010045: 源能机锋,
+  21010015: 浩境粼光,
+  21020045: 镭射切变,
+  21030045: 相位涟漪,
+  21030015: 停驻之烟,
+  21040015: 擎渊怒涛,
+  21040045: 脉冲协臂,
+  21050045: 玻色星仪,
+  21050015: 漪澜浮录,
 };
 const passivesByCharacter: Record<number, string[]> = {
   1102: ['凝冰', '瀑雪'],

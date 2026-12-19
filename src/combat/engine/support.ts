@@ -1,4 +1,13 @@
-import type { Action, CharacterModel, BattleEvent, Gain, Modifier, State } from './model.ts';
+import {
+  modifierApplies,
+  type Action,
+  type BattleEvent,
+  type CharacterModel,
+  type DamageCategory,
+  type Gain,
+  type Modifier,
+  type State,
+} from './model.ts';
 
 export interface Buff extends Modifier {
   maxStacks?: number;
@@ -12,6 +21,8 @@ export interface Healing {
   node?: number;
   rates?: readonly [number, number][];
   ratio?: number;
+  /** Heal as a fraction of the target's max HP; takes precedence over attack scaling. */
+  maxHpRatio?: number;
   bonus?: number;
   interval?: number;
   seconds?: number;
@@ -54,20 +65,19 @@ export function startSupport(
   stats?: HealingStats,
   low?: CharacterModel['lowHpHealing'],
   onHeal?: Buff,
+  externalModifiers: () => Modifier[] = () => [],
 ) {
   const buffs = new Map<string, Buff>();
-  function modifiers(type?: Action['damageType']): Modifier[] {
+  function modifiers(type?: DamageCategory): Modifier[] {
     return [...buffs.values()]
-      .filter(
-        b =>
-          b.stat !== 'energyRegen' &&
-          (b.stat !== 'heavyBonus' || type === 'heavy') &&
-          (b.scope !== 'active' || state.active),
-      )
+      .filter(b => b.stat !== 'energyRegen' && modifierApplies(b.stat, type) && (b.scope !== 'active' || state.active))
       .map(({ source, stat, value }) => ({ source, stat, value }));
   }
   function currentAttack() {
-    const extra = modifiers().reduce((s, m) => (m.stat === 'attackPercent' ? s + m.value : s), 0);
+    const extra = [...modifiers(), ...externalModifiers()].reduce(
+      (s, m) => (m.stat === 'attackPercent' ? s + m.value : s),
+      0,
+    );
     return stats && stats.attack + extra * stats.baseAttack;
   }
   function apply(effect: Support, events: BattleEvent[]) {
@@ -94,10 +104,15 @@ export function startSupport(
         hp.current < hp.max * low.threshold
           ? low.bonus
           : 0;
+      const healingBonus =
+        (stats?.healingBonus ?? 0) +
+        [...modifiers(), ...externalModifiers()].reduce((s, m) => (m.stat === 'healingBonus' ? s + m.value : s), 0);
       const amount =
-        stats && attack !== undefined && ratio !== undefined
-          ? (attack * ratio + (rate ? rate[0] : 0)) * (1 + stats.healingBonus + lowBonus + (heal.bonus ?? 0))
-          : undefined;
+        heal.maxHpRatio !== undefined
+          ? hp && hp.max * heal.maxHpRatio * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
+          : stats && attack !== undefined && ratio !== undefined
+            ? (attack * ratio + (rate ? rate[0] : 0)) * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
+            : undefined;
       let restored: number | undefined;
       if (amount !== undefined && hp && state.active && !heal.interval && heal.target !== 'next') {
         restored = Math.min(amount, hp.max - hp.current);

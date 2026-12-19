@@ -306,3 +306,45 @@ test('零共鸣按轴解放，改变共鸣效率只影响回能记录，逐击�
   assert.deepEqual(template.damage, base.damage);
   assert.deepEqual(high.damage, base.damage);
 });
+
+test('共享敌方目标条件在初始化、指令与到期入口一致，失败无副作用且不能注入角色专属减益', () => {
+  const team = createTeam([
+    { character: 1302, equipment: {}, targetStates: ['集谐·干涉'] },
+    { character: 1604, equipment: {} },
+    { character: 1102, equipment: {} },
+  ]);
+  for (const id of [1302, 1604, 1102]) assert.deepEqual(team.observe(id).debuffs, ['集谐·干涉']);
+
+  assert.ok(team.expire(1604, '集谐·干涉').ok);
+  for (const id of [1302, 1604, 1102]) assert.deepEqual(team.observe(id).debuffs, []);
+  const traceBefore = team.trace.length;
+  const snapshot = [1302, 1604, 1102].map(id => team.observe(id).debuffs);
+  const missing = team.act({ type: 'targetState', state: '集谐·干涉', active: false });
+  assert.equal(missing.ok, false);
+  assert.deepEqual(missing.reason, { type: 'inactive_state' });
+  assert.equal(team.trace.length, traceBefore);
+  assert.deepEqual(
+    [1302, 1604, 1102].map(id => team.observe(id).debuffs),
+    snapshot,
+  );
+
+  const injected = team.act({ type: 'targetState', state: '缚罪标记', active: true });
+  assert.equal(injected.ok, false);
+  assert.deepEqual(injected.reason, { type: 'unknown_target_state', state: '缚罪标记' });
+  assert.equal(team.trace.length, traceBefore);
+  for (const id of [1302, 1604, 1102]) assert.deepEqual(team.observe(id).debuffs, []);
+
+  assert.ok(team.act({ type: 'targetState', state: '集谐·干涉', active: true }).ok);
+  for (const id of [1302, 1604, 1102]) assert.deepEqual(team.observe(id).debuffs, ['集谐·干涉']);
+  const expiredActive = team.expire(1302, '集谐·干涉');
+  assert.ok(expiredActive.ok);
+  for (const id of [1302, 1604, 1102]) assert.deepEqual(team.observe(id).debuffs, []);
+  const injectedRemoval = team.act({ type: 'targetState', state: '缚罪标记', active: false });
+  assert.equal(injectedRemoval.ok, false);
+  assert.equal(injectedRemoval.ok ? undefined : injectedRemoval.reason.type, 'unknown_target_state');
+
+  assert.throws(
+    () => createTeam([{ character: 1302, equipment: {}, targetStates: ['缚罪标记'] }, rover, verina]),
+    /invalid_target_state/,
+  );
+});

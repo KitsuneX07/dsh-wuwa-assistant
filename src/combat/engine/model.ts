@@ -1,5 +1,19 @@
 import type { Buff, Healing, HealingStats, Support, FollowUp } from './support.ts';
 import type { Equipment } from './equipment.ts';
+/** Target-side conditions the equipment layer can reference explicitly. */
+export const TARGET_CONDITIONS = ['集谐·干涉', '异常效应', '光噪效应'] as const;
+export function isTargetCondition(state: string) {
+  return (TARGET_CONDITIONS as readonly string[]).includes(state);
+}
+const TARGET_IMPLICATIONS: Record<string, readonly string[]> = {
+  异常效应: ['光噪效应'],
+};
+/** A required target condition also matches conditions that imply it (光噪效应 implies 异常效应). */
+export function targetConditionMet(required: string, active: ReadonlySet<string>) {
+  if (active.has(required)) return true;
+  return (TARGET_IMPLICATIONS[required] ?? []).some(state => active.has(state));
+}
+
 export type Input =
   | 'basicAttack'
   | 'resonanceSkill'
@@ -20,6 +34,8 @@ export interface BattleOptions {
   hp?: { current: number; max: number };
   passives?: readonly string[];
   states?: readonly string[];
+  /** Explicit enemy conditions; existing characters do not apply these. */
+  targetStates?: readonly string[];
   cooldowns?: readonly string[];
   target?: string;
   targetHpRatio?: number;
@@ -40,7 +56,9 @@ export interface Resource {
  * `cost` is a deduction and `state` is an expiry-driven change.
  */
 export type ResourceKind = 'hit' | 'fixed' | 'gain' | 'cost' | 'state';
-export type Inputs = Record<Exclude<Input, 'land'>, string> & { land?: string };
+export type Inputs = Record<Exclude<Input, 'land'>, string> & {
+  land?: string;
+};
 
 export interface Gain {
   resource: string;
@@ -59,10 +77,12 @@ export interface Gain {
 
 export type Blocked =
   | { type: 'off_field' | 'already_active' }
+  | { type: 'not_applicable' }
   | { type: 'airborne' | 'grounded' }
   | { type: 'cooldown'; group: string }
   | { type: 'pending_state'; state: string }
   | { type: 'unknown_action' }
+  | { type: 'unknown_target_state'; state: string }
   | { type: 'replaced'; by: string }
   | { type: 'insufficient_resource'; resource: string; current: number; required: number };
 
@@ -82,6 +102,8 @@ export interface ActionBase {
   id: string;
   input: Input;
   outro?: { node: number; count: number; attackMultiplier: number };
+  /** Dodge counter action, independent of its damage type. */
+  counter?: boolean;
   /** This exit performs the outro handover. The axis names it; nothing about the state decides it. */
   handover?: boolean;
   swap?: 'in' | 'out';
@@ -121,13 +143,19 @@ export interface Modifier {
     | 'aeroBonus'
     | 'heavyBonus'
     | 'spectroBonus'
+    | 'basicBonus'
     | 'damageBonus'
     | 'attackPercent'
     | 'resonanceSkillBonus'
+    | 'liberationBonus'
     | 'havocBonus'
     | 'critDamage'
     | 'critRate'
-    | 'havocResistance';
+    | 'havocResistance'
+    | 'defPercent'
+    | 'hpPercent'
+    | 'healingBonus'
+    | 'counterBonus';
   value: number;
 }
 
@@ -186,11 +214,36 @@ export interface CharacterModel {
   check?(action: string, state: State): Blocked | undefined;
 }
 
+export type DamageCategory = NonNullable<Action['damageType']> | 'echo' | 'outro';
+
+/** Type-specific damage bonuses only apply to their declared damage category. */
+export function modifierApplies(stat: Modifier['stat'], type?: DamageCategory) {
+  switch (stat) {
+    case 'basicBonus':
+      return type === 'basic';
+    case 'heavyBonus':
+      return type === 'heavy';
+    case 'resonanceSkillBonus':
+      return type === 'resonanceSkill';
+    case 'liberationBonus':
+      return type === 'liberation';
+    default:
+      return true;
+  }
+}
+
 export type Assumption =
+  | { type: 'tuneBreak' }
   | { type: 'lethalHit'; remainingHp: number }
   | { type: 'dodgeSuccess' }
+  | { type: 'sprint' }
+  | { type: 'damageTaken' }
+  | { type: 'defeat' }
+  | { type: 'periodicTick' }
+  | { type: 'periodicReset' }
   | { type: 'stateExpired'; state: string }
-  | { type: 'cooldownReady'; group: string };
+  | { type: 'cooldownReady'; group: string }
+  | { type: 'targetState'; state: string; active: boolean };
 export type CastCommand = ({ type: 'execute'; action: string; holdHits?: number } | { type: 'input'; input: Input }) & {
   coordinatedCrit?: boolean;
 };
@@ -212,7 +265,7 @@ export type BattleEvent =
       attackMultiplier: number;
       modifiers: Modifier[];
     }
-  | { type: 'equipment'; source: string; stacks: number; seconds: number }
+  | { type: 'equipment'; source: string; stacks: number; seconds?: number; key?: string }
   | {
       type: 'outroHit';
       damageId?: number;
@@ -230,6 +283,12 @@ export type BattleEvent =
   | { type: 'heal'; source: string; missingHpRatio: number; amount?: number }
   | { type: 'additionalDamage'; source: string; ratio: number; target: string; damageIds: readonly number[] }
   | { type: 'dodgeSuccess' }
+  | { type: 'sprint' }
+  | { type: 'damageTaken' }
+  | { type: 'defeat' }
+  | { type: 'periodicTick' }
+  | { type: 'periodicReset' }
+  | { type: 'tuneBreak'; source: number }
   | { type: 'stamina'; before: number; after: number }
   | { type: 'cast'; action: string; estimatedResource?: string }
   | { type: 'cooldown'; group: string; active: boolean; seconds?: number; source?: string }

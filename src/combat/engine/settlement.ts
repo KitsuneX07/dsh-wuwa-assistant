@@ -1,5 +1,5 @@
 import { calculateDirectDamage, type DirectDamageInput } from './damage.ts';
-import type { BattleEvent } from './model.ts';
+import { modifierApplies, type BattleEvent } from './model.ts';
 
 export interface DamageSetup
   extends Pick<
@@ -20,6 +20,8 @@ export interface DamageSetup
   havocBonus?: number;
   spectroBonus?: number;
   maxHp?: number;
+  /** Static panel base HP before percent and flat bonuses, used to apply dynamic hpPercent modifiers. */
+  baseHp?: number;
   typeBonus?: Partial<Record<Hit['damageType'] | 'outro' | 'echo', number>>;
   skillLevels: Partial<Record<number, number>>;
   enemy: {
@@ -153,8 +155,11 @@ function prepareHit(
       case 'aeroBonus':
         if (element === 'aero') bonus += modifier.value;
         break;
+      case 'basicBonus':
       case 'heavyBonus':
-        if (type === 'heavy') bonus += modifier.value;
+      case 'resonanceSkillBonus':
+      case 'liberationBonus':
+        if (modifierApplies(modifier.stat, type)) bonus += modifier.value;
         break;
       case 'spectroBonus':
         if (element === 'spectro') bonus += modifier.value;
@@ -163,7 +168,6 @@ function prepareHit(
         if (element === 'havoc') bonus += modifier.value;
         break;
       case 'damageBonus':
-      case 'resonanceSkillBonus':
         bonus += modifier.value;
         break;
       case 'critDamage':
@@ -171,6 +175,18 @@ function prepareHit(
         break;
       case 'critRate':
         critRate += modifier.value;
+        break;
+      case 'counterBonus':
+        bonus += modifier.value;
+        break;
+      case 'hpPercent':
+        if (maxHpScale) {
+          if (setup.baseHp === undefined) throw new RangeError('missing_base_hp');
+          attribute += setup.baseHp * modifier.value;
+        }
+        break;
+      case 'defPercent':
+      case 'healingBonus':
         break;
       case 'havocResistance':
         if (element === 'havoc') resistance += modifier.value;

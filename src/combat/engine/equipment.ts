@@ -1,21 +1,81 @@
 import type { Buff } from './support.ts';
-import type { Action, BattleEvent, Input, Modifier, Transfer } from './model.ts';
+import {
+  modifierApplies,
+  targetConditionMet,
+  type Action,
+  type BattleEvent,
+  type DamageCategory,
+  type Input,
+  type Modifier,
+  type Transfer,
+} from './model.ts';
 
-interface EquipmentModel {
+export interface EffectStat {
+  stat: Modifier['stat'];
+  value: number;
+}
+export type Trigger = Input | 'sprint';
+export interface PeriodicSpec {
+  kind: 'add' | 'remove' | 'window';
+  amount: number;
+}
+export interface EffectSpec {
+  /** State key for effect expiry when one item declares several independent effects. */
+  key?: string;
+  trigger?: readonly Trigger[];
+  hitTypes?: readonly NonNullable<Action['damageType']>[];
+  onDamage?: boolean;
+  targetState?: string;
+  teamTuneBreak?: boolean;
+  /** Only while the equipped character is on field. */
+  activeOnly?: boolean;
+  /** Current HP must be strictly above/below this fraction of max HP. */
+  hpAbove?: number;
+  hpBelow?: number;
+  /** Always-on conditional stats, e.g. a passive gated by current HP. */
+  passive?: boolean;
+  /** Trigger on a dodge counter cast. */
+  onCounter?: boolean;
+  stat?: Modifier['stat'];
+  value?: number;
+  stats?: readonly EffectStat[];
+  max?: number;
+  seconds?: number;
+  /** Explicit trigger interval in seconds; 1 trigger per interval. */
+  interval?: number;
+  /** Stacks added per trigger; defaults to 1 and may be 0 for a window opener. */
+  triggerStacks?: number;
+  /** Reset existing stacks when the trigger starts a new window. */
+  resetOnTrigger?: boolean;
+  /** Open an independently tracked window on trigger; tick kind window only advances while open. */
+  window?: boolean;
+  /** Explicit periodic reset only applies while the window is open at max stacks. */
+  resetAtMax?: boolean;
+  /** Extra stats while at max stacks. */
+  atMax?: readonly EffectStat[];
+  /** Clear all stacks when the character leaves the field. */
+  clearOnExit?: boolean;
+  /** Fixed resonance energy credited on trigger; never scaled by Energy Regen. */
+  resonance?: number;
+  /** Healing credited on trigger as a fraction of max HP. */
+  healRatio?: number;
+  /** Consume stacks when the character takes damage. */
+  consumeOnDamageTaken?: number;
+  /** Healing credited when stacks are consumed by taking damage. */
+  healOnDamageTaken?: number;
+  /** Stacks granted when the active character defeats a target. */
+  defeatStacks?: number;
+  /** Behaviour of one explicit periodic tick assumption. */
+  tick?: PeriodicSpec;
+}
+interface EquipmentModel extends EffectSpec {
   transfer?: Transfer;
   version: string;
   id: number;
   source: string;
   dataVersion: string;
+  effects?: readonly EffectSpec[];
 }
-interface StackEffect extends EquipmentModel {
-  trigger: readonly Input[];
-  stat: Modifier['stat'];
-  value: number;
-  max: number;
-  seconds: number;
-}
-
 interface HitStackEffect extends EquipmentModel {
   hitType: NonNullable<Action['damageType']>;
   value: number;
@@ -23,11 +83,23 @@ interface HitStackEffect extends EquipmentModel {
   max: number;
   seconds: number;
 }
-
 interface EchoHit {
   damageId: number;
   energy: number;
   multiplier: number;
+}
+type NormalizedEffect = EffectSpec & {
+  key: string;
+  source: string;
+  stats: readonly EffectStat[];
+  atMax: readonly EffectStat[];
+  max: number;
+};
+interface SonataModel extends EquipmentModel {
+  pieces: number;
+  onHeal?: Buff;
+  coordinatedBonus?: number;
+  coordinatedCritBuff?: Buff;
 }
 export interface Equipment {
   echo?: EquipmentModel &
@@ -46,15 +118,75 @@ export interface Equipment {
       bonus?: number;
       seconds?: number;
     };
-  weapon?: (StackEffect | HitStackEffect | EquipmentModel) & { rank: number };
-  sonata?: (
-    | StackEffect
-    | (EquipmentModel &
-        ({ onHeal: Buff } | { transfer: Transfer } | { coordinatedBonus: number; coordinatedCritBuff: Buff }))
-  ) & { pieces: number };
+  weapon?: (EquipmentModel | HitStackEffect) & { rank: number };
+  sonata?: SonataModel;
+}
+interface EquipmentHooks {
+  isActive: () => boolean;
+  hpRatio: () => number | undefined;
+  hasHp: () => boolean;
+  fixed: (amount: number, source: string, events: BattleEvent[]) => void;
+  heal: (ratio: number, source: string, events: BattleEvent[]) => void;
+}
+interface CastContext {
+  counter?: boolean;
+}
+interface ModifierContext {
+  counter?: boolean;
 }
 
-export function startEquipment(loadout: Equipment, isActive: () => boolean = () => true) {
+function isHitStack(item: EquipmentModel | HitStackEffect): item is HitStackEffect {
+  return 'hitType' in item;
+}
+
+function hasSpec(spec: EffectSpec) {
+  return (
+    spec.trigger !== undefined ||
+    spec.hitTypes !== undefined ||
+    spec.onDamage !== undefined ||
+    spec.teamTuneBreak !== undefined ||
+    spec.onCounter !== undefined ||
+    spec.passive !== undefined ||
+    spec.resonance !== undefined ||
+    spec.healRatio !== undefined ||
+    spec.consumeOnDamageTaken !== undefined ||
+    spec.healOnDamageTaken !== undefined ||
+    spec.defeatStacks !== undefined ||
+    spec.window !== undefined ||
+    spec.resetAtMax !== undefined ||
+    spec.tick !== undefined ||
+    spec.stat !== undefined ||
+    spec.value !== undefined ||
+    spec.stats !== undefined
+  );
+}
+
+function normalize(item: EquipmentModel, source: string): NormalizedEffect[] {
+  function single(spec: EffectSpec): NormalizedEffect | undefined {
+    if (!hasSpec(spec)) return;
+    const { stats: listed, stat, value, max, key, atMax, ...rest } = spec;
+    const stats = listed ? [...listed] : stat && value !== undefined ? [{ stat, value }] : [];
+    const peak = atMax ? [...atMax] : [];
+    return {
+      ...rest,
+      key: key ?? source,
+      source,
+      stats,
+      atMax: peak,
+      max: max ?? 1,
+    };
+  }
+  if (item.effects) return item.effects.flatMap(effect => single(effect) ?? []);
+  const effect = single(item);
+  return effect ? [effect] : [];
+}
+
+export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHooks>) {
+  const isActive = hooks?.isActive ?? (() => true);
+  const hpRatio = hooks?.hpRatio ?? (() => undefined);
+  const hasHp = hooks?.hasHp ?? (() => hpRatio() !== undefined);
+  const fixed = hooks?.fixed ?? (() => {});
+  const heal = hooks?.heal ?? (() => {});
   const { echo } = loadout;
   let charges = echo?.charges ?? 0;
   function recharge(group: string) {
@@ -69,34 +201,207 @@ export function startEquipment(loadout: Equipment, isActive: () => boolean = () 
     stacks.set(echo.source, 1);
     events.push({ type: 'equipment', source: echo.source, stacks: 1, seconds: echo.seconds });
   }
-  const effects: StackEffect[] = [];
-  for (const item of [loadout.weapon, loadout.sonata]) if (item && 'stat' in item) effects.push(item);
-  const onHeal = loadout.sonata && 'onHeal' in loadout.sonata ? loadout.sonata.onHeal : undefined;
+  const effects: NormalizedEffect[] = [];
+  const hitStacks: HitStackEffect[] = [];
+  for (const item of [loadout.weapon, loadout.sonata]) {
+    if (!item) continue;
+    if (isHitStack(item)) {
+      hitStacks.push(item);
+      continue;
+    }
+    effects.push(...normalize(item, item.source));
+  }
   const stacks = new Map<string, number>();
-  function stack({ source, max, seconds }: Pick<StackEffect, 'source' | 'max' | 'seconds'>, events: BattleEvent[]) {
-    const count = Math.min((stacks.get(source) ?? 0) + 1, max);
-    stacks.set(source, count);
-    events.push({ type: 'equipment', source, stacks: count, seconds });
+  const windows = new Set<string>();
+  const cooldownGroups = new Set<string>();
+  const stateful = (effect: NormalizedEffect) => effect.stats.length > 0 || effect.atMax.length > 0;
+  let hpSnapshot: number | undefined | null = null;
+  function withHpSnapshot<T>(run: () => T): T {
+    if (hpSnapshot !== null) return run();
+    hpSnapshot = hpRatio();
+    try {
+      return run();
+    } finally {
+      hpSnapshot = null;
+    }
   }
-  function cast(input: Input, events: BattleEvent[]) {
-    for (const effect of effects) if (effect.trigger.includes(input)) stack(effect, events);
+  function currentHpRatio() {
+    return hpSnapshot !== null ? hpSnapshot : hpRatio();
   }
-  const hitStack = loadout.weapon && 'hitType' in loadout.weapon ? loadout.weapon : undefined;
-  function hit(type: Action['damageType'], events: BattleEvent[]) {
-    if (hitStack && type === hitStack.hitType) stack(hitStack, events);
+  function conditionMet(effect: NormalizedEffect) {
+    if (effect.activeOnly && !isActive()) return false;
+    const ratio = currentHpRatio();
+    if (effect.hpAbove !== undefined && !(ratio !== undefined && ratio > effect.hpAbove)) return false;
+    if (effect.hpBelow !== undefined && !(ratio !== undefined && ratio < effect.hpBelow)) return false;
+    return true;
   }
-  function modifiers(type?: Action['damageType'] | 'echo', coordinated = false): Modifier[] {
-    const result: Modifier[] = effects.flatMap(({ source, stat, value }) => {
-      const count = stacks.get(source);
-      return count ? [{ source, stat, value: value * count }] : [];
+  function equipmentEvent(effect: NormalizedEffect, count: number): BattleEvent {
+    return {
+      type: 'equipment',
+      source: effect.source,
+      ...(effect.key === effect.source ? {} : { key: effect.key }),
+      stacks: count,
+      ...(effect.seconds === undefined ? {} : { seconds: effect.seconds }),
+    };
+  }
+  function setStacks(effect: NormalizedEffect, count: number, events: BattleEvent[]) {
+    if (count > 0) stacks.set(effect.key, count);
+    else stacks.delete(effect.key);
+    events.push(equipmentEvent(effect, count));
+  }
+  function trigger(effect: NormalizedEffect, events: BattleEvent[]) {
+    if (effect.interval !== undefined && cooldownGroups.has(effect.key)) return false;
+    if (effect.healRatio !== undefined && !hasHp()) return false;
+    if (!conditionMet(effect)) return false;
+    const add = effect.triggerStacks ?? 1;
+    if (stateful(effect)) {
+      if (effect.resetOnTrigger) {
+        const had = stacks.has(effect.key);
+        stacks.delete(effect.key);
+        if (had) events.push(equipmentEvent(effect, 0));
+      }
+      if (add !== 0) {
+        const count = Math.min((stacks.get(effect.key) ?? 0) + add, effect.max);
+        stacks.set(effect.key, count);
+        events.push(equipmentEvent(effect, count));
+      }
+    }
+    if (effect.window) windows.add(effect.key);
+    if (effect.resonance !== undefined) fixed(effect.resonance, effect.source, events);
+    if (effect.healRatio !== undefined) heal(effect.healRatio, effect.source, events);
+    if (effect.interval !== undefined) {
+      cooldownGroups.add(effect.key);
+      events.push({ type: 'cooldown', group: effect.key, active: true, seconds: effect.interval });
+    }
+    return true;
+  }
+  function cast(input: Input, events: BattleEvent[], context: CastContext = {}) {
+    withHpSnapshot(() => {
+      for (const effect of effects) {
+        const matched =
+          effect.trigger?.includes(input) === true || (effect.onCounter === true && context.counter === true);
+        if (matched) trigger(effect, events);
+      }
     });
-    if (hitStack) {
+  }
+  function sprint(events: BattleEvent[]) {
+    withHpSnapshot(() => {
+      for (const effect of effects) if (effect.trigger?.includes('sprint')) trigger(effect, events);
+    });
+  }
+  function hit(type: DamageCategory, events: BattleEvent[], debuffs?: ReadonlySet<string>) {
+    withHpSnapshot(() => {
+      for (const hitStack of hitStacks)
+        if (type === hitStack.hitType) {
+          const count = Math.min((stacks.get(hitStack.source) ?? 0) + 1, hitStack.max);
+          stacks.set(hitStack.source, count);
+          events.push({ type: 'equipment', source: hitStack.source, stacks: count, seconds: hitStack.seconds });
+        }
+      for (const effect of effects) {
+        const typed = effect.hitTypes?.includes(type as NonNullable<Action['damageType']>) ?? false;
+        const damaged =
+          effect.onDamage === true &&
+          (!effect.targetState || (debuffs !== undefined && targetConditionMet(effect.targetState, debuffs)));
+        if (typed || damaged) trigger(effect, events);
+      }
+    });
+  }
+  function teamTuneBreak(events: BattleEvent[]) {
+    withHpSnapshot(() => {
+      for (const effect of effects) if (effect.teamTuneBreak) trigger(effect, events);
+    });
+  }
+  function damageTaken(events: BattleEvent[]) {
+    withHpSnapshot(() => {
+      for (const effect of effects) {
+        if (effect.consumeOnDamageTaken === undefined && effect.healOnDamageTaken === undefined) continue;
+        if (effect.healOnDamageTaken !== undefined && !hasHp()) continue;
+        const count = stacks.get(effect.key) ?? 0;
+        if (!count) continue;
+        const next = Math.max(0, count - (effect.consumeOnDamageTaken ?? 1));
+        setStacks(effect, next, events);
+        if (effect.healOnDamageTaken !== undefined) heal(effect.healOnDamageTaken, effect.source, events);
+      }
+    });
+  }
+  function defeat(events: BattleEvent[]) {
+    withHpSnapshot(() => {
+      for (const effect of effects) {
+        if (effect.defeatStacks === undefined || !conditionMet(effect)) continue;
+        const count = Math.min((stacks.get(effect.key) ?? 0) + effect.defeatStacks, effect.max);
+        setStacks(effect, count, events);
+      }
+    });
+  }
+  function reset(events: BattleEvent[]) {
+    let changed = false;
+    withHpSnapshot(() => {
+      for (const effect of effects) {
+        if (!effect.resetAtMax || !windows.has(effect.key) || (stacks.get(effect.key) ?? 0) < effect.max) continue;
+        stacks.delete(effect.key);
+        windows.delete(effect.key);
+        events.push(equipmentEvent(effect, 0));
+        changed = true;
+      }
+    });
+    return changed;
+  }
+  function tick(events: BattleEvent[]) {
+    withHpSnapshot(() => {
+      for (const effect of effects) {
+        if (!effect.tick) continue;
+        const current = stacks.get(effect.key) ?? 0;
+        if (effect.tick.kind === 'add') {
+          const count = Math.min(current + effect.tick.amount, effect.max);
+          setStacks(effect, count, events);
+        } else if (effect.tick.kind === 'remove') {
+          if (!current) continue;
+          setStacks(effect, Math.max(0, current - effect.tick.amount), events);
+        } else if (effect.tick.kind === 'window') {
+          if (!windows.has(effect.key) || current >= effect.max) continue;
+          setStacks(effect, Math.min(current + effect.tick.amount, effect.max), events);
+        }
+      }
+    });
+  }
+  function exit(events: BattleEvent[]) {
+    for (const effect of effects) {
+      if (!effect.clearOnExit) continue;
+      if (!stacks.has(effect.key) && !windows.has(effect.key)) continue;
+      if (windows.delete(effect.key)) {
+        if (!stacks.has(effect.key)) events.push(equipmentEvent(effect, 0));
+      }
+      if (stacks.has(effect.key)) setStacks(effect, 0, events);
+    }
+  }
+  function modifiers(type?: DamageCategory, coordinated = false, context: ModifierContext = {}): Modifier[] {
+    const result: Modifier[] = [];
+    for (const effect of effects) {
+      if (effect.passive) {
+        if (!conditionMet(effect)) continue;
+        for (const { stat, value } of effect.stats)
+          if (modifierApplies(stat, type) && (stat !== 'counterBonus' || context.counter))
+            result.push({ source: effect.source, stat, value });
+        continue;
+      }
+      if (!stateful(effect)) continue;
+      const count = stacks.get(effect.key);
+      if (!count) continue;
+      for (const { stat, value } of effect.stats)
+        if (modifierApplies(stat, type) && (stat !== 'counterBonus' || context.counter))
+          result.push({ source: effect.source, stat, value: value * count });
+      if (count >= effect.max)
+        for (const { stat, value } of effect.atMax)
+          if (modifierApplies(stat, type) && (stat !== 'counterBonus' || context.counter))
+            result.push({ source: effect.source, stat, value });
+    }
+    for (const hitStack of hitStacks) {
       const count = stacks.get(hitStack.source);
       const value = (count ?? 0) * (hitStack.value + (isActive() ? 0 : hitStack.offFieldBonus));
       if (value) result.push({ source: hitStack.source, stat: 'attackPercent', value });
     }
     const sonata = loadout.sonata;
-    if (coordinated && sonata && 'coordinatedBonus' in sonata)
+    if (coordinated && sonata?.coordinatedBonus !== undefined)
       result.push({ source: sonata.source, stat: 'damageBonus', value: sonata.coordinatedBonus });
     if (echo) {
       const { source } = echo;
@@ -105,21 +410,73 @@ export function startEquipment(loadout: Equipment, isActive: () => boolean = () 
       if (type === 'echo' && echo.bonus && stacks.has(source))
         result.push({ source, stat: 'damageBonus', value: echo.bonus });
     }
-    return result.filter(m => m.stat !== 'heavyBonus' || type === 'heavy');
+    return result.filter(m => modifierApplies(m.stat, type));
   }
+  function expire(name: string) {
+    let removed = false;
+    for (const effect of effects)
+      if (effect.key === name || effect.source === name) {
+        if (stacks.delete(effect.key)) removed = true;
+        if (windows.delete(effect.key)) removed = true;
+      }
+    for (const hitStack of hitStacks)
+      if ((hitStack.source === name || hitStack.key === name) && stacks.delete(hitStack.source)) removed = true;
+    if (stacks.delete(name)) removed = true;
+    if (windows.delete(name)) removed = true;
+    return removed;
+  }
+  const knowsCooldownGroup = (group: string) =>
+    effects.some(effect => effect.interval !== undefined && effect.key === group);
   return {
     cast,
     hit,
-    coordinatedCritBuff:
-      loadout.sonata && 'coordinatedCritBuff' in loadout.sonata ? loadout.sonata.coordinatedCritBuff : undefined,
-    onHeal,
+    sprint,
+    damageTaken,
+    defeat,
+    tick,
+    reset,
+    exit,
+    teamTuneBreak,
+    coordinatedCritBuff: loadout.sonata?.coordinatedCritBuff,
+    onHeal: loadout.sonata?.onHeal,
     modifiers,
     recharge,
     echoHit,
+    knowsCooldownGroup,
+    knowsSprint: () => effects.some(effect => effect.trigger?.includes('sprint')),
+    knowsDamageTaken: () =>
+      effects.some(effect => effect.consumeOnDamageTaken !== undefined || effect.healOnDamageTaken !== undefined),
+    knowsDefeat: () => effects.some(effect => effect.defeatStacks !== undefined),
+    knowsPeriodic: () => effects.some(effect => effect.tick !== undefined),
+    knowsPeriodicReset: () => effects.some(effect => effect.resetAtMax === true),
     get charges() {
       return charges;
     },
-    expire: (name: string) => stacks.delete(name),
-    observe: () => ({ ...(echo ? { charges } : {}), stacks: Object.fromEntries(stacks) }),
+    get cooldowns() {
+      return [...cooldownGroups];
+    },
+    startCooldown: (group: string) => cooldownGroups.add(group),
+    ready: (group: string) => cooldownGroups.delete(group),
+    expire,
+    observe: () => ({
+      ...(echo ? { charges } : {}),
+      stacks: Object.fromEntries(stacks),
+      ...(windows.size ? { windows: [...windows] } : {}),
+      ...(cooldownGroups.size ? { cooldowns: [...cooldownGroups] } : {}),
+    }),
   };
+}
+
+export function equipmentNeedsHp(loadout: Equipment) {
+  const needsHp = (spec: EffectSpec) =>
+    spec.hpAbove !== undefined ||
+    spec.hpBelow !== undefined ||
+    spec.healRatio !== undefined ||
+    spec.healOnDamageTaken !== undefined;
+  for (const item of [loadout.weapon, loadout.sonata]) {
+    if (!item) continue;
+    const specs = item.effects ?? [item];
+    if (specs.some(needsHp)) return true;
+  }
+  return false;
 }

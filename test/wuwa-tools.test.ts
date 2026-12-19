@@ -361,3 +361,56 @@ test('wuwa_combat 通过角色 ID 使用吟霖模板并查询审判值估测', a
   assert.equal(capped.damage?.hits.find(h => h.event.action === '审判之雷')?.damage.critRate, 1);
   await assert.rejects(tool.execute({ character: 1302, enemy: { havocResistance: 0.1 } }));
 });
+
+test('wuwa_combat exposes targetState apply and remove in the trace without relabeling', async () => {
+  const tool = combatTool(text);
+  const applied = await tool.execute({
+    character: 1604,
+    steps: [{ type: 'targetState', state: '集谐·干涉', active: true }],
+  });
+  assert.ok(applied.ok);
+  assert.ok(applied.state.debuffs.includes('集谐·干涉'));
+  assert.equal(applied.trace.length, 1);
+  assert.equal(applied.trace[0].type, 'targetState');
+  assert.equal(applied.trace[0].action, '集谐·干涉');
+  assert.equal(applied.trace[0].active, true);
+  assert.ok(applied.trace[0].effects.some(e => e.type === 'debuff'));
+
+  const removed = await tool.execute({
+    character: 1604,
+    targetStates: ['集谐·干涉'],
+    steps: [{ type: 'targetState', state: '集谐·干涉', active: false }],
+  });
+  assert.ok(removed.ok);
+  assert.ok(!removed.state.debuffs.includes('集谐·干涉'));
+  assert.equal(removed.trace.length, 1);
+  assert.equal(removed.trace[0].type, 'targetState');
+  assert.equal(removed.trace[0].action, '集谐·干涉');
+  assert.equal(removed.trace[0].active, false);
+  assert.ok(removed.trace[0].effects.some(e => e.type === 'state' && !e.active));
+
+  const expired = await tool.execute({
+    character: 1604,
+    targetStates: ['集谐·干涉'],
+    steps: [{ type: 'stateExpired', state: '集谐·干涉' }],
+  });
+  assert.ok(expired.ok);
+  assert.equal(expired.trace.length, 1);
+  assert.equal(expired.trace[0].type, 'stateExpired');
+  assert.equal(expired.trace[0].action, '集谐·干涉');
+  assert.ok(expired.trace[0].effects.some(e => e.type === 'state' && !e.active));
+});
+
+test('wuwa_combat 单独记录谐度破坏假设及来源，保留空中攻击', async () => {
+  const tool = combatTool(text);
+  const result = await tool.execute({
+    character: 1604,
+    steps: [{ type: 'input', input: 'jump' }, { type: 'tuneBreak' }],
+  });
+  assert.ok(result.ok);
+  assert.deepEqual(result.assumptions, [{ step: 2, type: 'tuneBreak' }]);
+  assert.equal(result.trace[1].type, 'tuneBreak');
+  assert.deepEqual(result.trace[1].effects, [{ type: 'tuneBreak', source: 1604 }]);
+  assert.equal(result.state.inputs.basicAttack, '空中攻击');
+  await assert.rejects(tool.execute({ character: 1604, steps: [{ type: 'input', input: 'tuneBreak' }] }));
+});

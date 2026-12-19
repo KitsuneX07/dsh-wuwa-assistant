@@ -4,10 +4,41 @@ import { z } from 'zod';
 import { selectedRoster } from './characters.ts';
 import type { Credentials } from '../grant.ts';
 import { prepareCombatant } from '../../combat/builds/combatant.ts';
-import { validResistances, createBattle, settleCharacterDamage, type Estimate } from '../../combat/index.ts';
+import {
+  TARGET_CONDITIONS,
+  validResistances,
+  createBattle,
+  equipmentNeedsHp,
+  settleCharacterDamage,
+  type BattleEvent,
+  type Estimate,
+} from '../../combat/index.ts';
 import { output, type Text } from './common.ts';
 
 const name = z.string().min(1).max(64);
+const targetCondition = z.enum(TARGET_CONDITIONS);
+interface TraceEntry {
+  step: number;
+  type?: string;
+  action?: string;
+  active?: boolean;
+  estimatedResource?: string;
+  change?: {
+    confidence: string;
+    before: { value: number };
+    after: { value: number };
+  };
+  node?: number;
+  damageType?: string;
+  resources: Record<string, number>;
+  ledger: Record<string, unknown>[];
+  effects: BattleEvent[];
+  damageIds: (number | null)[];
+  hits?: BattleEvent[];
+  hitSources?: string[];
+  modifiers: { source: string; stat: string; value: number }[];
+  [key: string]: unknown;
+}
 const command = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('input'),
@@ -33,8 +64,15 @@ const command = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('lethalHit'), remainingHp: z.number().positive() }),
   z.strictObject({ type: z.literal('dodgeSuccess') }),
+  z.strictObject({ type: z.literal('sprint') }),
+  z.strictObject({ type: z.literal('damageTaken') }),
+  z.strictObject({ type: z.literal('defeat') }),
+  z.strictObject({ type: z.literal('periodicTick') }),
+  z.strictObject({ type: z.literal('periodicReset') }),
+  z.strictObject({ type: z.literal('tuneBreak') }),
   z.strictObject({ type: z.literal('cooldownReady'), group: name }),
   z.strictObject({ type: z.literal('stateExpired'), state: name }),
+  z.strictObject({ type: z.literal('targetState'), state: targetCondition, active: z.boolean() }),
 ]);
 
 export function combatTool(text: Text, credentials?: Credentials) {
@@ -62,6 +100,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       .optional()
       .describe(text.combatSaved),
     targetHpRatio: z.number().min(0).max(1).optional(),
+    targetStates: z.array(targetCondition).max(4).optional(),
     active: z.boolean().optional(),
     passives: z
       .array(
@@ -101,7 +140,18 @@ export function combatTool(text: Text, credentials?: Credentials) {
       .optional(),
     cooldowns: z
       .array(
-        z.enum(['resonanceSkill', 'liberation', '拢音', '生命的恩惠', 'resonanceSkill2', '通变', '克己', '审判之雷']),
+        z.enum([
+          'resonanceSkill',
+          'liberation',
+          '拢音',
+          '生命的恩惠',
+          'resonanceSkill2',
+          '通变',
+          '克己',
+          '审判之雷',
+          '脉冲协臂',
+          '漪澜浮录',
+        ]),
       )
       .max(5)
       .optional(),
@@ -211,18 +261,24 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
       if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
+      if (prepared && options.hp === undefined && equipmentNeedsHp(prepared.equipment))
+        notices.push(text.combatHpMissing);
       if (prepared?.issue) notices.push(text.update);
       if (result.estimates.length) notices.push(text.combatEstimates);
-      const trace = result.events.flatMap((events, index) => {
+      const trace: TraceEntry[] = result.events.flatMap((events, index): TraceEntry[] => {
+        const source = steps[index];
         const cast = events.find(event => event.type === 'cast');
         const shield = events.find(event => event.type === 'shield');
-        const expired = events.find(e => e.type === 'state' && !e.active);
-        if (
-          !cast &&
-          !shield &&
-          !(expired && events.some(e => e.type === 'hit' || e.type === 'resource' || e.type === 'cooldown'))
-        )
-          return [];
+        const traceAssumption =
+          source.type === 'targetState' ||
+          source.type === 'tuneBreak' ||
+          source.type === 'stateExpired' ||
+          source.type === 'sprint' ||
+          source.type === 'damageTaken' ||
+          source.type === 'defeat' ||
+          source.type === 'periodicTick' ||
+          source.type === 'periodicReset';
+        if (!cast && !shield && !traceAssumption) return [];
         const changes = events.filter(event => event.type === 'resource');
         const change = changes.find(
           event =>
@@ -251,11 +307,10 @@ export function combatTool(text: Text, credentials?: Credentials) {
         return [
           {
             step: index + 1,
-            ...(cast ?? {
-              type: shield ? 'lethalHit' : 'stateExpired',
-              action: shield?.source ?? (expired?.type === 'state' ? expired.state : undefined),
-              estimatedResource: undefined,
-            }),
+            ...(cast ?? { type: source.type }),
+            ...(shield && { action: shield.source }),
+            ...('state' in source && { action: source.state }),
+            ...(source.type === 'targetState' && { active: source.active }),
             ...(change ? { change } : {}),
             ...(hits.length
               ? {

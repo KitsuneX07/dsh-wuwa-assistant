@@ -1,13 +1,16 @@
 import { startBattle, type TeamHooks } from './battle.ts';
-import type {
-  BattleOptions,
-  Blocked,
-  CharacterModel,
-  Command,
-  BattleEvent,
-  Confidence,
-  ResourceKind,
-  Transfer,
+import {
+  isTargetCondition,
+  modifierApplies,
+  type BattleOptions,
+  type Blocked,
+  type CharacterModel,
+  type Command,
+  type BattleEvent,
+  type Confidence,
+  type DamageCategory,
+  type ResourceKind,
+  type Transfer,
 } from './model.ts';
 
 export type TeamMember = Omit<BattleOptions, 'active' | 'target'> & { energyRegen?: number };
@@ -82,6 +85,8 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       if (events) shared.push({ character, events });
     }
   }
+  const targetStates = [...new Set(members.flatMap(member => member.targetStates ?? []))];
+  if (targetStates.some(name => !isTargetCondition(name))) throw new RangeError('invalid_target_state');
   const party = new Map(
     members.map(({ energyRegen = 1, ...options }) => {
       const id = options.character;
@@ -95,7 +100,11 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
           energy,
           equipment: structuredClone(options.equipment),
           received: new Map<string, Transfer>(),
-          battle: startBattle(model, { ...options, active: id === active }, energy),
+          battle: startBattle(
+            model,
+            { ...options, active: id === active, ...(targetStates.length ? { targetStates } : {}) },
+            energy,
+          ),
         },
       ] as const;
     }),
@@ -112,6 +121,9 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
   });
   const trace: TeamStep[] = [];
   const coordinated = new Map<number, { owner: number; source: string; remaining: number; seconds: number }>();
+  function hasTargetState(state: string) {
+    return [...party.values()].every(unit => unit.battle.observe().debuffs.includes(state));
+  }
   function record(id: number, events: BattleEvent[]) {
     addModifiers(id, events);
     trace.push({ character: id, events: structuredClone(events) }, ...shared.splice(0));
@@ -136,6 +148,13 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
           if (follow?.length) record(owner, follow);
         }
     }
+    if (events.some(e => e.type === 'tuneBreak')) {
+      for (const [owner, unit] of party)
+        if (owner !== id) {
+          const follow = unit.battle.receiveTuneBreak();
+          if (follow.length) record(owner, follow);
+        }
+    }
     return { ok: true as const, events };
   }
   function addModifiers(id: number, events: BattleEvent[]) {
@@ -146,12 +165,12 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     );
     for (const event of events) {
       if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
-      event.modifiers.push(
-        ...buffs.filter(b => b.stat !== 'heavyBonus' || (event.type === 'hit' && event.damageType === 'heavy')),
-      );
+      const type: DamageCategory =
+        event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
+      event.modifiers.push(...buffs.filter(b => modifierApplies(b.stat, type)));
       for (const effect of get(id).received.values()) {
         if (!effect.damageType || (event.type === 'hit' && effect.damageType === event.damageType))
-          event.modifiers.push({ ...effect });
+          if (modifierApplies(effect.stat, type)) event.modifiers.push({ ...effect });
       }
     }
   }
@@ -192,6 +211,7 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       for (const effect of [
         ...(!transfer ? [] : 'source' in transfer ? [transfer] : transfer),
         from.equipment?.sonata?.transfer,
+        from.equipment?.weapon?.transfer,
         echoReady ? echo?.transfer : undefined,
       ])
         if (effect) get(to).received.set(`${effect.source}/${effect.stat}`, effect);
@@ -201,6 +221,19 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
   }
   function act(command: Command) {
     if (command.type === 'stateExpired') return expire(active, command.state);
+    if (command.type === 'targetState') {
+      if (!isTargetCondition(command.state))
+        return { ok: false as const, reason: { type: 'unknown_target_state', state: command.state } as const };
+      if (!command.active && !hasTargetState(command.state))
+        return { ok: false as const, reason: { type: 'inactive_state' } as const };
+      const events: BattleEvent[] = [];
+      for (const id of party.keys()) {
+        const result = perform(id, command);
+        if (!result.ok) return { ok: false as const, reason: result.reason };
+        events.push(...result.events);
+      }
+      return { ok: true as const, events };
+    }
     const input =
       command.type === 'input'
         ? command.input
@@ -212,6 +245,16 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     return perform(active, command);
   }
   function expire(id: number, state: string) {
+    if (isTargetCondition(state)) {
+      if (!hasTargetState(state)) return { ok: false as const, reason: { type: 'inactive_state' } as const };
+      const events: BattleEvent[] = [];
+      for (const owner of party.keys()) {
+        const result = perform(owner, { type: 'stateExpired', state });
+        if (!result.ok) return { ok: false as const, reason: result.reason };
+        events.push(...result.events);
+      }
+      return { ok: true as const, events };
+    }
     const follow = coordinated.get(id);
     if (follow?.source === state) {
       coordinated.delete(id);

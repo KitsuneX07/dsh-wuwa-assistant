@@ -665,3 +665,58 @@ test('模板按角色和声骸分别使用指定的敌人抗性', async t => {
   assert.equal(verina.damage?.hits[0].input.resistance, 0.4);
   await assert.rejects(tool.execute({ character: 1503, enemy: { glacioResistance: 0.2 } }));
 });
+
+test('Host cooldowns 枚举按实际装备校验两把带间隔武器', async t => {
+  const tool = comparisonFixture(t, []);
+  const saved = { enemyLevel: 90, havocResistance: 0.1 };
+  const weapon = rover.weapon;
+  assert.ok(weapon);
+  localCharacter({
+    ...rover,
+    weapon: { ...weapon, id: 21050015, name: '漪澜浮录', resonanceLevel: 1 },
+  });
+  const initial = await tool.execute({
+    character: 1604,
+    saved,
+    cooldowns: ['漪澜浮录'],
+    steps: [{ type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(initial.ok);
+  assert.deepEqual(initial.state.cooldowns, ['漪澜浮录']);
+  assert.equal(initial.state.equipment?.stacks.漪澜浮录, undefined);
+  const ready = await tool.execute({
+    character: 1604,
+    saved,
+    cooldowns: ['漪澜浮录'],
+    steps: [{ type: 'cooldownReady', group: '漪澜浮录' }],
+  });
+  assert.ok(ready.ok);
+  assert.deepEqual(ready.state.cooldowns, []);
+  const twice = await tool.execute({
+    character: 1604,
+    saved,
+    cooldowns: ['漪澜浮录'],
+    steps: [
+      { type: 'cooldownReady', group: '漪澜浮录' },
+      { type: 'cooldownReady', group: '漪澜浮录' },
+    ],
+  });
+  assert.equal(twice.ok, false);
+  assert.equal(twice.failure?.reason.type, 'not_on_cooldown');
+
+  localCharacter({
+    ...rover,
+    weapon: { ...weapon, id: 21040045, name: '脉冲协臂', resonanceLevel: 1 },
+  });
+  const pulse = await tool.execute({
+    character: 1604,
+    saved,
+    cooldowns: ['脉冲协臂'],
+  });
+  assert.ok(pulse.ok);
+  assert.deepEqual(pulse.state.cooldowns, ['脉冲协臂']);
+
+  localCharacter(rover);
+  await assert.rejects(tool.execute({ character: 1604, saved, cooldowns: ['漪澜浮录'] }), /参数/);
+  await assert.rejects(tool.execute({ character: 1604, saved, cooldowns: ['脉冲协臂'] }), /参数/);
+});
