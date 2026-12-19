@@ -1,6 +1,6 @@
 # 原始数据与视频取证
 
-当 Nanoka 网页无法直接读取技能数据，或攻略视频缺少章节、字幕时使用本参考。优先取得开发者指定版本与来源的资料，将实际使用的版本、URL 和片段时间戳记录在角色适配文档中。
+当 Nanoka 网页无法直接读取技能数据、攻略视频缺少章节或字幕，或已有资料仍无法确定逐招数值和行为时使用本参考。优先取得开发者指定版本与来源的资料，将实际使用的版本、URL 和片段时间戳记录在角色适配文档中。
 
 ## Nanoka 数据表
 
@@ -59,3 +59,15 @@ ffmpeg -hide_banner -loglevel error \
 ```
 
 按主技能中的观察要点记录画面变化。利用画面内字幕辅助理解作者解说。数值推算保留计算依据与估测标记，只将实际核对的最短片段写入角色记录。
+
+## 补充资料
+
+已有资料仍有缺口时，按待核实的招式、资源或触发条件查找以下来源。
+
+| 来源 | 适合查找 |
+| --- | --- |
+| [日文「鳴潮 (めいちょう) Wiki」](https://wikiwiki.jp/w-w/共鳴者一覧) | 角色页的 `スキル考察`、`共鳴回路` 和 `キャラチェンジ攻撃`。部分角色有逐段资源、普攻衔接、切人和取消时点的记录。对照作者标注的实测、目测与推算，例如[吟霖的逐段审判值](https://wikiwiki.jp/w-w/吟霖#forte_circuit)和[忌炎的回路条目测](https://wikiwiki.jp/w-w/忌炎#forte_circuit)。 |
+| [B 站 BWIKI](https://wiki.biligame.com/wutheringwaves/首页)、[灰机 Wiki](https://wuwa.huijiwiki.com/)、[Nod Wiki 中文版](https://nod.wiki/zh-cn/wuthering-waves/wiki/characters/1302?section=skills) | 中文招式名、技能文本、等级倍率、固有技能与共鸣链。核对页面或条目的版本。 |
+| [TapTap 鸣潮攻略](https://www.taptap.cn/moment/547934240231132708)、[17173 鸣潮攻略](https://news.17173.com/z/mingchao/content/12182024/154244551.shtml)、[游侠手游鸣潮攻略](https://m.ali213.net/news/240606/212793.html) | 按角色名、招式名和游戏版本找中文实测或操作演示。链接是吟霖示例，可用于定位同站其他角色。 |
+
+将采用的结论、页面小节或视频时间戳、游戏版本及测试条件记入角色适配文档。目测和推算保留估测标记。同一版本和条件下的来源冲突按[资料采信与数值可信度](../../../dev-docs/combat/combat-simulator-plan.md#资料采信与数值可信度)处理。
