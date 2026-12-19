@@ -62,3 +62,21 @@ export { 奇幻变奏 } from './weapons/奇幻变奏/index.ts';
 export { 隐世回光 } from './sonatas/隐世回光/index.ts';
 export { 无归的谬误 } from './echoes/无归的谬误/index.ts';
 export { 无常凶鹭 } from './echoes/无常凶鹭/index.ts';
+
+import {
+  startTeam,
+  readLedger,
+  type TeamMember,
+  type SwapMode,
+  type TeamStep,
+  type LedgerEntry,
+} from './engine/team.ts';
+export type { TeamMember, SwapMode, TeamStep, LedgerEntry };
+export { readLedger };
+export function createTeam(...args: [members: readonly TeamMember[]]) {
+  // 已删除的严格模式与诊断选项不再被静默忽略。
+  if (args.length > 1) throw new RangeError('unsupported_options');
+  if (args.length !== 1) throw new RangeError('invalid_team');
+  return startTeam(args[0], lookup);
+}
+export { 轻云出月 } from './sonatas/轻云出月/index.ts';

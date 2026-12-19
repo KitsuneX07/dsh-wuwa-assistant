@@ -1,0 +1,218 @@
+import { startBattle, type TeamHooks } from './battle.ts';
+import type {
+  BattleOptions,
+  Blocked,
+  CharacterModel,
+  Command,
+  BattleEvent,
+  Confidence,
+  ResourceKind,
+  Transfer,
+} from './model.ts';
+
+export type TeamMember = Omit<BattleOptions, 'active' | 'target'> & { energyRegen?: number };
+/** The axis names how the handover happens. Nothing about the state decides it. */
+export type SwapMode = 'normal' | 'intro';
+export interface TeamStep {
+  character: number;
+  events: BattleEvent[];
+}
+export type TeamBlocked =
+  | Blocked
+  | { type: 'invalid_swap' }
+  | { type: 'invalid_mode'; mode: unknown }
+  | { type: 'unsupported_swap'; mode: SwapMode }
+  | { type: 'use_swap' };
+
+/** One resource change in call order, flattened for reading. Nothing here is aggregated. */
+export interface LedgerEntry {
+  character: number;
+  /** 1-based index of the step inside the given list. */
+  step: number;
+  resource: string;
+  kind: ResourceKind;
+  source: string;
+  amount: number;
+  base?: number;
+  efficiency?: number;
+  nominal?: number;
+  overflow?: number;
+  origin?: number;
+  before: number;
+  after: number;
+  confidence: Confidence;
+}
+
+/** Flatten the resource changes of a trace. Each character keeps its own entries, in the order they happened. */
+export function readLedger(steps: readonly TeamStep[]): LedgerEntry[] {
+  return steps.flatMap((step, index) =>
+    step.events.flatMap(event =>
+      event.type === 'resource'
+        ? [
+            {
+              character: step.character,
+              step: index + 1,
+              resource: event.resource,
+              kind: event.kind,
+              source: event.source,
+              amount: event.amount,
+              ...(event.base === undefined ? {} : { base: event.base }),
+              ...(event.efficiency === undefined ? {} : { efficiency: event.efficiency }),
+              ...(event.nominal === undefined ? {} : { nominal: event.nominal }),
+              ...(event.overflow === undefined ? {} : { overflow: event.overflow }),
+              ...(event.origin === undefined ? {} : { origin: event.origin }),
+              before: event.before.value,
+              after: event.after.value,
+              confidence: event.confidence,
+            },
+          ]
+        : [],
+    ),
+  );
+}
+
+export function startTeam(members: readonly TeamMember[], lookup: (id: number) => { model: CharacterModel }) {
+  if (members.length !== 3 || new Set(members.map(m => m.character)).size !== 3) throw new RangeError('invalid_team');
+  let active = members[0].character;
+  const shared: TeamStep[] = [];
+  function share(source: number, amount: number, label: string) {
+    for (const [character, unit] of party) {
+      if (character === source) continue;
+      const events = unit.energy.receive?.(amount / 2, label, source);
+      if (events) shared.push({ character, events });
+    }
+  }
+  const party = new Map(
+    members.map(({ energyRegen = 1, ...options }) => {
+      const id = options.character;
+      const model = lookup(id).model;
+      if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
+      const energy: TeamHooks = { efficiency: energyRegen, share: (amount, label) => share(id, amount, label) };
+      return [
+        id,
+        {
+          model,
+          energy,
+          equipment: structuredClone(options.equipment),
+          received: new Map<string, Transfer>(),
+          battle: startBattle(model, { ...options, active: id === active }, energy),
+        },
+      ] as const;
+    }),
+  );
+  function get(id: number) {
+    const unit = party.get(id);
+    if (!unit) throw new RangeError('unknown_member');
+    return unit;
+  }
+  const observe = (id: number) => ({
+    ...get(id).battle.observe(),
+    received: structuredClone([...get(id).received.values()]),
+  });
+  const trace: TeamStep[] = [];
+  function record(id: number, events: BattleEvent[]) {
+    addModifiers(id, events);
+    trace.push({ character: id, events: structuredClone(events) }, ...shared.splice(0));
+  }
+  function perform(id: number, command: Command) {
+    const result = get(id).battle.run([command]);
+    if (!result.ok) return { ok: false as const, reason: result.reason };
+    const events = result.events[0];
+    record(id, events);
+    if (events.some(e => e.type === 'hit' || e.type === 'echoHit')) {
+      for (const [owner, unit] of party)
+        if (owner !== id) {
+          const follow = unit.energy.allyHit?.();
+          if (follow?.length) record(owner, follow);
+        }
+    }
+    return { ok: true as const, events };
+  }
+  function addModifiers(id: number, events: BattleEvent[]) {
+    const buffs = [...party].flatMap(([owner, unit]) =>
+      owner === id ? [] : unit.battle.observe().buffs.filter(b => b.scope === 'team'),
+    );
+    for (const event of events) {
+      if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
+      event.modifiers.push(...buffs);
+      for (const effect of get(id).received.values()) {
+        if (!effect.damageType || (event.type === 'hit' && effect.damageType === event.damageType))
+          event.modifiers.push({ ...effect });
+      }
+    }
+  }
+  // An exit marked as the handover performs the outro; any other exit leaves the field plainly. The axis names one.
+  function exitAction(id: number, mode: SwapMode) {
+    const exits = get(id).model.actions.filter(action => action.input === 'swapOut');
+    const candidates = exits.filter(action => (mode === 'intro') === (action.handover === true));
+    const preferred = observe(id).inputs.swapOut;
+    return candidates.find(action => action.id === preferred) ?? candidates[0];
+  }
+  function swap(to: number, mode: SwapMode) {
+    // Callers reach this from plain JavaScript too: an unknown or missing mode is refused, never read as normal.
+    if (mode !== 'normal' && mode !== 'intro')
+      return { ok: false as const, reason: { type: 'invalid_mode', mode } as const };
+    if (to === active || !party.has(to)) return { ok: false as const, reason: { type: 'invalid_swap' } as const };
+    const exit = exitAction(active, mode);
+    if (!exit) return { ok: false as const, reason: { type: 'unsupported_swap', mode } as const };
+    const input = mode === 'intro' ? 'intro' : 'swapIn';
+    const next = observe(to);
+    const entry = next.inputs[input];
+    const blocked = entry ? next.actions[entry] : ({ type: 'unknown_action' } as const);
+    if (blocked) return { ok: false as const, reason: blocked };
+    const leaving = get(active).battle.blocked(exit.id);
+    if (leaving) return { ok: false as const, reason: leaving };
+    const from = get(active);
+    const exitResult = perform(active, { type: 'execute', action: exit.id });
+    if (!exitResult.ok) return exitResult;
+    for (const [key, effect] of from.received) if (effect.untilSwap) from.received.delete(key);
+    if (mode === 'intro') {
+      const echo = from.equipment?.echo;
+      const echoReady = echo && observe(active).equipment?.stacks[echo.source];
+      for (const effect of [
+        from.model.transfer,
+        from.equipment?.sonata?.transfer,
+        echoReady ? echo?.transfer : undefined,
+      ])
+        if (effect) get(to).received.set(effect.source, effect);
+    }
+    active = to;
+    return perform(to, { type: 'input', input });
+  }
+  function act(command: Command) {
+    if (command.type === 'stateExpired') return expire(active, command.state);
+    const input =
+      command.type === 'input'
+        ? command.input
+        : command.type === 'execute'
+          ? get(active).model.actions.find(a => a.id === command.action)?.input
+          : undefined;
+    if (input === 'swapOut' || input === 'swapIn' || input === 'intro')
+      return { ok: false as const, reason: { type: 'use_swap' } as const };
+    return perform(active, command);
+  }
+  function expire(id: number, state: string) {
+    if (get(id).received.delete(state)) {
+      const events: BattleEvent[] = [{ type: 'state', state, active: false }];
+      trace.push({ character: id, events });
+      return { ok: true as const, events };
+    }
+    return perform(id, { type: 'stateExpired', state });
+  }
+  function ready(id: number, group: string) {
+    return perform(id, { type: 'cooldownReady', group });
+  }
+  return {
+    observe,
+    swap,
+    act,
+    expire,
+    ready,
+    get active() {
+      return active;
+    },
+    get trace() {
+      return structuredClone(trace);
+    },
+  };
+}
