@@ -28,6 +28,7 @@ export interface Equipment {
       attribute?: 'maxHp';
       element?: 'havoc';
       firstHitResonance?: number;
+      additionalHits?: readonly EchoHit[];
       hold?: { repeat: EchoHit; finish: EchoHit; replace?: false } | { repeat: EchoHit; replace: true };
       buffs?: readonly Buff[];
       lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
@@ -80,7 +81,7 @@ export function startEquipment(loadout: Equipment) {
       if (type === 'echo' && echo.bonus && stacks.has(source))
         result.push({ source, stat: 'damageBonus', value: echo.bonus });
     }
-    return result;
+    return result.filter(m => m.stat !== 'heavyBonus' || type === 'heavy');
   }
   return {
     cast,

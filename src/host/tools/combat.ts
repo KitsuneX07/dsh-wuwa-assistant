@@ -34,12 +34,13 @@ const command = z.discriminatedUnion('type', [
 export function combatTool(text: Text, credentials?: Credentials) {
   const target = z.strictObject({
     enemyLevel: z.int().positive().optional(),
+    aeroResistance: z.number().optional(),
     glacioResistance: z.number().optional(),
     havocResistance: z.number().optional(),
     spectroResistance: z.number().optional(),
   });
   const args = z.strictObject({
-    character: z.union([z.literal(1102), z.literal(1604), z.literal(1503)]),
+    character: z.union([z.literal(1102), z.literal(1604), z.literal(1503), z.literal(1404)]),
     compareEcho: z
       .strictObject({
         slot: z.int().min(1).max(5),
@@ -56,7 +57,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
     targetHpRatio: z.number().min(0).max(1).optional(),
     active: z.boolean().optional(),
     passives: z
-      .array(z.enum(['凝冰', '瀑雪', '变格', '拢音', '自然的献礼', '生命的恩惠']))
+      .array(z.enum(['凝冰', '瀑雪', '变格', '拢音', '自然的献礼', '生命的恩惠', '垂天平澜', '蕴风集流']))
       .max(2)
       .optional(),
     hp: z.strictObject({ current: z.number().positive(), max: z.number().positive() }).optional(),
@@ -66,13 +67,18 @@ export function combatTool(text: Text, credentials?: Credentials) {
         resonance: z.number().min(0).max(175).optional(),
         透视: z.int().min(0).max(2).optional(),
         光合能量: z.int().min(0).max(4).optional(),
+        破阵值: z.number().min(0).max(60).optional(),
+        锐意之势: z.int().min(0).max(2).optional(),
         暗流: z.number().min(0).max(100).optional(),
       })
       .optional(),
-    states: z.array(z.literal('暗涌')).max(1).optional(),
+    states: z
+      .array(z.enum(['暗涌', '破阵状态']))
+      .max(1)
+      .optional(),
     cooldowns: z
-      .array(z.enum(['resonanceSkill', 'liberation', '拢音', '生命的恩惠']))
-      .max(3)
+      .array(z.enum(['resonanceSkill', 'liberation', '拢音', '生命的恩惠', 'resonanceSkill2', '通变', '克己']))
+      .max(5)
       .optional(),
     stamina: z.number().nonnegative().optional(),
     steps: z.array(command).max(64).optional().describe(text.combatSteps),
@@ -106,6 +112,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
       const { steps = [], saved, enemy, compareEcho, ...options } = parsed.data;
+      const jiyan = options.character === 1404;
       const verina = options.character === 1503;
       const sanhua = options.character === 1102;
       const manual = options.sequence !== undefined || options.passives !== undefined;
@@ -124,8 +131,13 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (saved) {
         const { snapshot } = await selectedRoster(credentials, text, exec?.signal ?? new AbortController().signal);
         const row = snapshot?.rows.find(row => row.id === options.character);
-        if (row?.character?.id !== options.character || row.character.element.id !== (sanhua ? 1 : verina ? 5 : 6))
-          throw new Error(sanhua ? text.sanhuaMissing : verina ? text.verinaMissing : text.combatMissing);
+        if (
+          row?.character?.id !== options.character ||
+          row.character.element.id !== (jiyan ? 4 : sanhua ? 1 : verina ? 5 : 6)
+        )
+          throw new Error(
+            jiyan ? text.jiyanMissing : sanhua ? text.sanhuaMissing : verina ? text.verinaMissing : text.combatMissing,
+          );
         character = row.character;
         updatedAt = row.updatedAt;
         issue = row.issue;
@@ -154,6 +166,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         template ? text.combatTemplateScope : prepared ? text.combatSavedScope : text.combatScope,
         text.combatEnergy,
       ];
+      if (jiyan) notices.push(text.jiyanScope);
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
       if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
@@ -165,7 +178,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const expired = events.find(e => e.type === 'state' && !e.active);
         if (!cast && !shield && !(expired && events.some(e => e.type === 'hit' || e.type === 'resource'))) return [];
         const changes = events.filter(event => event.type === 'resource');
-        const change = changes.find(event => event.resource === (sanhua ? '透视' : verina ? '光合能量' : '暗流'));
+        const change = changes.find(
+          event => event.resource === (jiyan ? '破阵值' : sanhua ? '透视' : verina ? '光合能量' : '暗流'),
+        );
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         // 逐条资源台账：来源、原始量、效率、标称消耗与溢出都可追溯，便于按相邻两次解放的区间取数。
         const ledger = changes.map(event => ({

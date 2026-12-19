@@ -2,6 +2,7 @@ import type { Action, CharacterModel, BattleEvent, Modifier, State } from './mod
 
 export interface Buff extends Modifier {
   maxStacks?: number;
+  stacks?: number;
   seconds: number;
   scope: 'team' | 'self';
 }
@@ -47,9 +48,9 @@ export function startSupport(
   onHeal?: Buff,
 ) {
   const buffs = new Map<string, Buff>();
-  function modifiers(): Modifier[] {
+  function modifiers(type?: Action['damageType']): Modifier[] {
     return [...buffs.values()]
-      .filter(b => b.stat !== 'energyRegen')
+      .filter(b => b.stat !== 'energyRegen' && (b.stat !== 'heavyBonus' || type === 'heavy'))
       .map(({ source, stat, value }) => ({ source, stat, value }));
   }
   function currentAttack() {
@@ -60,7 +61,7 @@ export function startSupport(
     for (const buff of effect.buffs ?? []) {
       const key = `${buff.source}/${buff.stat}`;
       const value = buff.maxStacks
-        ? Math.min(buff.value * buff.maxStacks, (buffs.get(key)?.value ?? 0) + buff.value)
+        ? Math.min(buff.value * buff.maxStacks, (buffs.get(key)?.value ?? 0) + buff.value * (buff.stacks ?? 1))
         : buff.value;
       events.push({ ...buff, value, type: 'buff', refresh: buffs.has(key) });
       buffs.set(key, { ...buff, value });

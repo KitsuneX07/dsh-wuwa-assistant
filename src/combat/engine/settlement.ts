@@ -14,16 +14,24 @@ export interface DamageSetup
   > {
   attack: number;
   baseAttack?: number;
+  aeroBonus?: number;
   glacioBonus?: number;
   havocBonus?: number;
   spectroBonus?: number;
   maxHp?: number;
   typeBonus?: Partial<Record<Hit['damageType'] | 'outro' | 'echo', number>>;
   skillLevels: Partial<Record<number, number>>;
-  enemy: { id: string; level: number; glacioResistance?: number; havocResistance?: number; spectroResistance?: number };
+  enemy: {
+    id: string;
+    level: number;
+    aeroResistance?: number;
+    glacioResistance?: number;
+    havocResistance?: number;
+    spectroResistance?: number;
+  };
 }
 
-type Element = 'glacio' | 'spectro' | 'havoc';
+type Element = 'aero' | 'glacio' | 'spectro' | 'havoc';
 type Hit = Extract<BattleEvent, { type: 'hit' }>;
 type DirectHit = Hit | Extract<BattleEvent, { type: 'outroHit' | 'echoHit' }>;
 type SettledHit = {
@@ -131,6 +139,12 @@ function prepareHit(
         break;
       case 'amplification':
         amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'aeroBonus':
+        if (element === 'aero') bonus += modifier.value;
+        break;
+      case 'heavyBonus':
+        if (type === 'heavy') bonus += modifier.value;
         break;
       case 'spectroBonus':
         if (element === 'spectro') bonus += modifier.value;

@@ -78,7 +78,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   for (const group of cooldowns) {
     if (
       !(passives.has(group) && model.passiveCooldowns.includes(group)) &&
-      !model.actions.some(action => action.cooldown === group)
+      !model.actions.some(action => action.cooldown === group) &&
+      !model.cooldownGroups?.includes(group)
     )
       throw new RangeError('unknown_cooldown');
   }
@@ -112,8 +113,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (!current) return { type: 'unknown_action' };
     if (current !== action.id && !action.explicitVariant) return { type: 'replaced', by: current };
     if (action.cooldown && cooldowns.has(action.cooldown)) return { type: 'cooldown', group: action.cooldown };
-    if (action.cost) {
-      const { resource, amount } = action.cost;
+    for (const { resource, amount } of [...(action.cost ? [action.cost] : []), ...(action.additionalCosts ?? [])]) {
       const { value } = resources[resource];
       if (resource !== 'resonance' && value < amount)
         return { type: 'insufficient_resource', resource, current: value, required: amount };
@@ -145,7 +145,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (echo) actions[echo.source] = echoBlocked();
     for (const action of model.actions) {
       if (actions[action.id]) continue;
-      const resource = estimatedSelection(action);
+      const resource = estimatedSelection(model.adjustAction?.(action, state) ?? action);
       if (resource) estimatedInputs[action.input] = resource;
     }
     return {
@@ -277,7 +277,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         target,
         modifiers: [
           ...(model.modifiers?.({ damageType, node }, state) ?? []),
-          ...support.modifiers(),
+          ...support.modifiers(damageType),
           ...gear.modifiers(damageType),
         ],
       });
@@ -318,7 +318,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
               ...Array.from({ length: hold }, () => held.repeat),
               ...(held.replace ? [] : [held.finish]),
             ]
-          : [echo];
+          : [echo, ...(echo.additionalHits ?? [])];
       for (const [i, hit] of hits.entries()) {
         events.push({
           type: 'echoHit',
@@ -366,15 +366,18 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       stamina -= action.staminaCost;
       events.push({ type: 'stamina', before, after: stamina });
     }
-    if (action.cost) {
-      const { resource, amount } = action.cost;
+    for (const { resource, amount } of [...(action.cost ? [action.cost] : []), ...(action.additionalCosts ?? [])]) {
       const before = resources[resource];
       // The gauge pays what it holds. Nothing is granted first and it never goes below zero; the declared
       // cost stays on the event so an interval between two casts can be reconstructed.
       const paid = Math.min(before.value, amount);
-      const after: Resource = { ...before, value: before.value - paid, confidence: 'confirmed' };
+      const after: Resource = {
+        ...before,
+        value: before.value - paid,
+        confidence: paid === before.value ? 'confirmed' : before.confidence,
+      };
       resources[resource] = after;
-      guaranteed[resource] = after.value;
+      guaranteed[resource] = Math.max(0, guaranteed[resource] - paid);
       energyBase[resource] = after.value;
       energyGain[resource] = 0;
       events.push({
@@ -393,7 +396,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       cooldowns.add(action.cooldown);
       events.push({ type: 'cooldown', group: action.cooldown, active: true });
     }
+    if (action.extraCooldown) {
+      const { group, seconds } = action.extraCooldown;
+      cooldowns.add(group);
+      events.push({ type: 'cooldown', group, seconds, active: true });
+    }
     gain(action, 'cast', events);
+    if (action.extraGain) gain({ ...action, gain: action.extraGain }, 'cast', events);
     const effect = model.onCast?.(action, state);
     if (effect) {
       for (const { name, seconds } of effect.states ?? []) {
@@ -402,6 +411,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       }
       if (effect.resonance) fixed(effect.resonance, events, `fixed:${action.id}`);
       support.apply(effect, events);
+    }
+    if (action.handover && model.coordinatedOutro) {
+      const { source, seconds, cooldown, count } = model.coordinatedOutro;
+      events.push({ type: 'coordinatedOutro', source, seconds, cooldown, count, damageType: 'heavy' });
     }
     if (action.outro) {
       const { node, count, attackMultiplier } = action.outro;
@@ -416,7 +429,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           attackMultiplier,
           modifiers: [
             ...(model.modifiers?.(action, state) ?? []),
-            ...support.modifiers(),
+            ...(action.modifiers ?? []),
+            ...support.modifiers(action.damageType),
             ...gear.modifiers(action.damageType),
           ],
         });
@@ -433,11 +447,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           damageType: action.damageType,
           modifiers: [
             ...(model.modifiers?.(action, state) ?? []),
-            ...support.modifiers(),
+            ...(action.modifiers ?? []),
+            ...support.modifiers(action.damageType),
             ...gear.modifiers(action.damageType),
           ],
         });
         recoverHit(damageId, events);
+        support.apply(model.onHit?.(action, state) ?? {}, events);
         if (index === 0) followUps(events, model.followUps?.(action, state));
       }
     gain(action, 'hit', events);
@@ -511,18 +527,19 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     } else {
       if (model.expiringResources?.includes(change.state) && resources[change.state].value > 0) {
         const before = resources[change.state];
-        const after = { ...before, value: before.value - 1 };
+        const after = { ...before, value: Math.max(0, before.value - 1) };
+        if (after.value === 0) after.confidence = 'confirmed';
         resources[change.state] = after;
-        guaranteed[change.state] = after.value;
+        guaranteed[change.state] = Math.max(0, guaranteed[change.state] - 1);
         events.push({
           type: 'resource',
           resource: change.state,
           before,
           after,
-          amount: -1,
+          amount: after.value - before.value,
           kind: 'state',
           source: `state:${change.state}`,
-          confidence: 'confirmed',
+          confidence: after.confidence,
         });
       } else if (
         !states.delete(change.state) &&
@@ -582,7 +599,31 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     return check(resolved, model.resolve(state));
   }
 
+  function coordinatedHit() {
+    const effect = model.coordinatedOutro;
+    if (!effect || cooldowns.has(effect.source)) return [];
+    cooldowns.add(effect.source);
+    const events: BattleEvent[] = [
+      {
+        type: 'outroHit',
+        damageId: effect.damageId?.(sequence),
+        source: model.id,
+        action: effect.source,
+        target,
+        node: effect.node,
+        rateSource: 'description',
+        attackMultiplier: effect.multiplier(sequence),
+        modifiers: [...(model.modifiers?.({}, state) ?? []), ...support.modifiers(), ...gear.modifiers()],
+      },
+      { type: 'cooldown', group: effect.source, active: true, seconds: effect.cooldown },
+    ];
+    const action = model.actions.find(action => action.id === effect.source);
+    if (action) support.apply(model.onHit?.(action, state) ?? {}, events);
+    return events;
+  }
+
   return {
+    coordinatedHit,
     estimateCatalog: estimates.catalog,
     observe,
     blocked,

@@ -6,6 +6,9 @@ import { 梦魇无冠者 } from '../echoes/梦魇·无冠者/index.ts';
 import { 轻云出月 } from '../sonatas/轻云出月/index.ts';
 import { 隐世回光 } from '../sonatas/隐世回光/index.ts';
 import { 沉日劫明 } from '../sonatas/沉日劫明/index.ts';
+import { 苍鳞千嶂 } from '../weapons/苍鳞千嶂/index.ts';
+import { 啸谷长风 } from '../sonatas/啸谷长风/index.ts';
+import { 梦魇飞廉之猩 } from '../echoes/梦魇·飞廉之猩/index.ts';
 import { 千古洑流 } from '../weapons/千古洑流/index.ts';
 import type { DamageSetup } from '../engine/settlement.ts';
 import { preparePanel } from './panel.ts';
@@ -22,6 +25,7 @@ export function prepareCombatant(
   c: Character,
   enemy: {
     enemyLevel: number;
+    aeroResistance?: number;
     glacioResistance?: number;
     havocResistance?: number;
     spectroResistance?: number;
@@ -43,19 +47,27 @@ export function prepareCombatant(
       !panel.gaps.includes('weapon_rank') &&
       !panel.gaps.includes('weapon_base')
         ? 千古洑流(c.weapon.resonanceLevel)
-        : undefined,
+        : c.weapon?.id === 21010016 &&
+            c.weapon.resonanceLevel !== undefined &&
+            !panel.gaps.includes('weapon_rank') &&
+            !panel.gaps.includes('weapon_base')
+          ? 苍鳞千嶂(c.weapon.resonanceLevel)
+          : undefined,
     sonata:
+      (c.element.id === 4 ? 啸谷长风(panel.sets[4] ?? 0) : undefined) ??
       轻云出月(panel.sets[8] ?? 0) ??
       隐世回光(panel.sets[7] ?? 0) ??
       (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
     echo:
-      c.id === 1102 && heron
-        ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
-        : c.element.id === 5 && fallacy
-          ? 无归的谬误(enemy.echoSkillLevel ?? 5)
-          : c.element.id === 6 && lead?.id === 6000090
-            ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-            : undefined,
+      c.element.id === 4 && lead?.id === 6000086
+        ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
+        : c.id === 1102 && heron
+          ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
+          : c.element.id === 5 && fallacy
+            ? 无归的谬误(enemy.echoSkillLevel ?? 5)
+            : c.element.id === 6 && lead?.id === 6000090
+              ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
+              : undefined,
   };
   const covered = new Set([
     equipment.weapon && 'weapon_conditional',
@@ -78,11 +90,13 @@ export function prepareCombatant(
     baseAttack: panel.baseAttack,
     critRate: percent('暴击'),
     critDamage: percent('暴击伤害'),
-    ...(c.id === 1102
-      ? { glacioBonus: percent('冷凝伤害加成'), havocBonus: percent('湮灭伤害加成') }
-      : c.id === 1503
-        ? { spectroBonus: percent('衍射伤害加成'), maxHp: stats.生命 }
-        : { havocBonus: percent('湮灭伤害加成') }),
+    ...(c.id === 1404
+      ? { aeroBonus: percent('气动伤害加成') }
+      : c.id === 1102
+        ? { glacioBonus: percent('冷凝伤害加成'), havocBonus: percent('湮灭伤害加成') }
+        : c.id === 1503
+          ? { spectroBonus: percent('衍射伤害加成'), maxHp: stats.生命 }
+          : { havocBonus: percent('湮灭伤害加成') }),
     skillLevels,
     typeBonus: {
       basic: percent('普攻伤害加成'),
@@ -93,18 +107,22 @@ export function prepareCombatant(
     enemy: {
       id: 'enemy',
       level: enemy.enemyLevel,
+      aeroResistance: enemy.aeroResistance,
       glacioResistance: enemy.glacioResistance,
       havocResistance: enemy.havocResistance,
       spectroResistance: enemy.spectroResistance,
     },
   };
-  const passives: ('凝冰' | '瀑雪' | '自然的献礼' | '生命的恩惠' | '变格' | '拢音')[] = panel.full
-    ? c.id === 1102
-      ? ['凝冰', '瀑雪']
-      : c.id === 1503
-        ? ['自然的献礼', '生命的恩惠']
-        : ['变格', '拢音']
-    : [];
+  const passives: ('凝冰' | '瀑雪' | '自然的献礼' | '生命的恩惠' | '变格' | '拢音' | '垂天平澜' | '蕴风集流')[] =
+    panel.full
+      ? c.id === 1404
+        ? ['垂天平澜', '蕴风集流']
+        : c.id === 1102
+          ? ['凝冰', '瀑雪']
+          : c.id === 1503
+            ? ['自然的献礼', '生命的恩惠']
+            : ['变格', '拢音']
+      : [];
   const healingStats =
     c.id === 1503
       ? { attack: stats.攻击, baseAttack: panel.baseAttack, skillLevels, healingBonus: percent('治疗效果加成') }

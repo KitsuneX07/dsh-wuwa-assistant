@@ -45,7 +45,10 @@ export type Inputs = Record<Exclude<Input, 'land'>, string> & { land?: string };
 export interface Gain {
   resource: string;
   amount: number;
-  estimate?: { source: string; method: 'subtract_followups' | 'split_combo_total' | 'similar_basic' | 'similar_heavy' };
+  estimate?: {
+    source: string;
+    method: 'subtract_followups' | 'split_combo_total' | 'similar_basic' | 'similar_heavy' | 'provisional_circuit';
+  };
 }
 
 export type Blocked =
@@ -79,6 +82,9 @@ export interface ActionBase {
   cooldown?: string;
   staminaCost?: number;
   cost?: { resource: string; amount: number };
+  extraCooldown?: { group: string; seconds: number };
+  additionalCosts?: readonly { resource: string; amount: number }[];
+  modifiers?: readonly Modifier[];
   explicitVariant?: boolean;
   selectionResource?: string;
   enter?: string;
@@ -86,6 +92,7 @@ export interface ActionBase {
   consumeState?: string;
   gainOnHit?: Gain;
   gain?: Gain;
+  extraGain?: Gain;
 }
 export type Action = ActionBase &
   (
@@ -102,6 +109,8 @@ export interface Modifier {
   stat:
     | 'energyRegen'
     | 'amplification'
+    | 'aeroBonus'
+    | 'heavyBonus'
     | 'spectroBonus'
     | 'damageBonus'
     | 'attackPercent'
@@ -130,6 +139,17 @@ export interface CharacterModel {
   passiveCooldowns: readonly string[];
   deathProtection?: { source: string; ratio: number; seconds: number; cooldown: number };
   lowHpHealing?: { sequence: number; threshold: number; bonus: number };
+  coordinatedOutro?: {
+    source: string;
+    seconds: number;
+    cooldown: number;
+    count: number;
+    node: number;
+    multiplier: (sequence: number) => number;
+    damageId?: (sequence: number) => number;
+  };
+  cooldownGroups?: readonly string[];
+  onHit?(action: Action, state: State): Support;
   onCast?(action: Action, state: State): Support;
   expiringResources?: readonly string[];
   onExpiry?(name: string, state: State): FollowUp[];
@@ -181,6 +201,7 @@ export type BattleEvent =
   | { type: 'equipment'; source: string; stacks: number; seconds: number }
   | {
       type: 'outroHit';
+      damageId?: number;
       source: number;
       action: string;
       target: string;
@@ -189,6 +210,7 @@ export type BattleEvent =
       attackMultiplier: number;
       modifiers: Modifier[];
     }
+  | { type: 'coordinatedOutro'; source: string; seconds: number; cooldown: number; count: number; damageType: 'heavy' }
   | { type: 'swap'; active: boolean }
   | { type: 'debuff'; seconds?: number; source: string; target: string; refresh: boolean }
   | { type: 'heal'; source: string; missingHpRatio: number; amount?: number }
