@@ -1,7 +1,7 @@
 import { sonataEffects } from '../../shared/effects/index.ts';
-import { createBattle, settleHavocRoverDamage, type BattleOptions, type Command } from '../../combat/index.ts';
+import { createBattle, settleCharacterDamage, type BattleOptions, type Command } from '../../combat/index.ts';
 import type { Character } from '../../shared/protocol.ts';
-import { prepareHavocRover } from './rover.ts';
+import { prepareCombatant } from './combatant.ts';
 
 interface EchoChange {
   slot: number;
@@ -44,7 +44,7 @@ function difference(before: number, after: number) {
   return { before, after, delta: after - before, relative: before === 0 ? null : (after - before) / before };
 }
 
-type Damage = ReturnType<typeof settleHavocRoverDamage>;
+type Damage = ReturnType<typeof settleCharacterDamage>;
 function stepExpected(damage: Damage, step: number) {
   const direct = damage.hits.filter(h => h.step === step).reduce((n, h) => n + h.damage.expected, 0);
   return damage.additional.filter(h => h.step === step).reduce((n, h) => n + h.expected, direct);
@@ -52,15 +52,15 @@ function stepExpected(damage: Damage, step: number) {
 
 export function compareEchoBuild(
   change: NonNullable<ReturnType<typeof changeEcho>>,
-  saved: Parameters<typeof prepareHavocRover>[1],
+  saved: Parameters<typeof prepareCombatant>[1],
   options: BattleOptions,
   commands: readonly Command[],
-  original: ReturnType<typeof prepareHavocRover>,
+  original: ReturnType<typeof prepareCombatant>,
   damage: Damage,
   originalOk: boolean,
 ) {
   const { character, ...swap } = change;
-  const candidate = prepareHavocRover(character, saved);
+  const candidate = prepareCombatant(character, saved);
   const before = original.panel.stats,
     after = candidate.panel.stats;
   const panel = Object.fromEntries(
@@ -70,7 +70,7 @@ export function compareEchoBuild(
     ]),
   );
   const replay = createBattle({ ...options, equipment: candidate.equipment }).run(commands);
-  const next = settleHavocRoverDamage(replay.events, candidate.setup);
+  const next = settleCharacterDamage(character.id, replay.events, candidate.setup);
   const aligned =
     damage.hits.length === next.hits.length &&
     damage.hits.every(({ step, event }, i) => {

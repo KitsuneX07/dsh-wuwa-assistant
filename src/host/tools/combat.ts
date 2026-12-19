@@ -2,8 +2,8 @@ import { changeEcho, compareEchoBuild } from '../combat/compare.ts';
 import { z } from 'zod';
 import { selectedRoster } from './characters.ts';
 import type { Credentials } from '../grant.ts';
-import { prepareHavocRover } from '../combat/rover.ts';
-import { createBattle, settleHavocRoverDamage, type Estimate } from '../../combat/index.ts';
+import { prepareCombatant } from '../combat/combatant.ts';
+import { createBattle, settleCharacterDamage, type Estimate } from '../../combat/index.ts';
 import { output, type Text } from './common.ts';
 
 const name = z.string().min(1).max(64);
@@ -19,10 +19,12 @@ const command = z.discriminatedUnion('type', [
       'swapIn',
       'swapOut',
       'jump',
+      'land',
       'dodge',
     ]),
   }),
-  z.strictObject({ type: z.literal('execute'), action: name }),
+  z.strictObject({ type: z.literal('execute'), action: name, holdHits: z.int().min(0).max(64).optional() }),
+  z.strictObject({ type: z.literal('lethalHit'), remainingHp: z.number().positive() }),
   z.strictObject({ type: z.literal('dodgeSuccess') }),
   z.strictObject({ type: z.literal('cooldownReady'), group: name }),
   z.strictObject({ type: z.literal('stateExpired'), state: name }),
@@ -30,7 +32,7 @@ const command = z.discriminatedUnion('type', [
 
 export function combatTool(text: Text, credentials?: Credentials) {
   const args = z.strictObject({
-    character: z.literal(1604),
+    character: z.union([z.literal(1604), z.literal(1503)]),
     compareEcho: z
       .strictObject({
         slot: z.int().min(1).max(5),
@@ -42,29 +44,31 @@ export function combatTool(text: Text, credentials?: Credentials) {
     saved: z
       .strictObject({
         enemyLevel: z.int().positive(),
-        havocResistance: z.number(),
+        havocResistance: z.number().optional(),
+        spectroResistance: z.number().optional(),
         echoSkillLevel: z.int().min(1).max(5).optional(),
       })
       .optional()
       .describe(text.combatSaved),
     active: z.boolean().optional(),
     passives: z
-      .array(z.enum(['变格', '拢音']))
+      .array(z.enum(['变格', '拢音', '自然的献礼', '生命的恩惠']))
       .max(2)
       .optional(),
     hp: z.strictObject({ current: z.number().positive(), max: z.number().positive() }).optional(),
     sequence: z.int().min(0).max(6).optional(),
     resources: z
       .strictObject({
-        resonance: z.number().min(0).max(125).optional(),
+        resonance: z.number().min(0).max(175).optional(),
         concerto: z.number().min(0).max(100).optional(),
+        光合能量: z.int().min(0).max(4).optional(),
         暗流: z.number().min(0).max(100).optional(),
       })
       .optional(),
     states: z.array(z.literal('暗涌')).max(1).optional(),
     cooldowns: z
-      .array(z.enum(['resonanceSkill', 'liberation', '拢音']))
-      .max(3)
+      .array(z.enum(['resonanceSkill', 'liberation', '拢音', '奇幻变奏', '生命的恩惠']))
+      .max(4)
       .optional(),
     stamina: z.number().nonnegative().optional(),
     steps: z.array(command).max(64).optional().describe(text.combatSteps),
@@ -98,15 +102,24 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
       const { steps = [], saved, compareEcho, ...options } = parsed.data;
-      let prepared: ReturnType<typeof prepareHavocRover> | undefined;
+      let prepared: ReturnType<typeof prepareCombatant> | undefined;
       let change: ReturnType<typeof changeEcho>;
       if (compareEcho && (!saved || (!compareEcho.mainStat && !compareEcho.sonataId))) throw new Error(text.invalid);
+      const verina = options.character === 1503;
+      if (verina && compareEcho) throw new Error(text.invalid);
       if (saved) {
+        if (
+          verina
+            ? saved.spectroResistance === undefined || saved.havocResistance !== undefined
+            : saved.havocResistance === undefined || saved.spectroResistance !== undefined
+        )
+          throw new Error(text.invalid);
         if (options.sequence !== undefined || options.passives !== undefined) throw new Error(text.invalid);
         const { snapshot } = await selectedRoster(credentials, text, exec?.signal ?? new AbortController().signal);
         const row = snapshot?.rows.find(row => row.id === options.character);
-        if (row?.character?.id !== 1604 || row.character.element.id !== 6) throw new Error(text.combatMissing);
-        prepared = prepareHavocRover(row.character, saved, row.updatedAt, row.issue);
+        if (row?.character?.id !== options.character || row.character.element.id !== (verina ? 5 : 6))
+          throw new Error(verina ? text.verinaMissing : text.combatMissing);
+        prepared = prepareCombatant(row.character, saved, row.updatedAt, row.issue);
         if (prepared.panel.gaps.length) throw new Error(text.combatGaps + prepared.panel.gaps.join(', '));
         if (compareEcho) {
           change = changeEcho(row.character, compareEcho);
@@ -117,7 +130,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       }
       let battle: ReturnType<typeof createBattle>;
       try {
-        battle = createBattle({ ...options, equipment: prepared?.equipment });
+        battle = createBattle({ ...options, equipment: prepared?.equipment, healingStats: prepared?.healingStats });
       } catch (error) {
         if (error instanceof RangeError) throw new Error(text.invalid);
         throw error;
@@ -125,14 +138,16 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const result = battle.run(steps);
       const { modelVersion, dataVersion, assumptions } = battle.record();
       const notices = [prepared ? text.combatSavedScope : text.combatScope];
+      if (verina) notices.push(text.verinaScope);
       if (prepared?.equipment.echo && saved?.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
       if (prepared?.issue) notices.push(text.update);
       if (result.estimates.length) notices.push(text.combatEstimates);
       const trace = result.events.flatMap((events, index) => {
         const cast = events.find(event => event.type === 'cast');
-        if (!cast) return [];
+        const shield = events.find(event => event.type === 'shield');
+        if (!cast && !shield) return [];
         const changes = events.filter(event => event.type === 'resource');
-        const change = changes.find(event => event.resource === '暗流');
+        const change = changes.find(event => event.resource === (verina ? '光合能量' : '暗流'));
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         const hits = events.filter(event => event.type === 'hit' || event.type === 'echoHit');
         const effects = events.filter(
@@ -142,7 +157,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         return [
           {
             step: index + 1,
-            ...cast,
+            ...(cast ?? { type: 'lethalHit', action: shield?.source, estimatedResource: undefined }),
             ...(change ? { change } : {}),
             ...(hits.length
               ? {
@@ -153,11 +168,12 @@ export function combatTool(text: Text, credentials?: Credentials) {
             resources,
             effects,
             damageIds: hits.map(hit => hit.damageId),
+            ...(hits.some(h => h.action !== cast?.action) ? { hitSources: hits.map(h => h.action) } : {}),
             modifiers: hits[0]?.modifiers ?? [],
           },
         ];
       });
-      const damage = prepared ? settleHavocRoverDamage(result.events, prepared.setup) : undefined;
+      const damage = prepared ? settleCharacterDamage(options.character, result.events, prepared.setup) : undefined;
       const comparison =
         change && saved && prepared && damage
           ? compareEchoBuild(change, saved, options, steps, prepared, damage, result.ok)

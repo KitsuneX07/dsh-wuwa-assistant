@@ -1,3 +1,4 @@
+import { startSupport } from './support.ts';
 import { startEquipment } from './equipment.ts';
 import { createEstimates } from './estimates.ts';
 import type {
@@ -25,6 +26,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
   const echo = initial.equipment?.echo;
   function echoBlocked(): Blocked | null {
     if (!state.active) return { type: 'off_field' };
+    if (model.airborne?.(state)) return { type: 'airborne' };
     return echo && !gear.charges ? { type: 'cooldown', group: echo.source } : null;
   }
   const steps: Command[] = [];
@@ -66,6 +68,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
   const cooldowns = new Set(options.cooldowns);
   for (const group of cooldowns) {
     if (
+      group !== gear.gain?.source &&
       !(passives.has(group) && model.passiveCooldowns.includes(group)) &&
       !model.actions.some(action => action.cooldown === group)
     )
@@ -85,6 +88,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     sequence,
     previous: undefined as string | undefined,
   };
+  const support = startSupport(state, hp, initial.healingStats, model.lowHpHealing, gear.onHeal);
   if (!model.validInitialState(state)) throw new RangeError('invalid_state');
   function check(action: Action, inputs: Inputs): Blocked | null {
     if (action.swap === 'in' && state.active) return { type: 'already_active' };
@@ -92,6 +96,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     const special = model.check?.(action.id, state);
     if (special) return special;
     const current = inputs[action.input];
+    if (!current) return { type: 'unknown_action' };
     if (current !== action.id) return { type: 'replaced', by: current };
     if (action.cooldown && cooldowns.has(action.cooldown)) return { type: 'cooldown', group: action.cooldown };
     if (action.cost) {
@@ -130,6 +135,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     return {
       ...(hp ? { hp: { ...hp } } : {}),
       ...(initial.equipment ? { equipment: gear.observe() } : {}),
+      buffs: support.observe(),
       states: [...states],
       debuffs: [...debuffs],
       passives: [...passives],
@@ -187,32 +193,75 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     events.push({ type: 'resource', resource, confidence, amount, before: { ...before }, after: { ...after } });
   }
 
+  function followUps(events: BattleEvent[], action?: Action) {
+    for (const follow of model.followUps?.(action, state) ?? []) {
+      const { source, node, damageType, damageId, heal, cooldown } = follow;
+      if (cooldown && cooldowns.has(source)) continue;
+      events.push({
+        type: 'hit',
+        source: model.id,
+        action: source,
+        node,
+        damageType,
+        damageId,
+        target,
+        modifiers: [
+          ...(model.modifiers?.({ damageType, node }, state) ?? []),
+          ...support.modifiers(),
+          ...gear.modifiers(damageType),
+        ],
+      });
+      support.apply({ heals: [heal] }, events);
+      if (cooldown) {
+        cooldowns.add(source);
+        events.push({ type: 'cooldown', group: source, active: true, seconds: cooldown });
+      }
+    }
+  }
   function cast(command: CastCommand) {
     const inputs = model.resolve(state);
     const id = command.type === 'input' ? inputs[command.input] : command.action;
+    const hold = command.type === 'execute' ? command.holdHits : undefined;
+    if (hold !== undefined && (!echo?.hold || id !== echo.source || !Number.isInteger(hold) || hold < 0 || hold > 64))
+      return { ok: false as const, reason: { type: 'unknown_action' } as const };
     if (echo && id === echo.source) {
       const reason = echoBlocked();
       if (reason) return { ok: false as const, reason };
-      const events: BattleEvent[] = [
-        { type: 'cast', action: id },
-        {
+      const events: BattleEvent[] = [{ type: 'cast', action: id }];
+      const held = echo.hold;
+      const hits = [
+        echo,
+        ...(hold !== undefined && held ? [...Array.from({ length: hold }, () => held.repeat), held.finish] : []),
+      ];
+      for (const [i, hit] of hits.entries()) {
+        events.push({
           type: 'echoHit',
+          attribute: echo.attribute,
           skillLevel: echo.level,
           source: model.id,
           target,
           action: id,
-          damageId: echo.damageId,
-          attackMultiplier: echo.multiplier,
-          modifiers: [...(model.modifiers?.({}, state) ?? []), ...gear.modifiers('echo')],
-        },
-      ];
-      gear.echoHit(events);
-      recover('resonance', echo.energy, events);
+          damageId: hit.damageId,
+          attackMultiplier: hit.multiplier,
+          modifiers: [
+            ...(model.modifiers?.({}, state) ?? []),
+            ...support.modifiers(),
+            ...gear.modifiers('echo'),
+          ].filter(m => echo.attribute !== 'maxHp' || m.stat !== 'attackPercent'),
+        });
+        recover('resonance', hit.energy, events);
+        if (!i) {
+          gear.echoHit(events);
+          support.apply({ buffs: echo.buffs }, events);
+          followUps(events);
+        }
+      }
       state.previous = undefined;
       steps.push({ ...command });
       return { ok: true as const, action: id, events };
     }
-    const action = model.actions.find(action => action.id === id);
+    const base = model.actions.find(action => action.id === id);
+    const action = base && (model.adjustAction?.(base, state) ?? base);
     if (!action) return { ok: false as const, reason: { type: 'unknown_action' } as const };
     const reason = check(action, inputs);
     const estimatedResource = estimatedSelection(action, reason);
@@ -252,6 +301,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     }
     gain(action, 'cast', events);
     if (action.concerto) recover('concerto', action.concerto * 100, events);
+    const proc = gear.gain;
+    if (proc?.trigger.includes(action.input) && !cooldowns.has(proc.source)) {
+      recover(proc.resource, proc.amount * 100, events);
+      cooldowns.add(proc.source);
+      events.push({ type: 'cooldown', group: proc.source, active: true, seconds: proc.seconds });
+    }
+    if (model.onCast) support.apply(model.onCast(action, state), events);
     if (action.outro) {
       const { node, count, attackMultiplier } = action.outro;
       for (let i = 0; i < count; i++)
@@ -263,11 +319,15 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
           node,
           rateSource: 'description',
           attackMultiplier,
-          modifiers: [...(model.modifiers?.(action, state) ?? []), ...gear.modifiers(action.damageType)],
+          modifiers: [
+            ...(model.modifiers?.(action, state) ?? []),
+            ...support.modifiers(),
+            ...gear.modifiers(action.damageType),
+          ],
         });
     }
     if (action.damageType)
-      for (const damageId of action.hits) {
+      for (const [index, damageId] of action.hits.entries()) {
         events.push({
           type: 'hit',
           source: model.id,
@@ -276,11 +336,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
           node: action.node,
           damageId,
           damageType: action.damageType,
-          modifiers: [...(model.modifiers?.(action, state) ?? []), ...gear.modifiers(action.damageType)],
+          modifiers: [
+            ...(model.modifiers?.(action, state) ?? []),
+            ...support.modifiers(),
+            ...gear.modifiers(action.damageType),
+          ],
         });
         const [resonance, concerto] = model.hitEnergy[damageId];
         recover('resonance', resonance, events);
         recover('concerto', concerto, events);
+        if (index === 0) followUps(events, action);
       }
     gain(action, 'hit', events);
     if (action.enter) {
@@ -317,7 +382,24 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
 
   function assume(change: Assumption) {
     const events: BattleEvent[] = [];
-    if (change.type === 'dodgeSuccess') {
+    if (change.type === 'lethalHit') {
+      const guard = model.deathProtection;
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (!guard || !passives.has(guard.source))
+        return { ok: false as const, reason: { type: 'no_protection' } as const };
+      const { source, ratio, seconds, cooldown } = guard;
+      if (cooldowns.has(source)) return { ok: false as const, reason: { type: 'cooldown', group: source } as const };
+      if (!hp || !Number.isFinite(change.remainingHp) || change.remainingHp <= 0 || change.remainingHp > hp.current)
+        return { ok: false as const, reason: { type: 'invalid_hp' } as const };
+      hp.current = change.remainingHp;
+      const attack = support.currentAttack();
+      states.add(source);
+      cooldowns.add(source);
+      events.push(
+        { type: 'shield', source, seconds, ratio, amount: attack === undefined ? undefined : attack * ratio },
+        { type: 'cooldown', group: source, active: true, seconds: cooldown },
+      );
+    } else if (change.type === 'dodgeSuccess') {
       if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
       state.previous = 'dodgeSuccess';
       events.push({ type: 'dodgeSuccess' });
@@ -326,7 +408,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
         return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
       events.push({ type: 'cooldown', group: change.group, active: false });
     } else {
-      if (!states.delete(change.state) && !debuffs.delete(change.state) && !gear.expire(change.state))
+      if (
+        !states.delete(change.state) &&
+        !debuffs.delete(change.state) &&
+        !support.expire(change.state) &&
+        !gear.expire(change.state)
+      )
         return { ok: false as const, reason: { type: 'inactive_state' } as const };
       events.push({ type: 'state', state: change.state, active: false });
       const resource = model.exhaustOnExpiry?.[change.state];

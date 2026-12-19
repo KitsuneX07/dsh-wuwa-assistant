@@ -1,0 +1,102 @@
+import type { Action, CharacterModel, BattleEvent, Modifier, State } from './model.ts';
+
+export interface Buff extends Modifier {
+  seconds: number;
+  scope: 'team' | 'self';
+}
+export interface Healing {
+  source: string;
+  target: 'team' | 'active' | 'next';
+  node?: number;
+  rates?: readonly [number, number][];
+  ratio?: number;
+  bonus?: number;
+  interval?: number;
+  seconds?: number;
+}
+export interface Support {
+  buffs?: readonly Buff[];
+  heals?: Healing[];
+}
+export interface FollowUp {
+  source: string;
+  node: number;
+  damageId: number;
+  damageType: NonNullable<Action['damageType']>;
+  heal: Healing;
+  cooldown?: number;
+}
+export interface HealingStats {
+  attack: number;
+  baseAttack: number;
+  healingBonus: number;
+  skillLevels: Partial<Record<number, number>>;
+}
+
+export function startSupport(
+  state: State,
+  hp: { current: number; max: number } | undefined,
+  stats?: HealingStats,
+  low?: CharacterModel['lowHpHealing'],
+  onHeal?: Buff,
+) {
+  const buffs = new Map<string, Buff>();
+  function modifiers(): Modifier[] {
+    return [...buffs.values()]
+      .filter(b => b.stat !== 'energyRegen')
+      .map(({ source, stat, value }) => ({ source, stat, value }));
+  }
+  function currentAttack() {
+    const extra = modifiers().reduce((s, m) => (m.stat === 'attackPercent' ? s + m.value : s), 0);
+    return stats && stats.attack + extra * stats.baseAttack;
+  }
+  function apply(effect: Support, events: BattleEvent[]) {
+    for (const buff of effect.buffs ?? []) {
+      const key = `${buff.source}/${buff.stat}`;
+      events.push({ ...buff, type: 'buff', refresh: buffs.has(key) });
+      buffs.set(key, { ...buff });
+    }
+    for (const heal of effect.heals ?? []) {
+      const level = heal.node && stats?.skillLevels[heal.node];
+      const rate = level && heal.rates?.[level - 1];
+      const { rates, ...details } = heal;
+      const attack = currentAttack();
+      const ratio = rate ? rate[1] / 100 : heal.ratio;
+      const lowBonus =
+        low &&
+        state.sequence >= low.sequence &&
+        hp &&
+        state.active &&
+        !heal.interval &&
+        hp.current < hp.max * low.threshold
+          ? low.bonus
+          : 0;
+      const amount =
+        stats && attack !== undefined && ratio !== undefined
+          ? (attack * ratio + (rate ? rate[0] : 0)) * (1 + stats.healingBonus + lowBonus + (heal.bonus ?? 0))
+          : undefined;
+      let restored: number | undefined;
+      if (amount !== undefined && hp && state.active && !heal.interval && heal.target !== 'next') {
+        restored = Math.min(amount, hp.max - hp.current);
+        hp.current += restored;
+      }
+      events.push({ type: 'healing', ...details, level, amount, restored, lowBonus });
+      if (onHeal && !heal.interval) apply({ buffs: [onHeal] }, events);
+    }
+  }
+  return {
+    apply,
+    currentAttack,
+    modifiers,
+    expire: (id: string) => {
+      let removed = false;
+      for (const [key, buff] of buffs)
+        if (buff.source === id) {
+          buffs.delete(key);
+          removed = true;
+        }
+      return removed;
+    },
+    observe: () => [...buffs.values()].map(b => ({ ...b })),
+  };
+}

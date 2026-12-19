@@ -1,3 +1,4 @@
+import type { Buff, Healing, HealingStats, Support, FollowUp } from './support.ts';
 import type { Equipment } from './equipment.ts';
 export type Input =
   | 'basicAttack'
@@ -6,12 +7,14 @@ export type Input =
   | 'liberation'
   | 'dodge'
   | 'jump'
+  | 'land'
   | 'swapIn'
   | 'swapOut'
   | 'intro';
 export interface BattleOptions {
   character: number;
   equipment?: Equipment;
+  healingStats?: HealingStats;
   active?: boolean;
   sequence?: number;
   hp?: { current: number; max: number };
@@ -30,7 +33,7 @@ export interface Resource {
   max: number;
   confidence: Confidence;
 }
-export type Inputs = Record<Input, string>;
+export type Inputs = Record<Exclude<Input, 'land'>, string> & { land?: string };
 
 export interface Gain {
   resource: string;
@@ -40,7 +43,7 @@ export interface Gain {
 
 export type Blocked =
   | { type: 'off_field' | 'already_active' }
-  | { type: 'airborne' }
+  | { type: 'airborne' | 'grounded' }
   | { type: 'cooldown'; group: string }
   | { type: 'unknown_action' }
   | { type: 'replaced'; by: string }
@@ -83,12 +86,21 @@ export type Action = ActionBase &
 
 export interface Modifier {
   source: string;
-  stat: 'damageBonus' | 'attackPercent' | 'resonanceSkillBonus' | 'havocBonus' | 'critRate' | 'havocResistance';
+  stat:
+    | 'energyRegen'
+    | 'amplification'
+    | 'spectroBonus'
+    | 'damageBonus'
+    | 'attackPercent'
+    | 'resonanceSkillBonus'
+    | 'havocBonus'
+    | 'critRate'
+    | 'havocResistance';
   value: number;
 }
 
 export type HitEffect =
-  | { type: 'debuff'; source: string }
+  | { type: 'debuff'; seconds?: number; source: string }
   | { type: 'heal'; source: string; missingHpRatio: number }
   | { type: 'additionalDamage'; source: string; ratio: number }
   | { type: 'energy'; source: string; amount: number; cooldown: string };
@@ -96,6 +108,10 @@ export type HitEffect =
 export interface CharacterModel {
   passives: readonly string[];
   passiveCooldowns: readonly string[];
+  deathProtection?: { source: string; ratio: number; seconds: number; cooldown: number };
+  lowHpHealing?: { sequence: number; threshold: number; bonus: number };
+  onCast?(action: Action, state: State): Support;
+  followUps?(action: Action | undefined, state: State): FollowUp[];
   afterHits?(action: Action, state: State): HitEffect[];
   id: number;
   version: string;
@@ -105,23 +121,30 @@ export interface CharacterModel {
   resources: Record<string, number>;
   actions: readonly Action[];
   validInitialState(state: State): boolean;
-  modifiers?(action: Pick<Action, 'damageType'>, state: State): Modifier[];
+  modifiers?(action: Pick<Action, 'damageType' | 'node'>, state: State): Modifier[];
   exhaustOnExpiry?: Record<string, string>;
   onEnter?(name: string, state: State, reset: (group: string, source: string) => void): void;
+  airborne?(state: State): boolean;
+  adjustAction?(action: Action, state: State): Action;
   resolve(state: State): Inputs;
   check?(action: string, state: State): Blocked | undefined;
 }
 
 export type Assumption =
+  | { type: 'lethalHit'; remainingHp: number }
   | { type: 'dodgeSuccess' }
   | { type: 'stateExpired'; state: string }
   | { type: 'cooldownReady'; group: string };
-export type CastCommand = { type: 'execute'; action: string } | { type: 'input'; input: Input };
+export type CastCommand = { type: 'execute'; action: string; holdHits?: number } | { type: 'input'; input: Input };
 export type Command = Assumption | CastCommand;
 
 export type BattleEvent =
+  | { type: 'shield'; source: string; amount?: number; ratio: number; seconds: number }
+  | (Buff & { type: 'buff'; refresh: boolean })
+  | (Omit<Healing, 'rates'> & { type: 'healing'; level?: number; amount?: number; restored?: number; lowBonus: number })
   | {
       type: 'echoHit';
+      attribute?: 'maxHp';
       skillLevel: number;
       source: number;
       target: string;
@@ -142,13 +165,13 @@ export type BattleEvent =
       modifiers: Modifier[];
     }
   | { type: 'swap'; active: boolean }
-  | { type: 'debuff'; source: string; target: string; refresh: boolean }
+  | { type: 'debuff'; seconds?: number; source: string; target: string; refresh: boolean }
   | { type: 'heal'; source: string; missingHpRatio: number; amount?: number }
   | { type: 'additionalDamage'; source: string; ratio: number; target: string; damageIds: readonly number[] }
   | { type: 'dodgeSuccess' }
   | { type: 'stamina'; before: number; after: number }
   | { type: 'cast'; action: string; estimatedResource?: string }
-  | { type: 'cooldown'; group: string; active: boolean; source?: string }
+  | { type: 'cooldown'; group: string; active: boolean; seconds?: number; source?: string }
   | { type: 'state'; state: string; active: boolean }
   | { type: 'resource'; resource: string; before: Resource; after: Resource; confidence: Confidence; amount: number }
   | {

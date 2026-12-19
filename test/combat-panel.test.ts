@@ -393,3 +393,117 @@ test('缺技能等级时保留面板与未结算命中，只有换装输入时�
   assert.equal(panel.comparison?.panel.攻击.delta, 300);
   assert.equal(panel.comparison?.total, null);
 });
+
+const verinaFixture: Character = {
+  ...rover,
+  id: 1503,
+  name: '维里奈',
+  element: { id: 5, name: '衍射' },
+  skillBreakList: allNodes,
+  weapon: rover.weapon && { ...rover.weapon, name: '奇幻变奏', id: 21050024, resonanceLevel: 3 },
+  skills: [
+    ...rover.skills,
+    { type: '共鸣解放', name: '草木生长', level: 1 },
+    { type: '常态攻击', name: '育苗', level: 1 },
+  ],
+};
+const verinaArgs = {
+  character: 1503,
+  saved: { enemyLevel: 90, spectroResistance: 0.1 },
+  resources: { resonance: 175 },
+};
+test('已保存维里奈用衍射抗性结算解放，治疗按施放时攻击与治疗加成，协同单列', async t => {
+  const tool = comparisonFixture(t, []);
+  localCharacter(verinaFixture);
+  const result = await tool.execute({
+    ...verinaArgs,
+    hp: { current: 800, max: 1000 },
+    steps: [
+      { type: 'input', input: 'liberation' },
+      { type: 'input', input: 'basicAttack' },
+    ],
+  });
+  assert.ok(result.ok && result.build && result.damage);
+  const panel = result.build.panel;
+  const attack = panel.stats.攻击 + panel.baseAttack * 0.2;
+  const heal = result.trace[0].effects.find(e => e.type === 'healing');
+  assert.ok(heal?.amount);
+  assert.ok(Math.abs(heal.amount - (500 + 0.1133 * attack) * 1.12) < 1e-8);
+  assert.equal(result.state.hp?.current, 1000);
+  assert.equal(result.damage.hits[0].input.attribute, attack);
+  assert.equal(result.damage.hits[0].input.resistance, 0.1);
+  assert.equal(result.damage.hits[2].input.multiplier, 0.05);
+  await assert.rejects(tool.execute({ ...verinaArgs, saved: compareArgs.saved }));
+});
+
+test('奇幻变奏精三一次施放回12协奏，独立冷却。隐世回光满血治疗也触发，当前治疗不追溯', async t => {
+  const tool = comparisonFixture(t, []);
+  const items = [0, 1, 2, 3, 4].map(slot => ({
+    ...echo,
+    id: slot + 1,
+    slot,
+    cost: [4, 3, 3, 1, 1][slot],
+    sonata: { id: 7, name: '隐世回光', pieces: 5 },
+  }));
+  localCharacter({ ...verinaFixture, echoes: { cost: 12, items } });
+  const skill = { type: 'input', input: 'resonanceSkill' };
+  const ready = { type: 'cooldownReady', group: 'resonanceSkill' };
+  const result = await tool.execute({
+    ...verinaArgs,
+    hp: { current: 1000, max: 1000 },
+    steps: [
+      skill,
+      ready,
+      skill,
+      ready,
+      { type: 'cooldownReady', group: '奇幻变奏' },
+      skill,
+      { type: 'input', input: 'liberation' },
+    ],
+  });
+  assert.ok(result.ok && result.build && result.damage);
+  assert.deepEqual(
+    result.trace.slice(0, 3).map(t => t.resources.concerto),
+    [42, 72, 100],
+  );
+  const panel = result.build.panel;
+  assert.deepEqual(panel.excluded, ['echo_active']);
+  const heal = result.trace.at(-1)?.effects.find(e => e.type === 'healing');
+  assert.equal(heal?.restored, 0);
+  assert.ok(
+    heal?.amount && Math.abs(heal.amount - (500 + 0.1133 * (panel.stats.攻击 + panel.baseAttack * 0.2)) * 1.22) < 1e-7,
+  );
+  assert.ok(
+    Math.abs((result.damage.hits.at(-1)?.input.attribute ?? 0) - panel.stats.攻击 - panel.baseAttack * 0.35) < 1e-8,
+  );
+});
+
+test('无归的谬误按生命上限结算，短按后全队攻击提升，长按显式指定持续攻击次数', async t => {
+  const tool = comparisonFixture(t, []);
+  const lead = {
+    ...echo,
+    slot: 0,
+    id: 60000605,
+    name: '无归的谬误',
+    cost: 4,
+    sonata: { id: 7, name: '隐世回光', pieces: 1 },
+  };
+  localCharacter({ ...verinaFixture, echoes: { cost: 4, items: [lead] } });
+  const cast = { type: 'execute', action: '无归的谬误' };
+  const result = await tool.execute({ ...verinaArgs, steps: [cast, { type: 'input', input: 'basicAttack' }, cast] });
+  assert.ok(result.build && result.damage);
+  assert.equal(result.ok, false);
+  assert.equal(result.damage.hits[0].input.attribute, result.build.panel.stats.生命);
+  assert.equal(result.damage.hits[0].input.multiplier, 0.1585);
+  assert.equal(
+    result.damage.hits[1].input.attribute,
+    result.build.panel.stats.攻击 + result.build.panel.baseAttack * 0.1,
+  );
+  assert.deepEqual(result.build.panel.excluded, []);
+  const held = await tool.execute({ ...verinaArgs, steps: [{ ...cast, holdHits: 2 }] });
+  assert.ok(held.ok);
+  assert.deepEqual(
+    held.damage?.hits.map(h => h.input.multiplier),
+    [0.1585, 0.0158, 0.0158, 0.1982],
+  );
+});

@@ -10,7 +10,7 @@ export {
   type SonataTierEffect,
 } from './types.ts';
 export { leadEchoEffects } from './lead-echo-effects.ts';
-export { leadEffect, permanentLeadBonuses } from './lead-bonuses.ts';
+export { leadEcho, leadEffect, permanentLeadBonuses } from './lead-bonuses.ts';
 export {
   activeSonataTiers,
   permanentSonataBonuses,

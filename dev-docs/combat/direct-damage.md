@@ -103,6 +103,6 @@ console.log(first?.event, first?.input, first?.damage, report.unresolved);
 }
 ```
 
-此模式自动读取链数和固有技能，拒绝手填 `sequence` 或 `passives`。仅匹配角色 ID 1604 和湮灭属性。缺失形态或面板有缺口时停止并说明原因。返回的 `build` 含面板、技能等级、武器和结算输入，`damage` 含逐击结果及缺口。详见[接入测试](../../test/combat-panel.test.ts)。
+此模式自动读取链数和固有技能，拒绝手填 `sequence` 或 `passives`。暗主匹配角色 ID 1604 和湮灭属性。[维里奈](characters/1_0/维里奈/README.md)匹配 ID 1503 和衍射属性，使用 `spectroResistance`。缺失形态或面板有缺口时停止并说明原因。返回的 `build` 含面板、技能等级、武器和结算输入，`damage` 含逐击结果及缺口。详见[接入测试](../../test/combat-panel.test.ts)。
 
 [数值表生成脚本](../../tools/gen-combat-stats.mjs)读取 Nanoka 3.8 的[角色索引](https://static.nanoka.cc/ww/3.8/character.json)、[武器索引](https://static.nanoka.cc/ww/3.8/weapon.json)和中文详情。运行 `node tools/gen-combat-stats.mjs` 更新基础曲线、节点和常驻武器被动。运行期无须联网。库街区记录的更新时间和数值表版本独立保留。

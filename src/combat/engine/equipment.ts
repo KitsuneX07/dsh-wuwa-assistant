@@ -1,3 +1,4 @@
+import type { Buff } from './support.ts';
 import type { Action, BattleEvent, Input, Modifier } from './model.ts';
 
 interface EquipmentModel {
@@ -14,21 +15,30 @@ interface StackEffect extends EquipmentModel {
   seconds: number;
 }
 
+interface EchoHit {
+  damageId: number;
+  energy: number;
+  multiplier: number;
+}
 export interface Equipment {
-  echo?: EquipmentModel & {
-    level: number;
-    damageId: number;
-    energy: number;
-    multiplier: number;
-    lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
-    charges: number;
-    recharge: number;
-    max: number;
-    bonus: number;
-    seconds: number;
-  };
-  weapon?: StackEffect & { rank: number };
-  sonata?: StackEffect & { pieces: number };
+  echo?: EquipmentModel &
+    EchoHit & {
+      level: number;
+      attribute?: 'maxHp';
+      hold?: { repeat: EchoHit; finish: EchoHit };
+      buffs?: readonly Buff[];
+      lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
+      charges: number;
+      recharge: number;
+      max: number;
+      bonus?: number;
+      seconds?: number;
+    };
+  weapon?: (
+    | StackEffect
+    | (EquipmentModel & { trigger: readonly Input[]; resource: string; amount: number; seconds: number })
+  ) & { rank: number };
+  sonata?: (StackEffect | (EquipmentModel & { onHeal: Buff })) & { pieces: number };
 }
 
 export function startEquipment(loadout: Equipment) {
@@ -42,10 +52,14 @@ export function startEquipment(loadout: Equipment) {
   function echoHit(events: BattleEvent[]) {
     if (!echo || !charges) throw new RangeError('echo_unavailable');
     charges--;
+    if (!echo.seconds) return;
     stacks.set(echo.source, 1);
     events.push({ type: 'equipment', source: echo.source, stacks: 1, seconds: echo.seconds });
   }
-  const effects = [loadout.weapon, loadout.sonata].filter(effect => effect !== undefined);
+  const effects: StackEffect[] = [];
+  for (const item of [loadout.weapon, loadout.sonata]) if (item && 'stat' in item) effects.push(item);
+  const gain = loadout.weapon && 'resource' in loadout.weapon ? loadout.weapon : undefined;
+  const onHeal = loadout.sonata && 'onHeal' in loadout.sonata ? loadout.sonata.onHeal : undefined;
   const stacks = new Map<string, number>();
   function cast(input: Input, events: BattleEvent[]) {
     for (const effect of effects) {
@@ -64,12 +78,15 @@ export function startEquipment(loadout: Equipment) {
       const { source } = echo;
       for (const { stat, value, damageType } of echo.lead)
         if (!damageType || damageType === type) result.push({ source, stat, value });
-      if (type === 'echo' && stacks.has(source)) result.push({ source, stat: 'damageBonus', value: echo.bonus });
+      if (type === 'echo' && echo.bonus && stacks.has(source))
+        result.push({ source, stat: 'damageBonus', value: echo.bonus });
     }
     return result;
   }
   return {
     cast,
+    gain,
+    onHeal,
     modifiers,
     recharge,
     echoHit,
