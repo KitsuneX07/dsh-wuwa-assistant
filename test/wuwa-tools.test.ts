@@ -324,3 +324,40 @@ test('wuwa_combat casts a liberation at zero resonance and exposes a traceable e
   assert.ok(full.ok);
   assert.equal(full.trace[0].ledger.find(entry => entry.kind === 'hit')?.overflow, 0.6);
 });
+
+test('wuwa_combat 通过角色 ID 使用吟霖模板并查询审判值估测', async () => {
+  const tool = combatTool(text);
+  const result = await tool.execute({
+    character: 1302,
+    enemy: { electroResistance: 0.2 },
+    resources: { 审判值: 93 },
+    steps: [{ type: 'dodgeSuccess' }, { type: 'input', input: 'basicAttack' }, { type: 'execute', action: '重击' }],
+  });
+  assert.equal(result.build?.source, 'template');
+  assert.equal(result.ok, false);
+  assert.equal(result.failure?.estimatedResource, '审判值');
+  assert.equal(result.state.inputs.heavyAttack, '千面魅影');
+  assert.equal(result.state.resources.审判值.confidence, 'estimated');
+  const initial = await tool.execute({ character: 1302 });
+  assert.equal(initial.build?.source, 'template');
+  assert.ok(initial.catalog?.some(estimate => estimate.action === '闪避反击' && estimate.amount === 7));
+  assert.equal(result.damage?.hits[0].input.resistance, 0.2);
+  const capped = await tool.execute({
+    character: 1302,
+    resources: { 审判值: 93 },
+    steps: [
+      { type: 'dodgeSuccess' },
+      { type: 'input', input: 'basicAttack' },
+      { type: 'input', input: 'heavyAttack' },
+      { type: 'input', input: 'basicAttack', coordinatedCrit: true },
+      { type: 'cooldownReady', group: '审判之雷' },
+    ],
+  });
+  assert.equal(capped.ok, true);
+  assert.equal(capped.trace[1].estimatedResource, '审判值');
+  assert.equal(capped.state.resources.审判值.confidence, 'confirmed');
+  assert.equal(capped.estimates[0].uses[0].step, 2);
+  assert.ok(capped.assumptions.some(a => a.type === 'coordinatedCrit' && a.step === 4));
+  assert.equal(capped.damage?.hits.find(h => h.event.action === '审判之雷')?.damage.critRate, 1);
+  await assert.rejects(tool.execute({ character: 1302, enemy: { havocResistance: 0.1 } }));
+});

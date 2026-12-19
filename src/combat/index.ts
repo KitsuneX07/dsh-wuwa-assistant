@@ -1,5 +1,7 @@
 import { prepareTemplate } from './builds/templates.ts';
 export { prepareTemplate };
+import { yinlin } from './characters/1_0/吟霖/index.ts';
+import { rates as yinlinRates } from './characters/1_0/吟霖/data.ts';
 import { jiyan } from './characters/1_0/忌炎/index.ts';
 import { rates as jiyanRates } from './characters/1_0/忌炎/data.ts';
 import { sanhua } from './characters/1_0/散华/index.ts';
@@ -29,6 +31,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: yinlin, rates: yinlinRates, element: 'electro' },
   { model: jiyan, rates: jiyanRates, element: 'aero' },
   { model: sanhua, rates: sanhuaRates, element: 'glacio' },
   { model: havocRover, rates: roverRates, element: 'havoc' },
@@ -43,11 +46,11 @@ function lookup(character: number) {
 export function validResistances(character: number, enemy: Partial<DamageSetup['enemy']>) {
   const { element } = lookup(character);
   if (enemy[`${element}Resistance`] === undefined) return false;
+  if (element !== 'electro' && enemy.electroResistance !== undefined) return false;
   if (element !== 'aero' && enemy.aeroResistance !== undefined) return false;
-  if (element === 'aero' && enemy.havocResistance !== undefined) return false;
   if (element !== 'glacio' && enemy.glacioResistance !== undefined) return false;
   if (element !== 'spectro' && enemy.spectroResistance !== undefined) return false;
-  return element !== 'spectro' || enemy.havocResistance === undefined;
+  return element === 'havoc' || element === 'glacio' || enemy.havocResistance === undefined;
 }
 export function settleCharacterDamage(
   character: number,

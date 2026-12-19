@@ -15,6 +15,7 @@ export interface DamageSetup
   attack: number;
   baseAttack?: number;
   aeroBonus?: number;
+  electroBonus?: number;
   glacioBonus?: number;
   havocBonus?: number;
   spectroBonus?: number;
@@ -25,13 +26,14 @@ export interface DamageSetup
     id: string;
     level: number;
     aeroResistance?: number;
+    electroResistance?: number;
     glacioResistance?: number;
     havocResistance?: number;
     spectroResistance?: number;
   };
 }
 
-type Element = 'aero' | 'glacio' | 'spectro' | 'havoc';
+type Element = 'electro' | 'aero' | 'glacio' | 'spectro' | 'havoc';
 type Hit = Extract<BattleEvent, { type: 'hit' }>;
 type DirectHit = Hit | Extract<BattleEvent, { type: 'outroHit' | 'echoHit' }>;
 type SettledHit = {
@@ -85,7 +87,7 @@ export function settleDamage(
       }
       let skillLevel: number | undefined;
       let multiplier: number;
-      if (event.type === 'hit') {
+      if (event.type === 'hit' && event.damageId !== undefined) {
         skillLevel = setup.skillLevels[event.node];
         if (skillLevel === undefined) {
           unresolved.push({ step: index + 1, event, reason: 'missing_skill_level' });
@@ -127,7 +129,7 @@ function prepareHit(
   let bonus = (setup[`${element}Bonus`] ?? 0) + (setup.typeBonus?.[type] ?? 0);
   let attribute = event.type === 'echoHit' && event.attribute === 'maxHp' ? setup.maxHp : setup.attack;
   if (attribute === undefined) throw new RangeError('missing_max_hp');
-  let critRate = setup.critRate;
+  let critRate = event.type === 'hit' && event.critical ? 1 : setup.critRate;
   let critDamage = setup.critDamage;
 
   let amplification = setup.amplification;
@@ -139,6 +141,12 @@ function prepareHit(
         break;
       case 'amplification':
         amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'electroAmplification':
+        if (element === 'electro') amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'electroBonus':
+        if (element === 'electro') bonus += modifier.value;
         break;
       case 'aeroBonus':
         if (element === 'aero') bonus += modifier.value;

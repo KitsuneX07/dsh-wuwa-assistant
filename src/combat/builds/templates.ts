@@ -1,5 +1,6 @@
 import type { Character, CharacterStat } from '../../shared/protocol.ts';
 import { prepareCombatant } from './combatant.ts';
+import { yinlinTemplate } from '../characters/1_0/吟霖/template.ts';
 import { jiyanTemplate } from '../characters/1_0/忌炎/template.ts';
 import { verinaTemplate } from '../characters/1_0/维里奈/template.ts';
 import { sanhuaTemplate } from '../characters/1_0/散华/template.ts';
@@ -41,6 +42,7 @@ function defaultSlots(t: BuildTemplate, { damageBonus, leadMain }: DefaultSlots)
 }
 
 const templates = new Map<number, BuildTemplate>([
+  [yinlinTemplate.id, yinlinTemplate],
   [jiyanTemplate.id, jiyanTemplate],
   [havocTemplate.id, havocTemplate],
   [sanhuaTemplate.id, sanhuaTemplate],
@@ -95,6 +97,7 @@ type Target = Parameters<typeof prepareCombatant>[1];
 export function battleTarget(id: number, options: Partial<Target> = {}): Target {
   const target = { ...options, enemyLevel: options.enemyLevel ?? 100 };
   if (
+    options.electroResistance !== undefined ||
     options.aeroResistance !== undefined ||
     options.glacioResistance !== undefined ||
     options.spectroResistance !== undefined ||
@@ -102,6 +105,8 @@ export function battleTarget(id: number, options: Partial<Target> = {}): Target 
   )
     return target;
   switch (id) {
+    case 1302:
+      return { ...target, electroResistance: 0.1 };
     case 1404:
       return { ...target, aeroResistance: 0.1 };
     case 1102:

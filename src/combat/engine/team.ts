@@ -129,10 +129,10 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
         if (--effect.remaining === 0) coordinated.delete(id);
       }
     }
-    if (events.some(e => e.type === 'hit' || e.type === 'echoHit')) {
+    if (events.some(e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit')) {
       for (const [owner, unit] of party)
         if (owner !== id) {
-          const follow = unit.energy.allyHit?.();
+          const follow = unit.energy.allyHit?.('coordinatedCrit' in command ? command.coordinatedCrit : undefined);
           if (follow?.length) record(owner, follow);
         }
     }
@@ -140,7 +140,9 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
   }
   function addModifiers(id: number, events: BattleEvent[]) {
     const buffs = [...party].flatMap(([owner, unit]) =>
-      owner === id ? [] : unit.battle.observe().buffs.filter(b => b.scope === 'team'),
+      owner === id
+        ? []
+        : unit.battle.observe().buffs.filter(b => b.scope === 'team' || (b.scope === 'active' && id === active)),
     );
     for (const event of events) {
       if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
@@ -186,12 +188,13 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       }
       const echo = from.equipment?.echo;
       const echoReady = echo && observe(active).equipment?.stacks[echo.source];
+      const transfer = from.model.transfer;
       for (const effect of [
-        from.model.transfer,
+        ...(!transfer ? [] : 'source' in transfer ? [transfer] : transfer),
         from.equipment?.sonata?.transfer,
         echoReady ? echo?.transfer : undefined,
       ])
-        if (effect) get(to).received.set(effect.source, effect);
+        if (effect) get(to).received.set(`${effect.source}/${effect.stat}`, effect);
     }
     active = to;
     return perform(to, { type: 'input', input });
@@ -216,7 +219,10 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       trace.push({ character: id, events });
       return { ok: true as const, events };
     }
-    if (get(id).received.delete(state)) {
+    const received = get(id).received;
+    const expired = [...received].filter(([, effect]) => effect.source === state);
+    if (expired.length) {
+      for (const [key] of expired) received.delete(key);
       const events: BattleEvent[] = [{ type: 'state', state, active: false }];
       trace.push({ character: id, events });
       return { ok: true as const, events };

@@ -1,10 +1,10 @@
-import type { Action, CharacterModel, BattleEvent, Modifier, State } from './model.ts';
+import type { Action, CharacterModel, BattleEvent, Gain, Modifier, State } from './model.ts';
 
 export interface Buff extends Modifier {
   maxStacks?: number;
   stacks?: number;
   seconds: number;
-  scope: 'team' | 'self';
+  scope: 'team' | 'self' | 'active';
 }
 export interface Healing {
   source: string;
@@ -22,17 +22,25 @@ export interface Support {
   buffs?: readonly Buff[];
   heals?: Healing[];
 }
-export interface FollowUp {
+interface FollowUpBase {
   source: string;
   node: number;
-  damageId: number;
   damageType: NonNullable<Action['damageType']>;
   heal?: Healing;
   consumeState?: string;
   buff?: Buff;
-  hitEnergy?: boolean;
   cooldown?: number;
+  coordinated?: boolean;
+  gain?: Gain;
+  extraGain?: Gain;
+  cost?: { resource: string; amount: number };
+  resonance?: number;
 }
+export type FollowUp = FollowUpBase &
+  (
+    | { damageId: number; hitEnergy?: boolean; attackMultiplier?: never }
+    | { damageId?: never; hitEnergy?: never; attackMultiplier: number }
+  );
 export interface HealingStats {
   attack: number;
   baseAttack: number;
@@ -50,7 +58,12 @@ export function startSupport(
   const buffs = new Map<string, Buff>();
   function modifiers(type?: Action['damageType']): Modifier[] {
     return [...buffs.values()]
-      .filter(b => b.stat !== 'energyRegen' && (b.stat !== 'heavyBonus' || type === 'heavy'))
+      .filter(
+        b =>
+          b.stat !== 'energyRegen' &&
+          (b.stat !== 'heavyBonus' || type === 'heavy') &&
+          (b.scope !== 'active' || state.active),
+      )
       .map(({ source, stat, value }) => ({ source, stat, value }));
   }
   function currentAttack() {

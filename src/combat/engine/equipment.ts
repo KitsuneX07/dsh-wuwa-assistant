@@ -16,6 +16,14 @@ interface StackEffect extends EquipmentModel {
   seconds: number;
 }
 
+interface HitStackEffect extends EquipmentModel {
+  hitType: NonNullable<Action['damageType']>;
+  value: number;
+  offFieldBonus: number;
+  max: number;
+  seconds: number;
+}
+
 interface EchoHit {
   damageId: number;
   energy: number;
@@ -26,7 +34,7 @@ export interface Equipment {
     EchoHit & {
       level: number;
       attribute?: 'maxHp';
-      element?: 'havoc';
+      element?: 'havoc' | 'electro';
       firstHitResonance?: number;
       additionalHits?: readonly EchoHit[];
       hold?: { repeat: EchoHit; finish: EchoHit; replace?: false } | { repeat: EchoHit; replace: true };
@@ -38,11 +46,15 @@ export interface Equipment {
       bonus?: number;
       seconds?: number;
     };
-  weapon?: (StackEffect | EquipmentModel) & { rank: number };
-  sonata?: (StackEffect | (EquipmentModel & ({ onHeal: Buff } | { transfer: Transfer }))) & { pieces: number };
+  weapon?: (StackEffect | HitStackEffect | EquipmentModel) & { rank: number };
+  sonata?: (
+    | StackEffect
+    | (EquipmentModel &
+        ({ onHeal: Buff } | { transfer: Transfer } | { coordinatedBonus: number; coordinatedCritBuff: Buff }))
+  ) & { pieces: number };
 }
 
-export function startEquipment(loadout: Equipment) {
+export function startEquipment(loadout: Equipment, isActive: () => boolean = () => true) {
   const { echo } = loadout;
   let charges = echo?.charges ?? 0;
   function recharge(group: string) {
@@ -61,19 +73,31 @@ export function startEquipment(loadout: Equipment) {
   for (const item of [loadout.weapon, loadout.sonata]) if (item && 'stat' in item) effects.push(item);
   const onHeal = loadout.sonata && 'onHeal' in loadout.sonata ? loadout.sonata.onHeal : undefined;
   const stacks = new Map<string, number>();
-  function cast(input: Input, events: BattleEvent[]) {
-    for (const effect of effects) {
-      if (!effect.trigger.includes(input)) continue;
-      const count = Math.min((stacks.get(effect.source) ?? 0) + 1, effect.max);
-      stacks.set(effect.source, count);
-      events.push({ type: 'equipment', source: effect.source, stacks: count, seconds: effect.seconds });
-    }
+  function stack({ source, max, seconds }: Pick<StackEffect, 'source' | 'max' | 'seconds'>, events: BattleEvent[]) {
+    const count = Math.min((stacks.get(source) ?? 0) + 1, max);
+    stacks.set(source, count);
+    events.push({ type: 'equipment', source, stacks: count, seconds });
   }
-  function modifiers(type?: Action['damageType'] | 'echo'): Modifier[] {
+  function cast(input: Input, events: BattleEvent[]) {
+    for (const effect of effects) if (effect.trigger.includes(input)) stack(effect, events);
+  }
+  const hitStack = loadout.weapon && 'hitType' in loadout.weapon ? loadout.weapon : undefined;
+  function hit(type: Action['damageType'], events: BattleEvent[]) {
+    if (hitStack && type === hitStack.hitType) stack(hitStack, events);
+  }
+  function modifiers(type?: Action['damageType'] | 'echo', coordinated = false): Modifier[] {
     const result: Modifier[] = effects.flatMap(({ source, stat, value }) => {
       const count = stacks.get(source);
       return count ? [{ source, stat, value: value * count }] : [];
     });
+    if (hitStack) {
+      const count = stacks.get(hitStack.source);
+      const value = (count ?? 0) * (hitStack.value + (isActive() ? 0 : hitStack.offFieldBonus));
+      if (value) result.push({ source: hitStack.source, stat: 'attackPercent', value });
+    }
+    const sonata = loadout.sonata;
+    if (coordinated && sonata && 'coordinatedBonus' in sonata)
+      result.push({ source: sonata.source, stat: 'damageBonus', value: sonata.coordinatedBonus });
     if (echo) {
       const { source } = echo;
       for (const { stat, value, damageType } of echo.lead)
@@ -85,6 +109,9 @@ export function startEquipment(loadout: Equipment) {
   }
   return {
     cast,
+    hit,
+    coordinatedCritBuff:
+      loadout.sonata && 'coordinatedCritBuff' in loadout.sonata ? loadout.sonata.coordinatedCritBuff : undefined,
     onHeal,
     modifiers,
     recharge,

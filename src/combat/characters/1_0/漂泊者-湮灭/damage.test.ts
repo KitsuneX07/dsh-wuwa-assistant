@@ -108,7 +108,7 @@ test('唤声使用三次文本倍率，五链只取当段五次结算之和的�
 
 test('缺技能等级、缺倍率及错误目标时指出具体步骤，保留能结算的命中', () => {
   const events = combo(1);
-  const hit = events[1].find(e => e.type === 'hit');
+  const hit = events[1].find(e => e.type === 'hit' && e.damageId !== undefined);
   assert.ok(hit);
   const report = settleHavocRoverDamage([...events, [{ ...hit, damageId: 42 }], [{ ...hit, target: 'other' }]], setup);
   assert.deepEqual(
