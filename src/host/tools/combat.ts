@@ -1,3 +1,4 @@
+import { changeEcho, compareEchoBuild } from '../combat/compare.ts';
 import { z } from 'zod';
 import { selectedRoster } from './characters.ts';
 import type { Credentials } from '../grant.ts';
@@ -30,8 +31,20 @@ const command = z.discriminatedUnion('type', [
 export function combatTool(text: Text, credentials?: Credentials) {
   const args = z.strictObject({
     character: z.literal(1604),
+    compareEcho: z
+      .strictObject({
+        slot: z.int().min(1).max(5),
+        mainStat: z.enum(['攻击', '湮灭伤害加成']).optional(),
+        sonataId: z.int().positive().optional(),
+      })
+      .optional()
+      .describe(text.combatCompare),
     saved: z
-      .strictObject({ enemyLevel: z.int().positive(), havocResistance: z.number() })
+      .strictObject({
+        enemyLevel: z.int().positive(),
+        havocResistance: z.number(),
+        echoSkillLevel: z.int().min(1).max(5).optional(),
+      })
       .optional()
       .describe(text.combatSaved),
     active: z.boolean().optional(),
@@ -71,6 +84,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         trace: list,
         build: object,
         damage: object,
+        comparison: object,
         estimates: list,
         catalog: list,
         assumptions: list,
@@ -83,8 +97,10 @@ export function combatTool(text: Text, credentials?: Credentials) {
     async execute(raw: unknown, exec?: { signal: AbortSignal }) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
-      const { steps = [], saved, ...options } = parsed.data;
+      const { steps = [], saved, compareEcho, ...options } = parsed.data;
       let prepared: ReturnType<typeof prepareHavocRover> | undefined;
+      let change: ReturnType<typeof changeEcho>;
+      if (compareEcho && (!saved || (!compareEcho.mainStat && !compareEcho.sonataId))) throw new Error(text.invalid);
       if (saved) {
         if (options.sequence !== undefined || options.passives !== undefined) throw new Error(text.invalid);
         const { snapshot } = await selectedRoster(credentials, text, exec?.signal ?? new AbortController().signal);
@@ -92,12 +108,16 @@ export function combatTool(text: Text, credentials?: Credentials) {
         if (row?.character?.id !== 1604 || row.character.element.id !== 6) throw new Error(text.combatMissing);
         prepared = prepareHavocRover(row.character, saved, row.updatedAt, row.issue);
         if (prepared.panel.gaps.length) throw new Error(text.combatGaps + prepared.panel.gaps.join(', '));
+        if (compareEcho) {
+          change = changeEcho(row.character, compareEcho);
+          if (!change) throw new Error(text.combatCompareInvalid);
+        }
         options.sequence = prepared.sequence;
         options.passives = prepared.passives;
       }
       let battle: ReturnType<typeof createBattle>;
       try {
-        battle = createBattle(options);
+        battle = createBattle({ ...options, equipment: prepared?.equipment });
       } catch (error) {
         if (error instanceof RangeError) throw new Error(text.invalid);
         throw error;
@@ -105,6 +125,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const result = battle.run(steps);
       const { modelVersion, dataVersion, assumptions } = battle.record();
       const notices = [prepared ? text.combatSavedScope : text.combatScope];
+      if (prepared?.equipment.echo && saved?.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
       if (prepared?.issue) notices.push(text.update);
       if (result.estimates.length) notices.push(text.combatEstimates);
       const trace = result.events.flatMap((events, index) => {
@@ -113,16 +134,22 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const changes = events.filter(event => event.type === 'resource');
         const change = changes.find(event => event.resource === '暗流');
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
-        const hits = events.filter(event => event.type === 'hit');
+        const hits = events.filter(event => event.type === 'hit' || event.type === 'echoHit');
         const effects = events.filter(
-          event => event.type !== 'resource' && event.type !== 'hit' && event.type !== 'cast',
+          event =>
+            event.type !== 'resource' && event.type !== 'hit' && event.type !== 'echoHit' && event.type !== 'cast',
         );
         return [
           {
             step: index + 1,
             ...cast,
             ...(change ? { change } : {}),
-            ...(hits.length ? { node: hits[0].node, damageType: hits[0].damageType } : {}),
+            ...(hits.length
+              ? {
+                  node: hits[0].type === 'hit' ? hits[0].node : undefined,
+                  damageType: hits[0].type === 'hit' ? hits[0].damageType : 'echo',
+                }
+              : {}),
             resources,
             effects,
             damageIds: hits.map(hit => hit.damageId),
@@ -130,9 +157,20 @@ export function combatTool(text: Text, credentials?: Credentials) {
           },
         ];
       });
+      const damage = prepared ? settleHavocRoverDamage(result.events, prepared.setup) : undefined;
+      const comparison =
+        change && saved && prepared && damage
+          ? compareEchoBuild(change, saved, options, steps, prepared, damage, result.ok)
+          : undefined;
+      if (comparison) {
+        notices.push(text.combatComparisonScope);
+        if (comparison.excluded.before.length || comparison.excluded.after.length)
+          notices.push(text.combatComparisonExcluded);
+      }
       return {
         ok: result.ok,
-        ...(prepared ? { build: prepared, damage: settleHavocRoverDamage(result.events, prepared.setup) } : {}),
+        ...(prepared ? { build: prepared, damage } : {}),
+        ...(comparison ? { comparison } : {}),
         modelVersion,
         dataVersion,
         state: result.state,

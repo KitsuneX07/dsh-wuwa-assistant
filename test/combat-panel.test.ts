@@ -6,7 +6,7 @@ import { combatTool } from '../src/host/tools/combat.ts';
 import { toolText } from '../src/host/tools/common.ts';
 import { envelope } from '../src/host/development/format.ts';
 import { writeState, importData, type DevelopmentState } from '../src/host/development/store.ts';
-import { createBattle, settleHavocRoverDamage } from '../src/combat/index.ts';
+import { 千古洑流, createBattle, settleHavocRoverDamage } from '../src/combat/index.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Character } from '../src/shared/protocol.ts';
@@ -164,12 +164,14 @@ test('已保存练度按 ID 匹配形态，独立复算暗主灭音和破命，�
   const manual = createBattle({
     character: 1604,
     sequence: 1,
+    equipment: { weapon: 千古洑流(1) },
     passives: ['变格', '拢音'],
     resources: { 暗流: 100 },
   }).run(steps);
   const expected = settleHavocRoverDamage(manual.events, {
     level: 90,
     attack: 1118,
+    baseAttack: 999,
     critRate: 0.293,
     critDamage: 1.5,
     havocBonus: 0.12,
@@ -188,8 +190,45 @@ test('已保存练度按 ID 匹配形态，独立复算暗主灭音和破命，�
   const equipped = await tool.execute(args);
   assert.ok(equipped.build);
   assert.equal(equipped.build.panel.stats.湮灭伤害加成, 30);
-  assert.equal(equipped.build.setup.havocBonus, 0.42);
-  assert.equal(equipped.build.setup.typeBonus?.basic, 0.12);
+  assert.equal(equipped.build.setup.havocBonus, 0.3);
+  assert.equal(equipped.build.setup.typeBonus?.basic, 0);
+  assert.equal(equipped.damage?.hits[0].input.bonus, 0.42);
+  assert.equal(equipped.damage?.hits[1].input.attribute, 1237.94);
+  assert.equal(equipped.build.equipment.echo?.level, 5);
+  assert.ok(equipped.notices.some(n => n.includes('默认')));
+  const items = [
+    lead,
+    ...[1, 2, 3, 4].map(slot => ({
+      ...echo,
+      id: slot,
+      slot,
+      mainStats: [{ name: '防御', value: '10' }],
+      subStats: [],
+    })),
+  ];
+  assert.ok(rover.weapon);
+  const full = { ...rover, weapon: { ...rover.weapon, resonanceLevel: 5 }, echoes: { cost: 12, items } };
+  localCharacter(full);
+  const active = { type: 'execute', action: '梦魇·无冠者' };
+  const run = await tool.execute({ ...args, saved: { ...args.saved, echoSkillLevel: 1 }, steps: [...steps, active] });
+  assert.ok(run.ok && run.build && run.damage);
+  assert.equal(run.build.panel.stats.共鸣效率, 125.6);
+  assert.deepEqual(run.build.panel.excluded, []);
+  const last = run.damage.hits.at(-1);
+  assert.ok(last);
+  assert.equal(last.input.multiplier, 1.47);
+  assert.equal(last.input.attribute, 1297.88);
+  assert.ok(Math.abs((last.input.bonus ?? 0) - 0.595) < 1e-8);
+  assert.deepEqual(run.trace.at(-1)?.damageIds, [28002201]);
+  localCharacter({
+    ...full,
+    echoes: { cost: 11, items: items.slice(0, 4).map((item, i) => ({ ...item, slot: i < 2 ? 1 - i : i })) },
+  });
+  const swapped = await tool.execute({ ...args, steps: [...steps, active] });
+  assert.equal(swapped.ok, false);
+  assert.equal(swapped.build?.equipment.echo, undefined);
+  assert.equal(swapped.build?.equipment.sonata, undefined);
+  assert.equal(swapped.damage?.hits[0].input.bonus, 0.4);
   assert.equal(equipped.build.setup.typeBonus?.resonanceSkill, 0);
   localCharacter({ ...rover, skillBreakList: ['2-1'] });
   await assert.rejects(tool.execute(args), /unknown_nodes/);
@@ -239,4 +278,118 @@ test('缺失的突破、套装和无法解析的属性必须明确标出', () =>
   });
   for (const gap of ['character_base', 'weapon_base', 'unknown_sonata', 'missing_main_stat', 'invalid_echo_stat'])
     assert.ok(broken.gaps.includes(gap), gap);
+});
+
+test('面板保留声骸固定值和百分比的合计明细，跨件取整只做一次', () => {
+  const items = [1, 3].map(slot => ({
+    ...echo,
+    slot,
+    subStats: [
+      { name: '攻击', value: '100', valid: false },
+      { name: '攻击', value: '8.6%' },
+    ],
+  }));
+  const panel = preparePanel({ ...rover, echoes: { items, cost: 6 } });
+  assert.deepEqual(panel.breakdown.攻击, { base: 999, percent: 17.2, flat: 200 });
+  assert.equal(panel.stats.攻击, 1370);
+  assert.equal(panel.stats.湮灭伤害加成, 70);
+});
+
+function comparisonFixture(t: import('node:test').TestContext, items: Character['echoes']['items']) {
+  const home = mkdtempSync(join(tmpdir(), 'wuwa-compare-'));
+  const old = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = home;
+  t.after(() => {
+    if (old === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = old;
+    rmSync(home, { recursive: true, force: true });
+  });
+  localCharacter({ ...rover, echoes: { items, cost: items.reduce((n, e) => n + e.cost, 0) } });
+  return combatTool(toolText('zh'));
+}
+const compareArgs = {
+  character: 1604,
+  resources: { 暗流: 100 },
+  saved: { enemyLevel: 90, havocResistance: 0.1 },
+  steps: [
+    { type: 'execute', action: '灭音' },
+    { type: 'execute', action: '破命' },
+  ],
+};
+
+test('按原槽位替换 COST 3 主词条，保留固定攻击、副词条、套装和原存档，逐击比较破命', async t => {
+  const tool = comparisonFixture(t, [
+    { ...echo, slot: 3 },
+    { ...echo, id: 2, slot: 1 },
+  ]);
+  const result = await tool.execute({ ...compareArgs, compareEcho: { slot: 4, mainStat: '攻击' } });
+  const cmp = result.comparison;
+  assert.ok(cmp?.total && result.damage);
+  assert.equal(result.build?.panel.stats.攻击, 1358);
+  assert.equal(cmp.panel.攻击.after, 1658);
+  assert.equal(cmp.panel.湮灭伤害加成.delta, -30);
+  assert.equal(cmp.steps.length, 2);
+  const skill = cmp.steps[1];
+  assert.equal(skill.action, '破命');
+  assert.equal(skill.hits.length, 6);
+  assert.equal(skill.hits[0].afterAttribute, 1717.94);
+  assert.ok(Math.abs(skill.hits[0].afterBonus - 0.7) < 1e-9);
+  assert.equal(cmp.total.before, result.damage.totalExpected);
+  assert.ok(Math.abs(cmp.total.after - 11690.430070715029) < 1e-8);
+  assert.ok(Math.abs(skill.expected.before - 8691.74875285884) < 1e-8);
+  for (const [index, hit] of skill.hits.entries()) {
+    assert.ok(Math.abs(hit.expected.after - (index < 2 ? 4174.912152278323 : 150.31798775165305)) < 1e-8);
+  }
+  assert.ok(Math.abs(cmp.total.delta - cmp.steps.reduce((s, x) => s + x.expected.delta, 0)) < 1e-8);
+  assert.ok(Math.abs(skill.expected.after - skill.hits.reduce((s, x) => s + x.expected.after, 0)) < 1e-8);
+  assert.equal((await tool.execute(compareArgs)).build?.panel.stats.攻击, 1358);
+});
+
+test('只改一件套装，失去湮灭两件并获得攻击两件，未实现项单列', async t => {
+  const tool = comparisonFixture(t, [
+    { ...echo, slot: 0 },
+    { ...echo, id: 2, slot: 1 },
+    { ...echo, id: 3, slot: 2, sonata: { id: 9, name: '不绝余音', pieces: 1 } },
+  ]);
+  const { comparison: c } = await tool.execute({ ...compareArgs, compareEcho: { slot: 2, sonataId: 9 } });
+  assert.ok(c?.total);
+  assert.equal(c.panel.湮灭伤害加成.delta, -10);
+  assert.equal(c.panel.攻击.delta, 100);
+  assert.deepEqual(c.sets.after, { '6': 1, '9': 2 });
+  assert.deepEqual(c.excluded.after, ['echo_active']);
+  assert.equal(c.swap.after.mainStat.value, '30%');
+  for (const compareEcho of [{ slot: 2 }, { slot: 5, mainStat: '攻击' }, { slot: 2, sonataId: 9999 }]) {
+    await assert.rejects(tool.execute({ ...compareArgs, compareEcho }));
+  }
+  await assert.rejects(tool.execute({ character: 1604, compareEcho: { slot: 2, mainStat: '攻击' } }));
+});
+
+test('五件变四件后沉日劫明到期指令失效，不拿成功前缀与完整整段比较', async t => {
+  const items = [0, 1, 2, 3, 4].map(slot => ({ ...echo, id: slot + 1, slot, cost: [4, 3, 3, 1, 1][slot] }));
+  const tool = comparisonFixture(t, items);
+  const steps = [compareArgs.steps[0], { type: 'stateExpired', state: '沉日劫明' }, compareArgs.steps[1]];
+  const result = await tool.execute({ ...compareArgs, steps, compareEcho: { slot: 2, sonataId: 9 } });
+  assert.ok(result.ok && result.comparison);
+  assert.equal(result.comparison.failure?.step, 2);
+  assert.equal(result.comparison.failure?.reason.type, 'inactive_state');
+  assert.equal(result.comparison.total, null);
+  assert.deepEqual(result.comparison.steps, []);
+  const reverse = await tool.execute({
+    ...compareArgs,
+    steps: [...steps, compareArgs.steps[1]],
+    compareEcho: { slot: 2, mainStat: '攻击' },
+  });
+  assert.equal(reverse.ok, false);
+  assert.equal(reverse.comparison?.total, null);
+});
+
+test('缺技能等级时保留面板与未结算命中，只有换装输入时不把零伤害当作对比', async t => {
+  const tool = comparisonFixture(t, [{ ...echo, slot: 1 }]);
+  const args = { ...compareArgs, compareEcho: { slot: 2, mainStat: '攻击' } };
+  const missing = await tool.execute({ ...args, steps: [{ type: 'input', input: 'basicAttack' }] });
+  assert.equal(missing.comparison?.unresolved[0].reason, 'missing_skill_level');
+  assert.equal(missing.comparison?.total, null);
+  const panel = await tool.execute({ ...args, steps: [] });
+  assert.equal(panel.comparison?.panel.攻击.delta, 300);
+  assert.equal(panel.comparison?.total, null);
 });

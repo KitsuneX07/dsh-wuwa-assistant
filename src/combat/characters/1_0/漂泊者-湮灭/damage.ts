@@ -14,14 +14,15 @@ export interface HavocRoverDamageSetup
     | 'independentMultipliers'
   > {
   attack: number;
+  baseAttack?: number;
   havocBonus?: number;
-  typeBonus?: Partial<Record<Hit['damageType'] | 'outro', number>>;
+  typeBonus?: Partial<Record<Hit['damageType'] | 'outro' | 'echo', number>>;
   skillLevels: Partial<Record<number, number>>;
   enemy: { id: string; level: number; havocResistance: number };
 }
 
 type Hit = Extract<BattleEvent, { type: 'hit' }>;
-type DirectHit = Hit | Extract<BattleEvent, { type: 'outroHit' }>;
+type DirectHit = Hit | Extract<BattleEvent, { type: 'outroHit' | 'echoHit' }>;
 type SettledHit = {
   step: number;
   event: DirectHit;
@@ -56,7 +57,7 @@ export function settleHavocRoverDamage(events: readonly (readonly BattleEvent[])
         subtotalExpected += expected;
         continue;
       }
-      if (event.type !== 'hit' && event.type !== 'outroHit') continue;
+      if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
       if (event.target !== setup.enemy.id || event.source !== 1604) {
         unresolved.push({
           step: index + 1,
@@ -80,6 +81,7 @@ export function settleHavocRoverDamage(events: readonly (readonly BattleEvent[])
         }
         multiplier = rate / 10000;
       } else {
+        if (event.type === 'echoHit') skillLevel = event.skillLevel;
         multiplier = event.attackMultiplier;
       }
       const input = prepareHit(event, multiplier, setup);
@@ -92,12 +94,18 @@ export function settleHavocRoverDamage(events: readonly (readonly BattleEvent[])
 }
 
 function prepareHit(event: DirectHit, multiplier: number, setup: HavocRoverDamageSetup): DirectDamageInput {
-  const type = event.type === 'hit' ? event.damageType : 'outro';
+  const type = event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
   let bonus = (setup.havocBonus ?? 0) + (setup.typeBonus?.[type] ?? 0);
+  let attribute = setup.attack;
   let critRate = setup.critRate;
   let resistance = setup.enemy.havocResistance;
   for (const modifier of event.modifiers) {
     switch (modifier.stat) {
+      case 'attackPercent':
+        if (setup.baseAttack === undefined) throw new RangeError('missing_base_attack');
+        attribute += setup.baseAttack * modifier.value;
+        break;
+      case 'damageBonus':
       case 'havocBonus':
       case 'resonanceSkillBonus':
         bonus += modifier.value;
@@ -114,7 +122,7 @@ function prepareHit(event: DirectHit, multiplier: number, setup: HavocRoverDamag
   }
   return {
     level: setup.level,
-    attribute: setup.attack,
+    attribute,
     multiplier,
     bonus,
     critRate,

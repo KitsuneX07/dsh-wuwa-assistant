@@ -1,5 +1,6 @@
 import type { Character } from '../../shared/protocol.ts';
-import type { HavocRoverDamageSetup } from '../../combat/index.ts';
+import { leadEffect } from '../../shared/effects/index.ts';
+import { 千古洑流, 梦魇无冠者, 沉日劫明, type HavocRoverDamageSetup } from '../../combat/index.ts';
 import { preparePanel } from './panel.ts';
 
 const nodes = new Map([
@@ -12,14 +13,32 @@ const nodes = new Map([
 
 export function prepareHavocRover(
   c: Character,
-  enemy: { enemyLevel: number; havocResistance: number },
+  enemy: { enemyLevel: number; havocResistance: number; echoSkillLevel?: number },
   updatedAt?: number,
   issue?: string,
 ) {
   const panel = preparePanel(c);
-  // First-slot effects apply in combat, outside the saved static sheet.
+  const lead = leadEffect(c.echoes.items);
+  const equipment = {
+    weapon:
+      c.weapon?.id === 21020015 &&
+      c.weapon.resonanceLevel !== undefined &&
+      !panel.gaps.includes('weapon_rank') &&
+      !panel.gaps.includes('weapon_base')
+        ? 千古洑流(c.weapon.resonanceLevel)
+        : undefined,
+    sonata: 沉日劫明(panel.sets[6] ?? 0),
+    echo: lead?.id === 6000090 ? 梦魇无冠者(enemy.echoSkillLevel ?? 5) : undefined,
+  };
+  const covered = new Set([
+    equipment.weapon && 'weapon_conditional',
+    equipment.sonata && 'sonata:6:5',
+    equipment.echo && 'echo_active',
+  ]);
+  panel.excluded = panel.excluded.filter(effect => !covered.has(effect));
+  // Modeled lead effects are applied on individual hits.
   const stats = { ...panel.stats };
-  for (const { stat, value } of panel.leadBonuses) stats[stat] = (stats[stat] ?? 0) + value;
+  if (!equipment.echo) for (const { stat, value } of panel.leadBonuses) stats[stat] = (stats[stat] ?? 0) + value;
   const skillLevels: Record<number, number> = {};
   for (const skill of c.skills) {
     const node = nodes.get(skill.type);
@@ -29,6 +48,7 @@ export function prepareHavocRover(
   const setup: HavocRoverDamageSetup = {
     level: c.level,
     attack: stats.攻击,
+    baseAttack: panel.baseAttack,
     critRate: percent('暴击'),
     critDamage: percent('暴击伤害'),
     havocBonus: percent('湮灭伤害加成'),
@@ -52,6 +72,7 @@ export function prepareHavocRover(
     character: c.id,
     breach: c.breach,
     weapon,
+    equipment,
     sequence: c.chainUnlocked,
     passives,
     panel,

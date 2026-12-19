@@ -1,3 +1,4 @@
+import { startEquipment } from './equipment.ts';
 import { createEstimates } from './estimates.ts';
 import type {
   CastCommand,
@@ -20,6 +21,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
   if (hp && (!Number.isFinite(hp.current) || !Number.isFinite(hp.max) || hp.current <= 0 || hp.current > hp.max))
     throw new RangeError('invalid_hp');
   const initial = structuredClone(options);
+  const gear = startEquipment(initial.equipment ?? {});
+  const echo = initial.equipment?.echo;
+  function echoBlocked(): Blocked | null {
+    if (!state.active) return { type: 'off_field' };
+    return echo && !gear.charges ? { type: 'cooldown', group: echo.source } : null;
+  }
   const steps: Command[] = [];
   function record() {
     const assumptions = steps.flatMap((step, index) =>
@@ -114,6 +121,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     const inputs = model.resolve(state);
     const estimatedInputs: Partial<Record<Input, string>> = {};
     const actions = Object.fromEntries(model.actions.map(action => [action.id, check(action, inputs)]));
+    if (echo) actions[echo.source] = echoBlocked();
     for (const action of model.actions) {
       if (actions[action.id]) continue;
       const resource = estimatedSelection(action);
@@ -121,6 +129,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     }
     return {
       ...(hp ? { hp: { ...hp } } : {}),
+      ...(initial.equipment ? { equipment: gear.observe() } : {}),
       states: [...states],
       debuffs: [...debuffs],
       passives: [...passives],
@@ -181,6 +190,28 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
   function cast(command: CastCommand) {
     const inputs = model.resolve(state);
     const id = command.type === 'input' ? inputs[command.input] : command.action;
+    if (echo && id === echo.source) {
+      const reason = echoBlocked();
+      if (reason) return { ok: false as const, reason };
+      const events: BattleEvent[] = [
+        { type: 'cast', action: id },
+        {
+          type: 'echoHit',
+          skillLevel: echo.level,
+          source: model.id,
+          target,
+          action: id,
+          damageId: echo.damageId,
+          attackMultiplier: echo.multiplier,
+          modifiers: [...(model.modifiers?.({}, state) ?? []), ...gear.modifiers('echo')],
+        },
+      ];
+      gear.echoHit(events);
+      recover('resonance', echo.energy, events);
+      state.previous = undefined;
+      steps.push({ ...command });
+      return { ok: true as const, action: id, events };
+    }
     const action = model.actions.find(action => action.id === id);
     if (!action) return { ok: false as const, reason: { type: 'unknown_action' } as const };
     const reason = check(action, inputs);
@@ -188,6 +219,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
     const dependency = estimatedResource ? { estimatedResource } : {};
     if (reason) return { ok: false as const, reason, ...dependency };
     const events: BattleEvent[] = [{ type: 'cast', action: action.id, ...dependency }];
+    gear.cast(action.input, events);
     if (action.swap) {
       state.active = action.swap === 'in';
       events.push({ type: 'swap', active: state.active });
@@ -231,7 +263,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
           node,
           rateSource: 'description',
           attackMultiplier,
-          modifiers: model.modifiers?.(action, state) ?? [],
+          modifiers: [...(model.modifiers?.(action, state) ?? []), ...gear.modifiers(action.damageType)],
         });
     }
     if (action.damageType)
@@ -244,7 +276,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
           node: action.node,
           damageId,
           damageType: action.damageType,
-          modifiers: model.modifiers?.(action, state) ?? [],
+          modifiers: [...(model.modifiers?.(action, state) ?? []), ...gear.modifiers(action.damageType)],
         });
         const [resonance, concerto] = model.hitEnergy[damageId];
         recover('resonance', resonance, events);
@@ -290,10 +322,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions) {
       state.previous = 'dodgeSuccess';
       events.push({ type: 'dodgeSuccess' });
     } else if (change.type === 'cooldownReady') {
-      if (!cooldowns.delete(change.group)) return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
+      if (!gear.recharge(change.group) && !cooldowns.delete(change.group))
+        return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
       events.push({ type: 'cooldown', group: change.group, active: false });
     } else {
-      if (!states.delete(change.state) && !debuffs.delete(change.state))
+      if (!states.delete(change.state) && !debuffs.delete(change.state) && !gear.expire(change.state))
         return { ok: false as const, reason: { type: 'inactive_state' } as const };
       events.push({ type: 'state', state: change.state, active: false });
       const resource = model.exhaustOnExpiry?.[change.state];

@@ -130,9 +130,15 @@ export function preparePanel(c: Character) {
     // Keep the raw curve in contributions, but truncate each base before combining them.
     target[stat] = (target[stat] ?? 0) + (unit === 'base' ? Math.floor(value) : value);
   }
+  const baseAttack = stats.攻击;
+  const breakdown: Record<string, { base: number; percent: number; flat: number }> = Object.create(null);
   for (const stat of baseAttributes) {
-    if (stats[stat] !== undefined)
-      stats[stat] = floorPanel(stats[stat] * (1 + (pct[stat] ?? 0) / 100) + (flat[stat] ?? 0));
+    const base = stats[stat];
+    if (base === undefined) continue;
+    const percent = pct[stat] ?? 0;
+    const fixed = flat[stat] ?? 0;
+    breakdown[stat] = { base, percent, flat: fixed };
+    stats[stat] = floorPanel(base * (1 + percent / 100) + fixed);
   }
   for (const [stat, value] of Object.entries(pct)) {
     if (!baseAttributes.has(stat)) stats[stat] = floorPanel(value * 10) / 10;
@@ -144,6 +150,8 @@ export function preparePanel(c: Character) {
   });
   return {
     version: data.version,
+    baseAttack,
+    breakdown,
     leadBonuses,
     stats,
     comparison,

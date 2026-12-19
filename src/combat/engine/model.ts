@@ -1,3 +1,4 @@
+import type { Equipment } from './equipment.ts';
 export type Input =
   | 'basicAttack'
   | 'resonanceSkill'
@@ -10,6 +11,7 @@ export type Input =
   | 'intro';
 export interface BattleOptions {
   character: number;
+  equipment?: Equipment;
   active?: boolean;
   sequence?: number;
   hp?: { current: number; max: number };
@@ -81,7 +83,7 @@ export type Action = ActionBase &
 
 export interface Modifier {
   source: string;
-  stat: 'resonanceSkillBonus' | 'havocBonus' | 'critRate' | 'havocResistance';
+  stat: 'damageBonus' | 'attackPercent' | 'resonanceSkillBonus' | 'havocBonus' | 'critRate' | 'havocResistance';
   value: number;
 }
 
@@ -103,7 +105,7 @@ export interface CharacterModel {
   resources: Record<string, number>;
   actions: readonly Action[];
   validInitialState(state: State): boolean;
-  modifiers?(action: Action, state: State): Modifier[];
+  modifiers?(action: Pick<Action, 'damageType'>, state: State): Modifier[];
   exhaustOnExpiry?: Record<string, string>;
   onEnter?(name: string, state: State, reset: (group: string, source: string) => void): void;
   resolve(state: State): Inputs;
@@ -118,6 +120,17 @@ export type CastCommand = { type: 'execute'; action: string } | { type: 'input';
 export type Command = Assumption | CastCommand;
 
 export type BattleEvent =
+  | {
+      type: 'echoHit';
+      skillLevel: number;
+      source: number;
+      target: string;
+      action: string;
+      damageId: number;
+      attackMultiplier: number;
+      modifiers: Modifier[];
+    }
+  | { type: 'equipment'; source: string; stacks: number; seconds: number }
   | {
       type: 'outroHit';
       source: number;

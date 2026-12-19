@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle, settleHavocRoverDamage } from '../../../index.ts';
+import { 千古洑流, 梦魇无冠者, 沉日劫明, createBattle, settleHavocRoverDamage } from '../../../index.ts';
 
 const setup = {
   level: 90,
@@ -160,4 +160,20 @@ test('三套强化普攻攻略回放，44 击全部结算，非法后缀不产�
   const saved = battle.record();
   const replay = createBattle(saved.initial).run(saved.steps);
   assert.deepEqual(settleHavocRoverDamage(replay.events, options), report);
+});
+
+test('行刃和破命各叠一次，增攻仅乘基础攻击，失败的破命不触发', () => {
+  const equipment = { weapon: 千古洑流(1), sonata: 沉日劫明(5), echo: 梦魇无冠者(5) };
+  for (const sequence of [0, 2]) {
+    const battle = createBattle({ character: 1604, target: 'boss', resources: { 暗流: 60 }, sequence, equipment });
+    const result = battle.run(['行刃', '灭音', '破命', '强化普攻第一段'].map(action => ({ type: 'execute', action })));
+    assert.equal(result.ok, sequence === 2);
+    assert.equal(result.state.equipment?.stacks.千古洑流, sequence === 2 ? 2 : 1);
+    const settled = settleHavocRoverDamage(result.events, { ...setup, baseAttack: 999, skillLevels: { 2: 8, 7: 10 } });
+    assert.ok(settled.totalExpected);
+    for (const { step, input } of settled.hits) {
+      near(input.attribute, step < 3 ? 2059.94 : 2119.88);
+      near(input.bonus ?? 0, (sequence ? [0.42, 0.195, 0.495, 0.39] : [0.12, 0.195])[step - 1]);
+    }
+  }
 });

@@ -1,10 +1,15 @@
 {
-  "combat": "模拟漂泊者·湮灭（1604）的单人动作和资源。提供 saved 时使用已保存的暗主练度结算直伤。省略 steps 查初始状态和估测目录。不计算耗时。",
-  "combatSaved": "从当前所选账号读取已保存练度，不能同时指定 sequence 或 passives。enemyLevel 为敌人等级，havocResistance 为湮灭抗性，10% 填 0.1。",
+  "combat": "模拟漂泊者·湮灭（1604）的单人动作和资源。提供 saved 时使用已保存的暗主练度结算直伤，可用 compareEcho 试换一件声骸。省略 steps 查初始状态和估测目录。不计算耗时。",
+  "combatCompare": "配合 saved，试换指定槽位（1–5）的满级五星 COST 3 声骸。mainStat 选攻击或湮灭伤害加成（均为 30%），sonataId 选套装，至少填一项。保留副词条。",
+  "combatCompareInvalid": "请检查槽位、声骸等级与品质、百分比主词条和套装 ID。仅支持满级五星 COST 3。",
+  "combatComparisonScope": "仅试算，未检查该声骸能否产出指定套装。comparison 为换装结果，delta 为换后减换前，relative 为相对变化率。无命中时只比较面板。total 为空时请核对两侧失败步骤或未结算命中，不能比较整段。面板精度可能影响微小差距。",
+  "combatComparisonExcluded": "有未模拟的装备效果，请列出 comparison.excluded 两侧的缺项。若缺项可能改变优劣，请勿据此推荐换装。",
+  "combatSaved": "从当前所选账号读取已保存练度，不能同时指定 sequence 或 passives。enemyLevel 为敌人等级，havocResistance 为湮灭抗性，10% 填 0.1。首位梦魇·无冠者可选 echoSkillLevel（1–5，默认 5）。",
   "combatMissing": "当前所选账号缺少漂泊者·湮灭（1604）详情。请切换到湮灭形态并更新保存数据。",
   "combatGaps": "练度信息不足，无法结算。缺失项为 ",
+  "combatEchoDefault": "未指定声骸技能等级，梦魇·无冠者默认按满级（5 级）结算。",
   "combatSavedScope": "按已保存的常驻面板、基础回能和全命中结算。build.panel.comparison 为重建值减库街区显示值，百分比用百分点。excluded 列出未计入的装备效果。请说明未计入项及差异。失败时只结算成功步骤，totalExpected 为空表示有未结算的命中。",
-  "combatSteps": "最多 64 步。input 按当前状态选招，execute 指定中文招式。jump 后短按下落，dodgeSuccess 后短按闪反。后台用 intro 变奏或 swapIn 普通入场，swapOut 满协奏自动延奏。cooldownReady 和 stateExpired 声明自然到期。每次从所给起点独立运行。",
+  "combatSteps": "最多 64 步。input 按当前状态选招，execute 指定中文招式。jump 后短按下落，dodgeSuccess 后短按闪反。后台用 intro 变奏或 swapIn 普通入场，swapOut 满协奏自动延奏。cooldownReady 和 stateExpired 声明自然到期。每次从所给起点独立运行。装备增益用 stateExpired 指定装备中文名到期。execute 梦魇·无冠者消耗一次，cooldownReady 同名恢复一次。",
   "combatBasis": {
     "similar_basic": "常态空中攻击参考普攻第一段，估测回复 5 点。",
     "similar_heavy": "常态闪避反击参考重击，估测回复 13 点。",

@@ -15,3 +15,6 @@ export function createBattle(options: BattleOptions) {
   if (!model) throw new RangeError('unknown_character');
   return startBattle(model, options);
 }
+export { 千古洑流 } from './weapons/千古洑流/index.ts';
+export { 梦魇无冠者 } from './echoes/2_0/梦魇·无冠者/index.ts';
+export { 沉日劫明 } from './sonatas/沉日劫明/index.ts';

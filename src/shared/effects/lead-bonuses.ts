@@ -136,20 +136,25 @@ const leadRules: Record<number, readonly LeadRule[]> = {
  * empty slot, so its saved order is the original slot order. A shorter saved roster cannot
  * prove which slot was first and gets no lead bonus until it is refreshed.
  */
+export function leadEffect(items: readonly CharacterEcho[]) {
+  const lead =
+    items.find(item => item.slot === 0) ??
+    (items.length === 5 && items.every(item => item.slot === undefined) ? items[0] : undefined);
+  if (!lead) return;
+  // The game id is the stable key; a saved echo whose id differs from the catalog can still be
+  // matched by its exact name, so a naming/id mismatch never silently drops a lead effect.
+  return (
+    leadEchoEffects.find(candidate => candidate.id === lead.id) ??
+    leadEchoEffects.find(candidate => candidate.name === lead.name)
+  );
+}
+
 export function permanentLeadBonuses(
   items: readonly CharacterEcho[],
   element: string,
   character?: CharacterContext,
 ): EchoStatBonus[] {
-  const lead =
-    items.find(item => item.slot === 0) ??
-    (items.length === 5 && items.every(item => item.slot === undefined) ? items[0] : undefined);
-  if (!lead) return [];
-  // The game id is the stable key; a saved echo whose id differs from the catalog can still be
-  // matched by its exact name, so a naming/id mismatch never silently drops a lead effect.
-  const effect =
-    leadEchoEffects.find(candidate => candidate.id === lead.id) ??
-    leadEchoEffects.find(candidate => candidate.name === lead.name);
+  const effect = leadEffect(items);
   if (!effect) return [];
   const rules = leadRules[effect.id];
   if (!rules) return [];
