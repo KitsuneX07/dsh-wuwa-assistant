@@ -1,0 +1,37 @@
+name: Verify Nanoka snapshot
+
+# The plugin pins one Nanoka version, so the snapshot must not change unless a human bumps the pin.
+# Re-syncing on a schedule turns a silently rewritten or withdrawn pinned version into a red build.
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-nanoka
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: npm ci
+        env:
+          HUSKY: '0'
+      - run: npm run sync:nanoka
+      - run: npm run gen:effects
+      - run: npm run gen:combat-stats
+      - run: npm test
+      - name: Fail when the pinned version no longer produces the committed files
+        run: |
+          git add -A
+          git diff --cached --exit-code
