@@ -4,7 +4,7 @@ import { createBattle, type Input } from '../../../index.ts';
 
 const inputs = (...keys: Input[]) => keys.map(input => ({ type: 'input' as const, input }));
 test('08:04 普通切入接四五段，技能解放后两次强化空攻接普通第三段，显式指定盛放', () => {
-  const b = createBattle({ character: 1503, active: false, resources: { resonance: 175 } });
+  const b = createBattle({ character: 1503, sequence: 0, active: false, resources: { resonance: 175 } });
   const r = b.run(
     inputs(
       'swapIn',
@@ -174,7 +174,7 @@ test('光合四层封顶，三击只消耗一层，缺耐力拒绝时保留资�
 });
 
 test('光合标记在多段首击后响应，协同不触发自身', () => {
-  const r = createBattle({ character: 1503, resources: { resonance: 175 } }).run(
+  const r = createBattle({ character: 1503, sequence: 0, resources: { resonance: 175 } }).run(
     inputs('liberation', 'resonanceSkill'),
   );
   assert.deepEqual(

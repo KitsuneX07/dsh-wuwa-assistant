@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle } from '../../../index.ts';
+import { createBattle as startReplay, type BattleOptions } from '../../../index.ts';
+// Isolate the character kit from the default weapon, Echo and sequence.
+const createBattle = (options: BattleOptions) => startReplay({ equipment: {}, ...options });
 
 test('行刃在施放时获得一次暗流，两次命中分别引用共鸣技能倍率', () => {
   const battle = createBattle({ character: 1604, target: 'enemy' });

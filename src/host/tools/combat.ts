@@ -1,8 +1,9 @@
+import { templateCharacter, battleTarget } from '../../combat/builds/templates.ts';
 import { changeEcho, compareEchoBuild } from '../combat/compare.ts';
 import { z } from 'zod';
 import { selectedRoster } from './characters.ts';
 import type { Credentials } from '../grant.ts';
-import { prepareCombatant } from '../combat/combatant.ts';
+import { prepareCombatant } from '../../combat/builds/combatant.ts';
 import { validResistances, createBattle, settleCharacterDamage, type Estimate } from '../../combat/index.ts';
 import { output, type Text } from './common.ts';
 
@@ -31,6 +32,12 @@ const command = z.discriminatedUnion('type', [
 ]);
 
 export function combatTool(text: Text, credentials?: Credentials) {
+  const target = z.strictObject({
+    enemyLevel: z.int().positive().optional(),
+    glacioResistance: z.number().optional(),
+    havocResistance: z.number().optional(),
+    spectroResistance: z.number().optional(),
+  });
   const args = z.strictObject({
     character: z.union([z.literal(1102), z.literal(1604), z.literal(1503)]),
     compareEcho: z
@@ -41,14 +48,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
       })
       .optional()
       .describe(text.combatCompare),
-    saved: z
-      .strictObject({
-        enemyLevel: z.int().positive(),
-        glacioResistance: z.number().optional(),
-        havocResistance: z.number().optional(),
-        spectroResistance: z.number().optional(),
-        echoSkillLevel: z.int().min(1).max(5).optional(),
-      })
+    enemy: target.optional().describe(text.combatEnemy),
+    saved: target
+      .extend({ echoSkillLevel: z.int().min(1).max(5).optional() })
       .optional()
       .describe(text.combatSaved),
     targetHpRatio: z.number().min(0).max(1).optional(),
@@ -103,28 +105,41 @@ export function combatTool(text: Text, credentials?: Credentials) {
     async execute(raw: unknown, exec?: { signal: AbortSignal }) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
-      const { steps = [], saved, compareEcho, ...options } = parsed.data;
-      let prepared: ReturnType<typeof prepareCombatant> | undefined;
-      let change: ReturnType<typeof changeEcho>;
-      if (compareEcho && (!saved || (!compareEcho.mainStat && !compareEcho.sonataId))) throw new Error(text.invalid);
+      const { steps = [], saved, enemy, compareEcho, ...options } = parsed.data;
       const verina = options.character === 1503;
       const sanhua = options.character === 1102;
-      if (options.character !== 1604 && compareEcho) throw new Error(text.invalid);
+      const manual = options.sequence !== undefined || options.passives !== undefined;
+      if (saved && (manual || enemy)) throw new Error(text.invalid);
+      const template = !manual && !saved ? templateCharacter(options.character) : undefined;
+      if (enemy && !template) throw new Error(text.invalid);
+      let change: ReturnType<typeof changeEcho>;
+      let prepared: ReturnType<typeof prepareCombatant> | undefined;
+      let character = template;
+      let updatedAt: number | undefined;
+      let issue: string | undefined;
+      const conditions = battleTarget(options.character, saved ?? enemy);
+      if (compareEcho && (options.character !== 1604 || (!compareEcho.mainStat && !compareEcho.sonataId)))
+        throw new Error(text.invalid);
+      if ((saved || template) && !validResistances(options.character, conditions)) throw new Error(text.invalid);
       if (saved) {
-        if (!validResistances(options.character, saved)) throw new Error(text.invalid);
-        if (options.sequence !== undefined || options.passives !== undefined) throw new Error(text.invalid);
         const { snapshot } = await selectedRoster(credentials, text, exec?.signal ?? new AbortController().signal);
         const row = snapshot?.rows.find(row => row.id === options.character);
         if (row?.character?.id !== options.character || row.character.element.id !== (sanhua ? 1 : verina ? 5 : 6))
           throw new Error(sanhua ? text.sanhuaMissing : verina ? text.verinaMissing : text.combatMissing);
-        prepared = prepareCombatant(row.character, saved, row.updatedAt, row.issue);
+        character = row.character;
+        updatedAt = row.updatedAt;
+        issue = row.issue;
+      }
+      if (character) {
+        prepared = prepareCombatant(character, conditions, updatedAt, issue);
         if (prepared.panel.gaps.length) throw new Error(text.combatGaps + prepared.panel.gaps.join(', '));
-        if (compareEcho) {
-          change = changeEcho(row.character, compareEcho);
-          if (!change) throw new Error(text.combatCompareInvalid);
-        }
         options.sequence = prepared.sequence;
         options.passives = prepared.passives;
+      }
+      if (compareEcho) {
+        if (!character) throw new Error(text.invalid);
+        change = changeEcho(character, compareEcho);
+        if (!change) throw new Error(text.combatCompareInvalid);
       }
       let battle: ReturnType<typeof createBattle>;
       try {
@@ -135,10 +150,13 @@ export function combatTool(text: Text, credentials?: Credentials) {
       }
       const result = battle.run(steps);
       const { modelVersion, dataVersion, assumptions } = battle.record();
-      const notices = [prepared ? text.combatSavedScope : text.combatScope, text.combatEnergy];
+      const notices = [
+        template ? text.combatTemplateScope : prepared ? text.combatSavedScope : text.combatScope,
+        text.combatEnergy,
+      ];
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
-      if (prepared?.equipment.echo && saved?.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
+      if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
       if (prepared?.issue) notices.push(text.update);
       if (result.estimates.length) notices.push(text.combatEstimates);
       const trace = result.events.flatMap((events, index) => {
@@ -194,8 +212,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
       });
       const damage = prepared ? settleCharacterDamage(options.character, result.events, prepared.setup) : undefined;
       const comparison =
-        change && saved && prepared && damage
-          ? compareEchoBuild(change, saved, options, steps, prepared, damage, result.ok)
+        change && prepared && damage
+          ? compareEchoBuild(change, conditions, options, steps, prepared, damage, result.ok)
           : undefined;
       if (comparison) {
         notices.push(text.combatComparisonScope);
@@ -204,7 +222,16 @@ export function combatTool(text: Text, credentials?: Credentials) {
       }
       return {
         ok: result.ok,
-        ...(prepared ? { build: prepared, damage } : {}),
+        ...(prepared
+          ? {
+              build: {
+                ...prepared,
+                source: template ? ('template' as const) : ('saved' as const),
+                ...(template ? { slots: template.echoes.items } : {}),
+              },
+              damage,
+            }
+          : {}),
         ...(comparison ? { comparison } : {}),
         modelVersion,
         dataVersion,

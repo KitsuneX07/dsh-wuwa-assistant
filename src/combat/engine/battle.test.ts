@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createBattle, 无常凶鹭, type BattleEvent } from '../index.ts';
+import { createBattle, settleCharacterDamage, 无常凶鹭, type BattleEvent } from '../index.ts';
 
 type Change = Extract<BattleEvent, { type: 'resource' }>;
 const changes = (events: readonly BattleEvent[], kind: string) =>
@@ -115,4 +115,12 @@ test('单人接口：不再接受协奏资源，输入格式校验保留', () =>
   assert.throws(() => createBattle({ character: 1604, resources: { resonance: -1 } }), /invalid_resource/);
   assert.throws(() => createBattle({ character: 1604, resources: { resonance: 126 } }), /invalid_resource/);
   assert.equal('concerto' in createBattle({ character: 1604 }).observe().resources, false);
+});
+
+test('暗主单人默认模板可直接结算，显式手动配装保留独立行为', () => {
+  const battle = createBattle({ character: 1604 });
+  const result = battle.run([{ type: 'input', input: 'liberation' }]);
+  assert.equal(result.state.sequence, 6);
+  assert.equal(settleCharacterDamage(1604, result.events).hits[0].input.attribute, 2000);
+  assert.equal(createBattle({ character: 1604, equipment: {} }).observe().sequence, 0);
 });

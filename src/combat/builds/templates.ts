@@ -1,0 +1,118 @@
+import type { Character, CharacterStat } from '../../shared/protocol.ts';
+import { prepareCombatant } from './combatant.ts';
+import { verinaTemplate } from '../characters/1_0/维里奈/template.ts';
+import { sanhuaTemplate } from '../characters/1_0/散华/template.ts';
+import { havocTemplate } from '../characters/1_0/漂泊者-湮灭/template.ts';
+
+import data from './stats.generated.json' with { type: 'json' };
+
+type Stat = readonly [name: string, value: string];
+type Slot = readonly [cost: 1 | 3 | 4, main: Stat, secondary: Stat, ...substats: Stat[]];
+type Slots = readonly [Slot, Slot, Slot, Slot, Slot];
+type DamageBonus = '普攻伤害加成' | '重击伤害加成' | '共鸣技能伤害加成' | '共鸣解放伤害加成';
+type DefaultSlots = { damageBonus: DamageBonus; leadMain?: Stat };
+export interface BuildTemplate {
+  id: number;
+  name: string;
+  element: Character['element'];
+  sequence: number;
+  starLevel: number;
+  weapon: { id: number; name: string; rank: number; starLevel: number; type: Character['weaponType'] };
+  sonata: { id: number; name: string };
+  lead: { id: number; name: string };
+  slots: Slots | DefaultSlots;
+}
+
+function defaultLeadMain(t: BuildTemplate): Stat {
+  const weaponStat = data.weapons[String(t.weapon.id) as keyof typeof data.weapons]?.stat;
+  if (weaponStat !== '暴击' && weaponStat !== '暴击伤害' && weaponStat !== '攻击')
+    throw new RangeError('missing_template_echo_main_stat');
+  return weaponStat === '暴击' ? ['暴击伤害', '44%'] : ['暴击', '22%'];
+}
+
+function defaultSlots(t: BuildTemplate, { damageBonus, leadMain }: DefaultSlots): Slots {
+  const main = leadMain ?? defaultLeadMain(t);
+  const crit: Stat = ['暴击', '8.1%'];
+  const cd: Stat = ['暴击伤害', '16.2%'];
+  const elemental: Slot = [3, [`${t.element.name}伤害加成`, '30%'], ['攻击', '100'], crit, cd, [damageBonus, '8.6%']];
+  const attack: Slot = [1, ['攻击', '18%'], ['生命', '2280'], crit, cd, ['攻击', '8.6%']];
+  return [[4, main, ['攻击', '150'], crit, cd], elemental, elemental, attack, attack];
+}
+
+const templates = new Map<number, BuildTemplate>([
+  [havocTemplate.id, havocTemplate],
+  [sanhuaTemplate.id, sanhuaTemplate],
+  [verinaTemplate.id, verinaTemplate],
+]);
+const stat = ([name, value]: Stat): CharacterStat => ({ name, value });
+const skills = ['常态攻击', '共鸣技能', '共鸣解放', '变奏技能', '共鸣回路'];
+// Produce fresh input for the same panel reconstruction used by saved builds.
+// Non-lead slots have no particular species in a standard stat set.
+export function templateCharacter(id: number): Character | undefined {
+  const t = templates.get(id);
+  if (!t) return;
+  const { weapon } = t;
+  const slots = 'damageBonus' in t.slots ? defaultSlots(t, t.slots) : t.slots;
+  const items = slots.map(([cost, main, secondary, ...subs], slot) => ({
+    ...(slot === 0 ? t.lead : { id: 0, name: '' }),
+    slot,
+    cost,
+    quality: 5,
+    level: 25,
+    sonata: { ...t.sonata, pieces: slots.length },
+    mainStats: [stat(main), stat(secondary)],
+    subStats: subs.map(stat),
+  }));
+  return {
+    id,
+    name: t.name,
+    starLevel: t.starLevel,
+    element: { ...t.element },
+    level: 90,
+    breach: 6,
+    weaponType: { ...weapon.type },
+    weapon: {
+      id: weapon.id,
+      name: weapon.name,
+      typeId: weapon.type.id,
+      starLevel: weapon.starLevel,
+      level: 90,
+      breach: 6,
+      resonanceLevel: weapon.rank,
+      mainStats: [],
+    },
+    chainUnlocked: t.sequence,
+    chains: [],
+    attributes: [],
+    skills: skills.map(type => ({ type, name: type, level: 10 })),
+    skillBreakList: [2, 3].flatMap(row => skills.map((_, i) => `${row}-${i + 1}`)),
+    echoes: { cost: items.reduce((sum, item) => sum + item.cost, 0), items },
+  };
+}
+type Target = Parameters<typeof prepareCombatant>[1];
+export function battleTarget(id: number, options: Partial<Target> = {}): Target {
+  const target = { ...options, enemyLevel: options.enemyLevel ?? 100 };
+  if (
+    options.glacioResistance !== undefined ||
+    options.spectroResistance !== undefined ||
+    options.havocResistance !== undefined
+  )
+    return target;
+  switch (id) {
+    case 1102:
+      return { ...target, glacioResistance: 0.1, havocResistance: 0.1 };
+    case 1503:
+      return { ...target, spectroResistance: 0.1 };
+    case 1604:
+      return { ...target, havocResistance: 0.1 };
+    default:
+      throw new RangeError('unknown_character');
+  }
+}
+export function prepareTemplate(id: number, enemy?: Partial<Target>) {
+  const c = templateCharacter(id);
+  if (!c) return;
+  const build = prepareCombatant(c, battleTarget(id, enemy));
+  if (build.panel.gaps.length) throw new RangeError('invalid_template');
+  return build;
+}

@@ -146,7 +146,12 @@ test('固定的加深、减防、无视防御和独立系数逐击生效，乘�
 });
 
 test('三套强化普攻攻略回放，44 击全部结算，非法后缀不产生伤害', () => {
-  const battle = createBattle({ character: 1604, target: 'boss', resources: { 暗流: 100, resonance: 125 } });
+  const battle = createBattle({
+    character: 1604,
+    equipment: {},
+    target: 'boss',
+    resources: { 暗流: 100, resonance: 125 },
+  });
   const chain = ['闪避', '强化普攻第一段', '强化普攻第二段', '强化普攻第三段', '强化普攻第四段', '强化普攻第五段'];
   const result = battle.run(
     ['灭音', ...chain, '破命', ...chain, ...chain, '临渊死寂', '临渊死寂'].map(action => ({ type: 'execute', action })),

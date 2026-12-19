@@ -189,6 +189,7 @@ test('wuwa_combat renders model estimates and flags the action relying on them, 
   assert.deepEqual(query.estimates, []);
   const args = {
     character: 1604,
+    sequence: 0,
     resources: { 暗流: 95 },
     steps: [
       { type: 'input', input: 'basicAttack' },

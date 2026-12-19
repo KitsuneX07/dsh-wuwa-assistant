@@ -1,3 +1,5 @@
+import { prepareTemplate } from './builds/templates.ts';
+export { prepareTemplate };
 import { sanhua } from './characters/1_0/散华/index.ts';
 import { rates as sanhuaRates } from './characters/1_0/散华/data.ts';
 import { rates as verinaRates } from './characters/1_0/维里奈/data.ts';
@@ -45,15 +47,32 @@ export function validResistances(character: number, enemy: Partial<DamageSetup['
 export function settleCharacterDamage(
   character: number,
   events: readonly (readonly BattleEvent[])[],
-  setup: DamageSetup,
+  setup: DamageSetup | undefined = prepareTemplate(character)?.setup,
 ) {
   const { rates, element } = lookup(character);
+  if (!setup) throw new RangeError('missing_build');
   if (!validResistances(character, setup.enemy)) throw new RangeError('invalid_resistance');
   return settleDamage(character, rates, events, setup, element);
 }
 
+// Explicit build inputs are complete overrides. Never mix saved or test equipment with a template.
+function defaultBuild(options: BattleOptions) {
+  if (
+    options.sequence !== undefined ||
+    options.passives !== undefined ||
+    options.equipment !== undefined ||
+    options.healingStats !== undefined
+  )
+    return;
+  return prepareTemplate(options.character);
+}
+function withBuild(options: BattleOptions, build: ReturnType<typeof prepareTemplate>) {
+  if (!build) return options;
+  const { sequence, passives, equipment, healingStats } = build;
+  return { ...options, sequence, passives, equipment, healingStats };
+}
 export function createBattle(options: BattleOptions) {
-  return startBattle(lookup(options.character).model, options);
+  return startBattle(lookup(options.character).model, withBuild(options, defaultBuild(options)));
 }
 export { 千古洑流 } from './weapons/千古洑流/index.ts';
 export { 梦魇无冠者 } from './echoes/梦魇·无冠者/index.ts';
@@ -77,6 +96,11 @@ export function createTeam(...args: [members: readonly TeamMember[]]) {
   // 已删除的严格模式与诊断选项不再被静默忽略。
   if (args.length > 1) throw new RangeError('unsupported_options');
   if (args.length !== 1) throw new RangeError('invalid_team');
-  return startTeam(args[0], lookup);
+  const members = args[0].map(member => {
+    const build = defaultBuild(member);
+    if (!build) return member;
+    return { ...withBuild(member, build), energyRegen: member.energyRegen ?? build.panel.stats.共鸣效率 / 100 };
+  });
+  return startTeam(members, lookup);
 }
 export { 轻云出月 } from './sonatas/轻云出月/index.ts';

@@ -10,7 +10,7 @@ import { 千古洑流, createBattle, settleHavocRoverDamage } from '../src/comba
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Character } from '../src/shared/protocol.ts';
-import { preparePanel } from '../src/host/combat/panel.ts';
+import { preparePanel } from '../src/combat/builds/panel.ts';
 
 const rover: Character = {
   id: 1604,
@@ -361,7 +361,7 @@ test('只改一件套装，失去湮灭两件并获得攻击两件，未实现�
   for (const compareEcho of [{ slot: 2 }, { slot: 5, mainStat: '攻击' }, { slot: 2, sonataId: 9999 }]) {
     await assert.rejects(tool.execute({ ...compareArgs, compareEcho }));
   }
-  await assert.rejects(tool.execute({ character: 1604, compareEcho: { slot: 2, mainStat: '攻击' } }));
+  await assert.rejects(tool.execute({ character: 1604, sequence: 0, compareEcho: { slot: 2, mainStat: '攻击' } }));
 });
 
 test('五件变四件后沉日劫明到期指令失效，不拿成功前缀与完整整段比较', async t => {
@@ -533,7 +533,8 @@ test('已保存散华按冷凝结算，五链到期冰绽可追溯。无常凶�
   );
   assert.equal(r.damage.hits[2].input.multiplier, 3.1056);
   assert.equal(r.state.resources.resonance.value, 31.85);
-  assert.deepEqual(r.build.panel.excluded, ['sonata:8:5']);
+  assert.equal(r.build.equipment.sonata?.id, 8);
+  assert.deepEqual(r.build.panel.excluded, []);
   const held = await tool.execute({ character: 1102, saved, steps: [{ ...cast, holdHits: 2 }] });
   assert.deepEqual(
     held.damage?.hits.map(h => h.input.multiplier),
@@ -544,4 +545,123 @@ test('已保存散华按冷凝结算，五链到期冰绽可追溯。无常凶�
   assert.equal(missing.damage?.totalExpected, null);
   assert.equal(missing.damage?.unresolved[0].reason, 'missing_resistance');
   await assert.rejects(tool.execute({ character: 1102, saved: compareArgs.saved }));
+});
+
+test('暗主默认模板独立于存档，按五件标准词条和满级曲线重建面板', async t => {
+  const tool = comparisonFixture(t, []);
+  const r = await tool.execute({ character: 1604, steps: [{ type: 'input', input: 'basicAttack' }] });
+  assert.ok(r.ok && r.build && r.damage);
+  assert.equal(r.build.source, 'template');
+  assert.equal(r.state.sequence, 6);
+  assert.deepEqual(r.state.passives, ['变格', '拢音']);
+  assert.equal(r.build.weapon?.rank, 1);
+  assert.equal(r.build.equipment.echo?.id, 6000090);
+  assert.equal(r.build.panel.sets[6], 5);
+  const { base, percent, flat } = r.build.panel.breakdown.攻击;
+  assert.equal(base, 999);
+  assert.equal(flat, 350);
+  assert.ok(Math.abs(percent - 65.2) < 1e-9);
+  const stats = r.build.panel.stats;
+  assert.deepEqual(
+    [stats.攻击, stats.生命, stats.暴击, stats.暴击伤害, stats.共鸣效率, stats.湮灭伤害加成],
+    [2000, 15385, 69.8, 275, 112.8, 82],
+  );
+  assert.deepEqual(
+    r.build.panel.contributions.filter(c => c.stat === '共鸣效率').map(c => [c.source, c.value]),
+    [
+      ['character', 100],
+      ['weapon_passive', 12.8],
+    ],
+  );
+  assert.deepEqual(r.build.setup.typeBonus, { basic: 0.172, heavy: 0, resonanceSkill: 0, liberation: 0 });
+  const hit = r.damage.hits[0];
+  assert.equal(hit.skillLevel, 10);
+  assert.equal(hit.input.enemyLevel, 100);
+  assert.equal(hit.input.resistance, 0.1);
+  assert.ok(Math.abs((hit.input.bonus ?? 0) - (0.82 + 0.075 + 0.12 + 0.12 + 0.172)) < 1e-10);
+});
+
+test('模板可指定敌人和试换声骸，不访问或污染已保存配装', async t => {
+  const tool = comparisonFixture(t, []);
+  const args = { character: 1604, steps: [{ type: 'input', input: 'liberation' }] };
+  const initial = await tool.execute(args);
+  const r = await tool.execute({
+    ...args,
+    enemy: { enemyLevel: 90, havocResistance: 0.3 },
+    compareEcho: { slot: 2, mainStat: '攻击' },
+  });
+  assert.equal(r.damage?.hits[0].input.enemyLevel, 90);
+  assert.equal(r.damage?.hits[0].input.resistance, 0.3);
+  assert.equal(r.comparison?.panel.攻击.delta, 300);
+  const saved = await tool.execute({ character: 1604, saved: {} });
+  assert.equal(saved.build?.source, 'saved');
+  assert.equal(saved.state.sequence, 1);
+  assert.equal(saved.build?.panel.stats.攻击, 999);
+  assert.deepEqual(await tool.execute(args), initial);
+  await assert.rejects(tool.execute({ ...args, saved: {}, enemy: { enemyLevel: 100 } }));
+});
+
+test('散华和维里奈默认从模板重建面板，双属性 3C 分别强化解放和普攻', async t => {
+  const tool = comparisonFixture(t, []);
+  for (const [character, input, element, bonus] of [
+    [1102, 'liberation', '冷凝', '共鸣解放伤害加成'],
+    [1503, 'basicAttack', '衍射', '普攻伤害加成'],
+  ] as const) {
+    const r = await tool.execute({ character, steps: [{ type: 'input', input }] });
+    assert.ok(r.ok && r.build && r.damage);
+    assert.equal(r.build.source, 'template');
+    const stats = r.build.panel.stats;
+    assert.equal(stats[bonus], 17.2);
+    assert.equal(r.build.weapon?.rank, 1);
+    assert.equal(r.build.equipment.sonata?.pieces, 5);
+    assert.ok(!r.build.panel.contributions.some(c => c.source.startsWith('echo:') && c.stat === '共鸣效率'));
+    const summary = [
+      r.state.sequence,
+      r.build.weapon?.id,
+      r.build.equipment.echo?.id,
+      stats.攻击,
+      stats.生命,
+      stats.暴击,
+      stats.暴击伤害,
+      stats.共鸣效率,
+    ];
+    if (character === 1102) {
+      assert.deepEqual(summary, [6, 21020015, 6000052, 1774, 14622, 69.8, 275, 122.8]);
+      assert.equal(stats.冷凝伤害加成, 72);
+    } else {
+      assert.deepEqual(summary, [2, 21050024, 6000060, 1463, 18797, 45.5, 231, 151.8]);
+      assert.equal(stats.衍射伤害加成, 60);
+      assert.equal(r.build.healingStats?.healingBonus, 0.48);
+      assert.deepEqual(r.build.slots?.[0].mainStats[0], { name: '治疗效果加成', value: '26%' });
+    }
+    assert.ok(Math.abs((r.damage.hits[0].input.bonus ?? 0) - (character === 1102 ? 0.892 : 0.772)) < 1e-10);
+    assert.deepEqual(
+      r.build.slots?.map(s => s.cost),
+      [4, 3, 3, 1, 1],
+    );
+    for (const slot of r.build.slots?.slice(1, 3) ?? []) {
+      assert.deepEqual(slot.mainStats[0], { name: `${element}伤害加成`, value: '30%' });
+      assert.deepEqual(slot.subStats.at(-1), { name: bonus, value: '8.6%' });
+    }
+    assert.equal(r.damage.hits[0].skillLevel, 10);
+    assert.equal(r.damage.hits[0].input.resistance, 0.1);
+    assert.ok((r.damage.totalExpected ?? 0) > 0);
+  }
+});
+
+test('模板按角色和声骸分别使用指定的敌人抗性', async t => {
+  const tool = comparisonFixture(t, []);
+  const steps = [{ type: 'input', input: 'basicAttack' }];
+  const sanhua = await tool.execute({
+    character: 1102,
+    enemy: { glacioResistance: 0.2, havocResistance: 0.3 },
+    steps: [...steps, { type: 'execute', action: '无常凶鹭' }],
+  });
+  assert.deepEqual(
+    sanhua.damage?.hits.map(h => h.input.resistance),
+    [0.2, 0.3],
+  );
+  const verina = await tool.execute({ character: 1503, enemy: { spectroResistance: 0.4 }, steps });
+  assert.equal(verina.damage?.hits[0].input.resistance, 0.4);
+  await assert.rejects(tool.execute({ character: 1503, enemy: { glacioResistance: 0.2 } }));
 });

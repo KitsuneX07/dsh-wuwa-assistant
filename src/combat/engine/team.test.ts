@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createTeam, 无常凶鹭, 轻云出月 } from '../index.ts';
-const rover = { character: 1604 };
-const verina = { character: 1503 };
-const sanhua = { character: 1102 };
+import { createTeam, settleCharacterDamage, 无常凶鹭, 轻云出月 } from '../index.ts';
+const rover = { character: 1604, equipment: {} };
+const verina = { character: 1503, equipment: {} };
+const sanhua = { character: 1102, equipment: {} };
 const modifiersOf = (t: ReturnType<typeof createTeam>, id: number) =>
   t.trace
     .filter(step => step.character === id)
@@ -56,7 +56,7 @@ test('交接方式只由轴决定，与任何状态无关', () => {
 });
 
 test('凛絜仅加深普攻，轻云与凶鹭加成在变奏前交接，普通切换不交接', () => {
-  const t = createTeam([{ character: 1102, equipment: { echo: 无常凶鹭(5), sonata: 轻云出月(5) } }, rover, verina]);
+  const t = createTeam([{ character: 1102 }, rover, verina]);
   t.act({ type: 'execute', action: '无常凶鹭' });
   t.swap(1604, 'intro');
   assert.deepEqual(modifiersOf(t, 1604), ['轻云出月', '无常凶鹭'].sort());
@@ -169,7 +169,7 @@ test('解放冷却仍然生效，零共鸣也能在冷却结束后再放', () =>
 });
 
 test('专属回路、耐力与冷却仍按原规则阻断', () => {
-  const stamina = createTeam([{ character: 1102, stamina: 10 }, rover, verina]);
+  const stamina = createTeam([{ character: 1102, sequence: 0, stamina: 10 }, rover, verina]);
   const blocked = stamina.act({ type: 'execute', action: '重击·爆裂' });
   assert.equal(blocked.ok, false);
   assert.deepEqual(blocked.reason, { type: 'insufficient_resource', resource: 'stamina', current: 10, required: 25 });
@@ -276,4 +276,33 @@ test('维里奈后台光合标记归属本人，队伍增益可到期', () => {
       .at(-1)?.modifiers,
     [],
   );
+});
+
+test('只指定角色时每位成员独立使用开发者模板', () => {
+  const team = createTeam([{ character: 1604 }, { character: 1102 }, { character: 1503 }]);
+  assert.equal(team.observe(1604).sequence, 6);
+  assert.equal(team.observe(1102).sequence, 6);
+  assert.equal(team.observe(1503).sequence, 2);
+  assert.ok(team.act({ type: 'execute', action: '梦魇·无冠者' }).ok);
+  assert.ok(Math.abs(team.observe(1604).resources.resonance.value - 4.13976) < 1e-10);
+});
+
+test('零共鸣按轴解放，改变共鸣效率只影响回能记录，逐击伤害不变', () => {
+  function replay(energyRegen?: number) {
+    const team = createTeam([{ character: 1604, energyRegen, resources: { resonance: 0 } }, sanhua, verina]);
+    assert.ok(team.act({ type: 'input', input: 'liberation' }).ok);
+    assert.ok(team.act({ type: 'input', input: 'basicAttack' }).ok);
+    const damage = settleCharacterDamage(
+      1604,
+      team.trace.map(step => step.events),
+    );
+    assert.ok(damage.hits.length >= 2);
+    return { damage, energy: team.observe(1604).resources.resonance.value };
+  }
+  const template = replay();
+  const base = replay(1);
+  const high = replay(2);
+  assert.ok(base.energy < template.energy && template.energy < high.energy);
+  assert.deepEqual(template.damage, base.damage);
+  assert.deepEqual(high.damage, base.damage);
 });

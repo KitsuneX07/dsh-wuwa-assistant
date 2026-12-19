@@ -1,14 +1,13 @@
 import type { Character } from '../../shared/protocol.ts';
 import { leadEcho, leadEffect } from '../../shared/effects/index.ts';
-import {
-  无常凶鹭,
-  无归的谬误,
-  隐世回光,
-  千古洑流,
-  梦魇无冠者,
-  沉日劫明,
-  type DamageSetup,
-} from '../../combat/index.ts';
+import { 无常凶鹭 } from '../echoes/无常凶鹭/index.ts';
+import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
+import { 梦魇无冠者 } from '../echoes/梦魇·无冠者/index.ts';
+import { 轻云出月 } from '../sonatas/轻云出月/index.ts';
+import { 隐世回光 } from '../sonatas/隐世回光/index.ts';
+import { 沉日劫明 } from '../sonatas/沉日劫明/index.ts';
+import { 千古洑流 } from '../weapons/千古洑流/index.ts';
+import type { DamageSetup } from '../engine/settlement.ts';
 import { preparePanel } from './panel.ts';
 
 const nodes = new Map([
@@ -45,7 +44,10 @@ export function prepareCombatant(
       !panel.gaps.includes('weapon_base')
         ? 千古洑流(c.weapon.resonanceLevel)
         : undefined,
-    sonata: 隐世回光(panel.sets[7] ?? 0) ?? (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
+    sonata:
+      轻云出月(panel.sets[8] ?? 0) ??
+      隐世回光(panel.sets[7] ?? 0) ??
+      (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
     echo:
       c.id === 1102 && heron
         ? 无常凶鹭(enemy.echoSkillLevel ?? 5)

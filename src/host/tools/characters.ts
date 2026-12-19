@@ -1,4 +1,4 @@
-import { preparePanel } from '../combat/panel.ts';
+import { preparePanel } from '../../combat/builds/panel.ts';
 import type { Character, Role } from '../../shared/protocol.ts';
 import { createGrantStore } from '../grant.ts';
 import type { Credentials } from '../grant.ts';

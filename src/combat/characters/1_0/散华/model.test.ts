@@ -4,7 +4,7 @@ import { createBattle, settleCharacterDamage, type Input } from '../../../index.
 const inputs = (...keys: Input[]) => keys.map(input => ({ type: 'input' as const, input }));
 
 test('普攻五段按九次命中计能，第五段施放给透视，普通重击保留透视', () => {
-  const b = createBattle({ character: 1102, stamina: 25 });
+  const b = createBattle({ character: 1102, sequence: 0, stamina: 25 });
   const r = b.run(inputs('basicAttack', 'basicAttack', 'basicAttack', 'basicAttack', 'basicAttack'));
   assert.ok(r.ok);
   assert.equal(r.events.flat().filter(e => e.type === 'hit').length, 9);
@@ -18,7 +18,7 @@ test('普攻五段按九次命中计能，第五段施放给透视，普通重�
 });
 const burst = { type: 'execute', action: '重击·爆裂' } as const;
 test('变奏 ER 爆裂消耗透视并逐个引爆，零透视也可成功松手', () => {
-  const b = createBattle({ character: 1102, active: false, resources: { resonance: 100 }, stamina: 50 });
+  const b = createBattle({ character: 1102, sequence: 0, active: false, resources: { resonance: 100 }, stamina: 50 });
   const r = b.run([...inputs('intro', 'resonanceSkill', 'liberation'), burst, burst]);
   assert.ok(r.ok);
   assert.deepEqual(
@@ -110,7 +110,7 @@ test('第五段暴击与瀑雪分别生效，70%血线不触发三链，四链�
 });
 
 test('视频 06:43 和 07:26 两种破冰顺序都清空造物，冲刺结束再施放战技则保留冰棱', () => {
-  const start = () => createBattle({ character: 1102, resources: { resonance: 100 } });
+  const start = () => createBattle({ character: 1102, sequence: 0, resources: { resonance: 100 } });
   const first = start().run([...inputs('resonanceSkill', 'liberation'), burst]);
   const during = start().run([
     ...inputs('liberation'),
@@ -129,7 +129,7 @@ test('视频 06:43 和 07:26 两种破冰顺序都清空造物，冲刺结束再
   assert.deepEqual(late.state.states, ['冰棱']);
 });
 test('冲刺途中战技冷却不吞掉冰绽，显式结束冲刺只结算已有冰造物', () => {
-  const b = createBattle({ character: 1102 });
+  const b = createBattle({ character: 1102, sequence: 0 });
   const r = b.run([
     ...inputs('resonanceSkill'),
     { type: 'execute', action: '重击·爆裂（冲刺中）' },

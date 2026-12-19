@@ -70,7 +70,7 @@ for (const kind of ['character', 'weapon']) {
   }
 }
 writeFileSync(
-  new URL('../src/host/combat/stats.generated.json', import.meta.url),
+  new URL('../src/combat/builds/stats.generated.json', import.meta.url),
   JSON.stringify({ version, starts, curves, characters, weapons })
     .replaceAll('],[', '],\n[')
     .replaceAll('},"', '},\n"') + '\n',

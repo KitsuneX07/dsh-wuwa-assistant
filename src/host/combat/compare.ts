@@ -1,7 +1,7 @@
 import { sonataEffects } from '../../shared/effects/index.ts';
 import { createBattle, settleCharacterDamage, type BattleOptions, type Command } from '../../combat/index.ts';
 import type { Character } from '../../shared/protocol.ts';
-import { prepareCombatant } from './combatant.ts';
+import { prepareCombatant } from '../../combat/builds/combatant.ts';
 
 interface EchoChange {
   slot: number;
