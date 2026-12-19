@@ -82,10 +82,10 @@ function withBuild(options: BattleOptions, build: ReturnType<typeof prepareTempl
 export function createBattle(options: BattleOptions) {
   return startBattle(lookup(options.character).model, withBuild(options, defaultBuild(options)));
 }
-export { 千古洑流 } from './weapons/千古洑流/index.ts';
+export { 千古洑流 } from './weapons/迅刀/千古洑流/index.ts';
 export { 梦魇无冠者 } from './echoes/梦魇·无冠者/index.ts';
 export { 沉日劫明 } from './sonatas/沉日劫明/index.ts';
-export { 奇幻变奏 } from './weapons/奇幻变奏/index.ts';
+export { 奇幻变奏 } from './weapons/音感仪/奇幻变奏/index.ts';
 export { 隐世回光 } from './sonatas/隐世回光/index.ts';
 export { 无归的谬误 } from './echoes/无归的谬误/index.ts';
 export { 无常凶鹭 } from './echoes/无常凶鹭/index.ts';

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle } from '../../index.ts';
+import { createBattle } from '../../../index.ts';
 import { 千古洑流 } from './index.ts';
 
 test('千古洑流按精炼和施放次数增攻，满层刷新，显式到期', () => {
