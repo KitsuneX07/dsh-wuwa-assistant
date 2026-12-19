@@ -21,6 +21,12 @@ Use TypeScript and TSX for source under `src/`. DSH loads the bundle from `dist/
   `src/combat/characters/1_0/漂泊者-湮灭/`. Keep character behavior tests alongside each model.
 - Keep plugin entry points focused on registration and lifecycle. Put feature logic in modules within its owning layer.
 
+## Third-party data
+
+`vendor/` holds pinned snapshots of third-party data that generators under `tools/` compile into `src/`.
+Before adding a source, updating a snapshot, or writing a generator that reads one, read
+[`vendor/README.md`](vendor/README.md).
+
 ## UI design
 
 Before designing or changing a plugin component, layout, or theme, read [`DESIGN.md`](DESIGN.md). Follow its component patterns and DSH Web verification criteria.
