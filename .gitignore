@@ -158,3 +158,6 @@ vite.config.ts.timestamp-*
 
 # Scratch / slop workspace
 /slop/
+
+# Third-party data locked by vendor/nanoka and fetched by tools/sync-nanoka.mjs
+/.cache/

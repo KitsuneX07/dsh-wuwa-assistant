@@ -1,15 +1,19 @@
-// node tools/gen-combat-stats.mjs [directory of cached <id>.json details and character/weapon.json indexes]
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+#!/usr/bin/env node
+// Bundle the pinned Nanoka character and weapon stats into one JSON module.
+// Deterministic: vendor/nanoka and its locked cache decide the output bytes.
 
-const version = '3.8';
-const cache = process.argv[2];
-async function read(kind, id) {
-  if (cache) return JSON.parse(readFileSync(join(cache, (id ?? kind) + '.json'), 'utf8'));
-  const path = id ? 'zh/' + kind + '/' + id : kind;
-  const res = await fetch(`https://static.nanoka.cc/ww/${version}/${path}.json`);
-  if (!res.ok) throw Error(`${path}: ${res.status}`);
-  return res.json();
+import { writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readCached, readCommitted, readSource } from './nanoka-source.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const OUTPUT = process.env.NANOKA_STATS_OUTPUT ?? join(ROOT, 'src', 'combat', 'builds', 'stats.generated.json');
+
+const source = readSource();
+const version = source.version;
+function read(kind, id) {
+  return id === undefined ? readCommitted(source, `${kind}.json`) : readCached(source, `zh/${kind}/${id}.json`);
 }
 
 // Every ascension shares its first level with the previous one. Retain both values.
@@ -26,8 +30,8 @@ function curve(rows, select) {
 const characters = {};
 const weapons = {};
 for (const kind of ['character', 'weapon']) {
-  for (const id of Object.keys(await read(kind))) {
-    const item = await read(kind, id);
+  for (const id of Object.keys(read(kind))) {
+    const item = read(kind, id);
     if (!item.stats && kind === 'weapon' && id.startsWith('8008')) continue;
     const rows = starts.flatMap((start, i) =>
       Array.from({ length: (starts[i + 1] ?? 90) - start + 1 }, (_, j) => item.stats[i][start + j]),
@@ -70,8 +74,9 @@ for (const kind of ['character', 'weapon']) {
   }
 }
 writeFileSync(
-  new URL('../src/combat/builds/stats.generated.json', import.meta.url),
+  OUTPUT,
   JSON.stringify({ version, starts, curves, characters, weapons })
     .replaceAll('],[', '],\n[')
     .replaceAll('},"', '},\n"') + '\n',
 );
+console.log(`bundled ${Object.keys(characters).length} characters and ${Object.keys(weapons).length} weapons from Nanoka ${version}`);
