@@ -720,3 +720,168 @@ test('Host cooldowns 枚举按实际装备校验两把带间隔武器', async t 
   await assert.rejects(tool.execute({ character: 1604, saved, cooldowns: ['漪澜浮录'] }), /参数/);
   await assert.rejects(tool.execute({ character: 1604, saved, cooldowns: ['脉冲协臂'] }), /参数/);
 });
+
+test('wuwa_combat 支持四星武器冲刺、受击、击败、定时、新目标条件与冷却组，失败无副作用', async t => {
+  const tool = comparisonFixture(t, []);
+  const saved = { enemyLevel: 90, havocResistance: 0.1 };
+  const weapon = rover.weapon;
+  assert.ok(weapon);
+  localCharacter({ ...rover, weapon: { ...weapon, id: 21030064, name: '飞逝', resonanceLevel: 1, starLevel: 4 } });
+  const fly = await tool.execute({
+    character: 1604,
+    saved,
+    steps: [{ type: 'sprint' }, { type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(fly.ok && fly.damage);
+  assert.equal(fly.state.equipment?.stacks['飞逝'], 1);
+  assert.ok(fly.assumptions.some(a => a.type === 'sprint' && a.step === 1));
+  assert.ok(fly.trace.some(step => step.type === 'sprint'));
+  assert.ok(
+    fly.trace.at(-1)?.modifiers.some(m => m.source === '飞逝' && m.stat === 'attackPercent' && m.value === 0.04),
+  );
+  const failed = await tool.execute({
+    character: 1604,
+    saved,
+    steps: [{ type: 'periodicTick' }, { type: 'input', input: 'basicAttack' }],
+  });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.failure?.reason.type, 'not_applicable');
+  assert.deepEqual(failed.assumptions, []);
+  assert.deepEqual(failed.trace, []);
+
+  localCharacter({ ...rover, weapon: { ...weapon, id: 21020064, name: '西升', resonanceLevel: 2, starLevel: 4 } });
+  const west = await tool.execute({
+    character: 1604,
+    saved,
+    steps: [{ type: 'defeat' }, { type: 'periodicTick' }],
+  });
+  assert.ok(west.ok);
+  assert.equal(west.state.equipment?.stacks['西升'], 5);
+  assert.deepEqual(
+    west.assumptions.map(a => a.type),
+    ['defeat', 'periodicTick'],
+  );
+  assert.deepEqual(
+    west.trace.map(step => step.type),
+    ['defeat', 'periodicTick'],
+  );
+
+  localCharacter({
+    ...rover,
+    weapon: { ...weapon, id: 21030034, name: '穿击枪-26型', resonanceLevel: 1, starLevel: 4 },
+  });
+  const piercing = await tool.execute({
+    character: 1604,
+    saved,
+    hp: { current: 500, max: 1000 },
+    steps: [{ type: 'periodicTick' }, { type: 'damageTaken' }],
+  });
+  assert.ok(piercing.ok);
+  assert.equal(piercing.state.equipment?.stacks['穿击枪-26型'], undefined);
+  assert.equal(piercing.state.hp?.current, 550);
+  assert.ok(
+    piercing.trace.some(step =>
+      step.effects.some(e => e.type === 'healing' && e.source === '穿击枪-26型' && e.amount === 50),
+    ),
+  );
+
+  localCharacter({
+    ...rover,
+    weapon: { ...weapon, id: 21050027, name: '大海的馈赠', resonanceLevel: 1, starLevel: 4 },
+  });
+  const sea = await tool.execute({
+    character: 1604,
+    saved,
+    targetStates: ['光噪效应'],
+    steps: [{ type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(sea.ok);
+  assert.equal(sea.state.equipment?.stacks['大海的馈赠'], 1);
+  assert.deepEqual(sea.state.debuffs, ['光噪效应']);
+  const removed = await tool.execute({
+    character: 1604,
+    saved,
+    targetStates: ['光噪效应'],
+    steps: [
+      { type: 'targetState', state: '光噪效应', active: false },
+      { type: 'input', input: 'basicAttack' },
+    ],
+  });
+  assert.ok(removed.ok);
+  assert.equal(removed.state.equipment?.stacks['大海的馈赠'], undefined);
+  assert.deepEqual(removed.state.debuffs, []);
+
+  localCharacter({ ...rover, weapon: { ...weapon, id: 21010074, name: '纹秋', resonanceLevel: 1, starLevel: 4 } });
+  const cooldown = await tool.execute({
+    character: 1604,
+    saved,
+    cooldowns: ['纹秋'],
+    steps: [{ type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(cooldown.ok);
+  assert.equal(cooldown.state.equipment?.stacks['纹秋'], undefined);
+  assert.deepEqual(cooldown.state.cooldowns, ['纹秋']);
+  await assert.rejects(tool.execute({ character: 1604, saved, cooldowns: ['西升'] }), /参数/);
+});
+
+test('wuwa_combat 东落窗口独立、光噪蕴含异常与需 hp 武器的缺失说明', async t => {
+  const tool = comparisonFixture(t, []);
+  const zh = toolText('zh');
+  const saved = { enemyLevel: 90, havocResistance: 0.1 };
+  const weapon = rover.weapon;
+  assert.ok(weapon);
+  localCharacter({ ...rover, weapon: { ...weapon, id: 21010064, name: '东落', resonanceLevel: 1, starLevel: 4 } });
+  const drop = await tool.execute({
+    character: 1604,
+    saved,
+    steps: [
+      { type: 'input', input: 'resonanceSkill' },
+      { type: 'periodicTick' },
+      { type: 'periodicTick' },
+      { type: 'periodicTick' },
+      { type: 'periodicTick' },
+      { type: 'periodicReset' },
+      { type: 'periodicTick' },
+    ],
+  });
+  assert.ok(drop.ok);
+  assert.equal(drop.state.equipment?.stacks['东落'], undefined);
+  assert.equal(drop.state.equipment?.windows, undefined);
+  assert.ok(drop.assumptions.some(a => a.type === 'periodicReset' && a.step === 6));
+  assert.ok(drop.trace.some(step => step.type === 'periodicReset'));
+
+  localCharacter({
+    ...rover,
+    weapon: { ...weapon, id: 21010094, name: '容赦的沉思录', resonanceLevel: 1, starLevel: 4 },
+  });
+  const implied = await tool.execute({
+    character: 1604,
+    saved,
+    targetStates: ['光噪效应'],
+    steps: [{ type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(implied.ok);
+  assert.equal(implied.state.equipment?.stacks['容赦的沉思录'], 1);
+
+  localCharacter({
+    ...rover,
+    weapon: { ...weapon, id: 21010034, name: '重破刃-41型', resonanceLevel: 1, starLevel: 4 },
+  });
+  const missingHp = await tool.execute({
+    character: 1604,
+    saved,
+    steps: [{ type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(missingHp.ok);
+  assert.ok(missingHp.notices.includes(zh.combatHpMissing));
+  assert.ok(!missingHp.trace[0]?.modifiers.some(m => m.source === '重破刃-41型'));
+  const withHp = await tool.execute({
+    character: 1604,
+    saved,
+    hp: { current: 300, max: 1000 },
+    steps: [{ type: 'input', input: 'basicAttack' }],
+  });
+  assert.ok(withHp.ok);
+  assert.ok(!withHp.notices.includes(zh.combatHpMissing));
+  assert.ok(withHp.trace[0].effects.some(e => e.type === 'healing' && e.source === '重破刃-41型'));
+});

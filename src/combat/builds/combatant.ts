@@ -22,6 +22,7 @@ import { 擎渊怒涛 } from '../weapons/臂铠/擎渊怒涛/index.ts';
 import { 脉冲协臂 } from '../weapons/臂铠/脉冲协臂/index.ts';
 import { 玻色星仪 } from '../weapons/音感仪/玻色星仪/index.ts';
 import { 漪澜浮录 } from '../weapons/音感仪/漪澜浮录/index.ts';
+import { modeledFourStarWeapon } from '../weapons/families.ts';
 import type { Equipment } from '../engine/equipment.ts';
 import type { DamageSetup } from '../engine/settlement.ts';
 import { preparePanel } from './panel.ts';
@@ -77,10 +78,10 @@ export function prepareCombatant(
   const fallacy = first && (first.id === 6000060 || first.id === 60000605 || first.name === '无归的谬误');
   const weaponRank = c.weapon?.resonanceLevel;
   const equipment = {
-    // 奇幻变奏的条件效果只回协奏，已不建模，面板的 weapon_conditional 继续列为未计入项。
+    // 五把仅回协奏的四星武器沿用奇幻变奏口径，不注册战斗模型，面板的 weapon_conditional 继续列为未计入项。
     weapon:
       c.weapon && weaponRank !== undefined && !panel.gaps.includes('weapon_rank') && !panel.gaps.includes('weapon_base')
-        ? weapons[c.weapon.id]?.(weaponRank)
+        ? (weapons[c.weapon.id]?.(weaponRank) ?? modeledFourStarWeapon(c.weapon.id, weaponRank))
         : undefined,
     sonata:
       (c.element.id === 4 ? 啸谷长风(panel.sets[4] ?? 0) : undefined) ??
@@ -125,7 +126,9 @@ export function prepareCombatant(
     ...(c.id === 1302 && { electroBonus: percent('导电伤害加成') }),
     ...(c.id === 1404 && { aeroBonus: percent('气动伤害加成') }),
     ...(c.id === 1102 && { glacioBonus: percent('冷凝伤害加成') }),
-    ...(c.id === 1503 && { spectroBonus: percent('衍射伤害加成'), maxHp: stats.生命 }),
+    maxHp: stats.生命,
+    baseHp: panel.breakdown.生命?.base,
+    ...(c.id === 1503 && { spectroBonus: percent('衍射伤害加成') }),
     ...((c.id === 1102 || c.id === 1604) && { havocBonus: percent('湮灭伤害加成') }),
     skillLevels,
     typeBonus: {
@@ -145,10 +148,12 @@ export function prepareCombatant(
     },
   };
   const passives = panel.full ? (passivesByCharacter[c.id] ?? []) : [];
-  const healingStats =
-    c.id === 1503
-      ? { attack: stats.攻击, baseAttack: panel.baseAttack, skillLevels, healingBonus: percent('治疗效果加成') }
-      : undefined;
+  const healingStats = {
+    attack: stats.攻击,
+    baseAttack: panel.baseAttack,
+    skillLevels,
+    healingBonus: percent('治疗效果加成'),
+  };
   const weapon = c.weapon && {
     id: c.weapon.id,
     level: c.weapon.level,
