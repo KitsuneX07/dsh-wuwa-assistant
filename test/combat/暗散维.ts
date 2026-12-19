@@ -1,5 +1,6 @@
 import {
   createTeam,
+  prepareTemplate,
   readLedger,
   settleCharacterDamage,
   千古洑流,
@@ -13,10 +14,10 @@ import {
   type Input,
   type SwapMode,
   type DamageSetup,
-} from '../index.ts';
+} from '../../src/combat/index.ts';
 const skillLevels = { 1: 10, 2: 10, 3: 10, 6: 10, 7: 10 };
 const enemy = { id: 'enemy', level: 100 };
-const builds: Record<number, DamageSetup> = {
+const videoBuilds: Record<number, DamageSetup> = {
   1604: {
     level: 90,
     attack: 2088,
@@ -51,9 +52,13 @@ const builds: Record<number, DamageSetup> = {
 // The guide is a scenario, not an automatic rotation or a guarantee of sufficient energy.
 // Every handover names 普通切入 or 变奏交接. Resonance is never checked: a cast spends what the gauge holds and
 // records the declared cost, so an interval between two liberations can be read back from the ledger.
-export function replay(options: { rounds?: number } = {}) {
-  if (Object.keys(options).some(key => key !== 'rounds')) throw new RangeError('invalid_options');
-  const { rounds = 3 } = options;
+export function replay(options: { rounds?: number; rover?: 'template' | 'video' } = {}) {
+  if (Object.keys(options).some(key => key !== 'rounds' && key !== 'rover')) throw new RangeError('invalid_options');
+  const { rounds = 3, rover = 'template' } = options;
+  if (rover !== 'template' && rover !== 'video') throw new RangeError('invalid_options');
+  const template = rover === 'template' ? prepareTemplate(1604) : undefined;
+  if (rover === 'template' && !template) throw new RangeError('missing_build');
+  const builds = template ? { ...videoBuilds, 1604: template.setup } : videoBuilds;
   const team = createTeam([
     {
       character: 1102,
@@ -71,14 +76,16 @@ export function replay(options: { rounds?: number } = {}) {
       resources: { resonance: 175 },
       equipment: { weapon: 奇幻变奏(1), echo: 无归的谬误(5), sonata: 隐世回光(5) },
     },
-    {
-      character: 1604,
-      sequence: 6,
-      energyRegen: 1.3,
-      passives: ['变格', '拢音'],
-      resources: { resonance: 125 },
-      equipment: { weapon: 千古洑流(1), echo: 梦魇无冠者(5), sonata: 沉日劫明(5) },
-    },
+    template
+      ? { character: 1604, resources: { resonance: 125 } }
+      : {
+          character: 1604,
+          sequence: 6,
+          energyRegen: 1.3,
+          passives: ['变格', '拢音'],
+          resources: { resonance: 125 },
+          equipment: { weapon: 千古洑流(1), echo: 梦魇无冠者(5), sonata: 沉日劫明(5) },
+        },
   ]);
   function check(result: { ok: boolean; reason?: unknown }) {
     if (!result.ok) throw new Error(JSON.stringify({ character: team.active, ...(result.reason as object) }));

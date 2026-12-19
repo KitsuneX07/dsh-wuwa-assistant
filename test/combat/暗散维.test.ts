@@ -12,7 +12,7 @@ test('截图三轮按显式交接执行，四轮均伤与原算例一致', () =>
     assert.equal(round.intros, 2);
     assert.equal('gaps' in round, false);
   }
-  const four = replay({ rounds: 4 });
+  const four = replay({ rounds: 4, rover: 'video' });
   assert.deepEqual(
     four.map(r => r.name),
     ['启动', '循环一', '循环二', '循环一'],
@@ -67,4 +67,12 @@ test('台账区分可乘效率的命中回能与固定回复，并保留溢出',
   assert.ok(start.energy[1102].entries.some(e => e.source === 'fixed:无常凶鹭'));
   // 维里奈开场满能，溢出量仍然记录。
   assert.ok(start.energy[1503].entries.some(e => (e.overflow ?? 0) > 0));
+});
+test('暗散维默认使用暗主标准模板，视频练度显式对照', () => {
+  const [r] = replay();
+  const hit = r.details.flatMap(d => d.hits).find(h => h.event.action === '化刹');
+  assert.ok(hit && Math.abs(hit.input.critRate - 0.698) < 1e-10);
+  const gain = r.energy[1604].entries.find(e => e.kind === 'hit');
+  assert.ok(gain?.efficiency !== undefined && Math.abs(gain.efficiency - 1.128) < 1e-10);
+  assert.notEqual(r.total, replay({ rover: 'video' })[0].total);
 });
