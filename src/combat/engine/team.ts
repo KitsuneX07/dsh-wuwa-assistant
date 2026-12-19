@@ -95,6 +95,10 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
       const energy: TeamHooks = {
         efficiency: energyRegen,
+        supportModifiers: () => [
+          ...teamBuffs(id),
+          ...[...get(id).received.values()].filter(effect => !effect.damageType),
+        ],
         share: (amount, label) => share(id, amount, label),
         timedEvents(events, offset, trigger, elapsed, critical) {
           record(id, events, offset);
@@ -166,11 +170,23 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     const result = unit.battle.run([command]);
     if (!result.ok) return { ok: false as const, reason: result.reason };
     const events = result.events[0];
+    if (command.type === 'periodicTick') {
+      for (const event of events) {
+        if (event.type !== 'healing' || event.target !== 'active' || event.interval) continue;
+        event.recipient = active;
+        if (id !== active && event.amount !== undefined)
+          event.restored = get(active).battle.receiveHealing(event.amount);
+      }
+    }
     const cast = events.find(event => event.type === 'cast');
     if (!cast?.hitTiming) {
       record(id, events);
       const critical = 'coordinatedCrit' in command ? command.coordinatedCrit : undefined;
-      if (cast && unit.model.actions.some(action => action.id === cast.action && action.input === 'resonanceSkill'))
+      if (
+        cast &&
+        !cast.continuation &&
+        unit.model.actions.some(action => action.id === cast.action && action.input === 'resonanceSkill')
+      )
         react(id, { type: 'skillCast' }, critical);
       const first = events.find(e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit');
       if (first) react(id, { type: 'hit', damageType: first.type === 'hit' ? first.damageType : undefined }, critical);
@@ -184,12 +200,15 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     }
     return { ok: true as const, events };
   }
-  function addModifiers(id: number, events: BattleEvent[]) {
-    const buffs = [...party].flatMap(([owner, unit]) =>
+  function teamBuffs(id: number) {
+    return [...party].flatMap(([owner, unit]) =>
       owner === id
         ? []
         : unit.battle.observe().buffs.filter(b => b.scope === 'team' || (b.scope === 'active' && id === active)),
     );
+  }
+  function addModifiers(id: number, events: BattleEvent[]) {
+    const buffs = teamBuffs(id);
     for (const event of events) {
       if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
       const type: DamageCategory =
@@ -308,6 +327,7 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     act,
     expire,
     ready,
+    tick: (id: number) => perform(id, { type: 'periodicTick' }),
     get active() {
       return active;
     },

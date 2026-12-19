@@ -17,6 +17,7 @@ import {
   type Gain,
   type Input,
   type Inputs,
+  type Modifier,
   type Resource,
   type ResourceKind,
 } from './model.ts';
@@ -62,6 +63,7 @@ export interface TeamHooks {
   ) => void;
   allyHit?: (coordinatedCrit?: boolean) => BattleEvent[];
   efficiency: number;
+  supportModifiers?: () => Modifier[];
   share: (hundredths: number, source: string) => void;
   receive?: (hundredths: number, source: string, origin: number) => BattleEvent[];
 }
@@ -172,9 +174,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     sequence,
     previous: undefined as string | undefined,
   };
-  const support = startSupport(state, hp, initial.healingStats, model.lowHpHealing, gear.onHeal, () =>
-    gear.modifiers(),
-  );
+  const support = startSupport(state, hp, initial.healingStats, model.lowHpHealing, gear.onHeal, () => [
+    ...gear.modifiers(),
+    ...(team?.supportModifiers?.() ?? []),
+  ]);
   if (!model.validInitialState(state)) throw new RangeError('invalid_state');
   function check(action: Action, inputs: Inputs): Blocked | null {
     if (action.swap === 'in' && state.active) return { type: 'already_active' };
@@ -426,6 +429,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (follow.buff) support.apply({ buffs: [follow.buff] }, events);
       if (heal) support.apply({ heals: [heal] }, events);
       if (follow.hitEnergy) recoverHit(follow.damageId, events);
+      if (follow.baseEnergy !== undefined) shareEnergy(follow.baseEnergy, events, `hit:${source}`);
       if (cooldown) startInterval(source, cooldown, events);
     }
   }
@@ -469,6 +473,15 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
 
   function holdBlocked(id: string | undefined, hold: number | undefined): Blocked | null {
     if (hold === undefined) return null;
+    const action = model.actions.find(action => action.id === id);
+    if (
+      action?.damageType &&
+      action.hold &&
+      Number.isInteger(hold) &&
+      hold >= action.hold.min &&
+      hold <= action.hold.max
+    )
+      return null;
     if (
       echo?.hold &&
       id === echo.source &&
@@ -535,7 +548,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       return { ok: true as const, action: id, events };
     }
     const base = model.actions.find(action => action.id === id);
-    const action = base && (model.adjustAction?.(base, state) ?? base);
+    let action = base && (model.adjustAction?.(base, state) ?? base);
+    if (action?.damageType && action.hold && hold !== undefined) {
+      const extra = Array<number>(hold - action.hold.min).fill(action.hold.damageId);
+      const end = action.hits.length - (action.hold.finisherHits ?? 1);
+      action = { ...action, hits: [...action.hits.slice(0, end), ...extra, ...action.hits.slice(end)] };
+    }
     if (!action) return { ok: false as const, reason: { type: 'unknown_action' } as const };
     const counter = action.counter === true || (state.previous === 'dodgeSuccess' && action.input === 'basicAttack');
     const reason = check(action, inputs);
@@ -545,7 +563,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     const hitTiming = resolveTiming(action, command);
     if (hitTiming === null) return { ok: false as const, reason: { type: 'invalid_hit_timing' } as const };
     const events: BattleEvent[] = [
-      { type: 'cast', action: action.id, ...dependency, ...(hitTiming ? { hitTiming } : {}) },
+      {
+        type: 'cast',
+        action: action.id,
+        ...dependency,
+        ...(action.continuation ? { continuation: true } : {}),
+        ...(hitTiming ? { hitTiming } : {}),
+      },
     ];
     let sent = 0;
     let gap = hitTiming?.gapMs ?? 0;
@@ -558,7 +582,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (action.swap === 'out')
       for (const name of model.clearDebuffsOnExit ?? [])
         if (debuffs.delete(name)) events.push({ type: 'state', state: name, active: false });
-    gear.cast(action.input, events, { counter });
+    if (!action.continuation) gear.cast(action.input, events, { counter });
     if (action.swap) {
       state.active = action.swap === 'in';
       events.push({ type: 'swap', active: state.active });
@@ -596,7 +620,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       const { source, seconds, cooldown, count } = model.coordinatedOutro;
       events.push({ type: 'coordinatedOutro', source, seconds, cooldown, count, damageType: 'heavy' });
     }
-    if (action.input === 'resonanceSkill') {
+    if (action.input === 'resonanceSkill' && !action.continuation) {
       const start = events.length;
       advanceIntervals(gap, events);
       const trigger = { type: 'skillCast' } as const;
@@ -684,6 +708,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       stateEndCooldown(action.consumeState, events);
     }
     followUps(events, model.onComplete?.(action, state), command.coordinatedCrit);
+    const finish = model.onFinish?.(action, state);
+    for (const { name, seconds } of finish?.states ?? []) {
+      states.add(name);
+      events.push({ type: 'state', state: name, active: true, seconds });
+    }
+    support.apply(finish ?? {}, events);
     if (hitTiming && sent < events.length) {
       const end = hitTiming.offsetsMs[hitTiming.offsetsMs.length - 1];
       for (let i = sent; i < events.length; i++) events[i].offsetMs = end;
@@ -737,10 +767,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       events.push({ type: 'defeat' });
       gear.defeat(events);
     } else if (change.type === 'periodicTick') {
-      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
-      if (!gear.knowsPeriodic()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      const periodic = model.onPeriodicTick?.(state);
+      if (!periodic && !state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (!periodic && !gear.knowsPeriodic())
+        return { ok: false as const, reason: { type: 'not_applicable' } as const };
       events.push({ type: 'periodicTick' });
-      gear.tick(events);
+      if (state.active) gear.tick(events);
+      if (periodic) support.apply(periodic, events);
     } else if (change.type === 'periodicReset') {
       if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
       if (!gear.knowsPeriodicReset()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
@@ -879,6 +912,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     advanceIntervals,
     reactToActiveAttack,
     receiveTuneBreak,
+    receiveHealing: support.receiveHealing,
     estimateCatalog: estimates.catalog,
     timingCatalog: () =>
       structuredClone(

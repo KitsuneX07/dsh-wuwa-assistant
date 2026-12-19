@@ -21,7 +21,7 @@ export interface Healing {
   source: string;
   target: 'team' | 'active' | 'next';
   node?: number;
-  rates?: readonly [number, number][];
+  rates?: readonly (readonly [number, number])[];
   ratio?: number;
   /** Heal as a fraction of the target's max HP; takes precedence over attack scaling. */
   maxHpRatio?: number;
@@ -29,7 +29,15 @@ export interface Healing {
   interval?: number;
   seconds?: number;
 }
+export interface Shield {
+  source: string;
+  node: number;
+  rates: readonly (readonly [number, number])[];
+  seconds: number;
+  bonus?: number;
+}
 export interface Support {
+  shields?: readonly Shield[];
   states?: { name: string; seconds: number }[];
   resonance?: number;
   buffs?: readonly Buff[];
@@ -52,8 +60,8 @@ interface FollowUpBase {
 }
 export type FollowUp = FollowUpBase &
   (
-    | { damageId: number; hitEnergy?: boolean; attackMultiplier?: never }
-    | { damageId?: never; hitEnergy?: never; attackMultiplier: number }
+    | { damageId: number; hitEnergy?: boolean; attackMultiplier?: never; baseEnergy?: never }
+    | { damageId?: never; hitEnergy?: never; attackMultiplier: number; baseEnergy?: number }
   );
 export interface CoordinatedAttack {
   group: string;
@@ -94,6 +102,12 @@ export function startSupport(
     );
     return stats && stats.attack + extra * stats.baseAttack;
   }
+  function receiveHealing(amount: number) {
+    if (!hp) return;
+    const restored = Math.min(amount, hp.max - hp.current);
+    hp.current += restored;
+    return restored;
+  }
   function apply(effect: Support, events: BattleEvent[]) {
     for (const buff of effect.buffs ?? []) {
       const key = `${buff.source}/${buff.stat}`;
@@ -102,6 +116,23 @@ export function startSupport(
         : buff.value;
       events.push({ ...buff, value, type: 'buff', refresh: buffs.has(key) });
       buffs.set(key, { ...buff, value });
+    }
+    for (const shield of effect.shields ?? []) {
+      const level = stats?.skillLevels[shield.node];
+      const rate = level && shield.rates[level - 1];
+      const attack = currentAttack();
+      const bonus = 1 + (shield.bonus ?? 0);
+      const ratio = rate ? (rate[1] / 100) * bonus : undefined;
+      const amount = rate && attack !== undefined ? (rate[0] + (attack * rate[1]) / 100) * bonus : undefined;
+      events.push({
+        type: 'shield',
+        source: shield.source,
+        seconds: shield.seconds,
+        level: level || undefined,
+        ratio,
+        flat: rate ? rate[0] * bonus : undefined,
+        amount,
+      });
     }
     for (const heal of effect.heals ?? []) {
       const level = heal.node && stats?.skillLevels[heal.node];
@@ -129,8 +160,7 @@ export function startSupport(
             : undefined;
       let restored: number | undefined;
       if (amount !== undefined && hp && state.active && !heal.interval && heal.target !== 'next') {
-        restored = Math.min(amount, hp.max - hp.current);
-        hp.current += restored;
+        restored = receiveHealing(amount);
       }
       events.push({ type: 'healing', ...details, level, amount, restored, lowBonus });
       if (onHeal && !heal.interval) apply({ buffs: [onHeal] }, events);
@@ -138,6 +168,7 @@ export function startSupport(
   }
   return {
     apply,
+    receiveHealing,
     currentAttack,
     modifiers,
     expire: (id: string) => {

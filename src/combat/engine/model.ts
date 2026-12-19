@@ -123,6 +123,8 @@ export interface ActionBase {
   additionalCosts?: readonly { resource: string; amount: number }[];
   modifiers?: readonly Modifier[];
   explicitVariant?: boolean;
+  /** A continuation of a held skill whose cast effects have already fired. */
+  continuation?: boolean;
   selectionResource?: string;
   enter?: string;
   seconds?: number;
@@ -140,6 +142,8 @@ export type Action = ActionBase &
         damageType: 'resonanceSkill' | 'heavy' | 'basic' | 'liberation' | 'intro';
         hits: readonly number[];
         hitTiming?: HitTiming;
+        /** Number of repeated channel hits, including those already present before the finisher. */
+        hold?: { min: number; max: number; damageId: number; finisherHits?: number };
       }
     | { node?: never; damageType?: never; hits: readonly [] }
   );
@@ -207,6 +211,8 @@ export interface CharacterModel {
   onCast?(action: Action, state: State): Support;
   expiringResources?: readonly string[];
   onExpiry?(name: string, state: State): FollowUp[];
+  onPeriodicTick?(state: State): Support | undefined;
+  onFinish?(action: Action, state: State): Support;
   onComplete?(action: Action, state: State): FollowUp[];
   followUps?(action: Action | undefined, state: State): FollowUp[];
   afterHits?(action: Action, state: State): HitEffect[];
@@ -269,9 +275,16 @@ export type Command = Assumption | CastCommand;
 
 export type BattleEvent = EventDetails & { offsetMs?: number };
 type EventDetails =
-  | { type: 'shield'; source: string; amount?: number; ratio: number; seconds: number }
+  | { type: 'shield'; source: string; amount?: number; ratio?: number; flat?: number; level?: number; seconds: number }
   | (Buff & { type: 'buff'; refresh: boolean })
-  | (Omit<Healing, 'rates'> & { type: 'healing'; level?: number; amount?: number; restored?: number; lowBonus: number })
+  | (Omit<Healing, 'rates'> & {
+      type: 'healing';
+      level?: number;
+      amount?: number;
+      restored?: number;
+      recipient?: number;
+      lowBonus: number;
+    })
   | {
       type: 'echoHit';
       attribute?: 'maxHp';
@@ -309,7 +322,7 @@ type EventDetails =
   | { type: 'periodicReset' }
   | { type: 'tuneBreak'; source: number }
   | { type: 'stamina'; before: number; after: number }
-  | { type: 'cast'; action: string; estimatedResource?: string; hitTiming?: HitTiming }
+  | { type: 'cast'; action: string; estimatedResource?: string; hitTiming?: HitTiming; continuation?: boolean }
   | { type: 'cooldown'; group: string; active: boolean; seconds?: number; source?: string }
   | { type: 'state'; state: string; active: boolean; seconds?: number }
   | {

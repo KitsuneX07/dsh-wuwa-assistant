@@ -47,6 +47,7 @@ const passivesByCharacter: Record<number, string[]> = {
   1204: ['密接和应', '节奏自由'],
   1302: ['浸渍痛楚', '目标专注'],
   1404: ['垂天平澜', '蕴风集流'],
+  1405: ['形释无极', '覆映吾身'],
   1503: ['自然的献礼', '生命的恩惠'],
   1604: ['变格', '拢音'],
 };
@@ -100,7 +101,7 @@ export function prepareCombatant(
           ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
           : c.element.id === 4 && lead?.id === 6000086
             ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
-            : c.id === 1102 && heron
+            : (c.id === 1102 || c.id === 1405) && heron
               ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
               : c.element.id === 5 && fallacy
                 ? 无归的谬误(enemy.echoSkillLevel ?? 5)
@@ -131,7 +132,7 @@ export function prepareCombatant(
     critDamage: percent('暴击伤害'),
     ...(c.id === 1204 && { fusionBonus: percent('热熔伤害加成') }),
     ...(c.id === 1302 && { electroBonus: percent('导电伤害加成') }),
-    ...(c.id === 1404 && { aeroBonus: percent('气动伤害加成') }),
+    ...(c.element.id === 4 && { aeroBonus: percent('气动伤害加成') }),
     ...(c.id === 1102 && { glacioBonus: percent('冷凝伤害加成') }),
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
