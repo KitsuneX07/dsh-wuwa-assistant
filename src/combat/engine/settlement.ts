@@ -127,7 +127,8 @@ function prepareHit(
 ): DirectDamageInput {
   const type = event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
   let bonus = (setup[`${element}Bonus`] ?? 0) + (setup.typeBonus?.[type] ?? 0);
-  let attribute = event.type === 'echoHit' && event.attribute === 'maxHp' ? setup.maxHp : setup.attack;
+  const maxHpScale = event.type === 'echoHit' && event.attribute === 'maxHp';
+  let attribute = maxHpScale ? setup.maxHp : setup.attack;
   if (attribute === undefined) throw new RangeError('missing_max_hp');
   let critRate = event.type === 'hit' && event.critical ? 1 : setup.critRate;
   let critDamage = setup.critDamage;
@@ -136,6 +137,7 @@ function prepareHit(
   for (const modifier of event.modifiers) {
     switch (modifier.stat) {
       case 'attackPercent':
+        if (maxHpScale) break;
         if (setup.baseAttack === undefined) throw new RangeError('missing_base_attack');
         attribute += setup.baseAttack * modifier.value;
         break;
