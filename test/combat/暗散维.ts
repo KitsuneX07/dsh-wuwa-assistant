@@ -49,6 +49,11 @@ const videoBuilds: Record<number, DamageSetup> = {
     enemy: { ...enemy, spectroResistance: 0.1 },
   },
 };
+// 轴来自 https://www.bilibili.com/video/BV1Abes6FEGZ/ 的 01:55–06:28：散华战技、解放、爆裂后普通切入维里奈（04:45–05:04），
+// 散华补一次普攻后暗主第二次变奏（05:04–05:15），暗主变身、战技、普攻、解放、声骸（05:15–05:36），维里奈无解放轮转（05:34–06:13）。
+// 后台成员按 https://wutheringwaves.wiki.gg/wiki/Energy 取命中基础共鸣的 50%，各自乘自己的共鸣效率。
+// 轮内不推进秒数，轮间声明状态到期、冷却恢复与声骸次数；该口径只判断量级，不证明 20 秒循环可持续。
+// 模型四轮平均低于视频构成图 18.7%，差距来源未逐项取证，不做无证据调参。
 // The guide is a scenario, not an automatic rotation or a guarantee of sufficient energy.
 // Every handover names 普通切入 or 变奏交接. Resonance is never checked: a cast spends what the gauge holds and
 // records the declared cost, so an interval between two liberations can be read back from the ledger.

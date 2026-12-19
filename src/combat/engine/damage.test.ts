@@ -6,7 +6,7 @@ function near(actual: number, expected: number) {
   assert.ok(Math.abs(actual - expected) < 1e-8, `${actual} ≠ ${expected}`);
 }
 
-// 一级破命首击，变格和一链。数值来自 dev-docs/combat/direct-damage.md 的手算。
+// 一级破命首击，变格和一链。公式见 dev-docs/combat/direct-damage.md#乘区与精度。
 const hit = {
   level: 90,
   attribute: 2000,
