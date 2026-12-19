@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { permanentLeadBonuses } from '../src/client/effects/lead-bonuses.ts';
-import { permanentSonataBonuses } from '../src/client/effects/sonata-bonuses.ts';
+import { permanentLeadBonuses } from '../src/shared/effects/lead-bonuses.ts';
+import { permanentSonataBonuses } from '../src/shared/effects/sonata-bonuses.ts';
 import type { CharacterEcho } from '../src/shared/protocol.ts';
 
 function echo(id: number, sonataId?: number, slot?: number): CharacterEcho {
