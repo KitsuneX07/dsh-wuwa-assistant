@@ -203,3 +203,50 @@ test('重击期间按住或松手的派生以及低空战技后长空不坠', ()
   assert.equal(b.observe().stamina, 0);
   assert.equal(b.observe().inputs.basicAttack, '空中攻击追击');
 });
+
+test('破阵之枪逐击时点标注视频估测，显式回放覆盖时保留八击和回能', async () => {
+  const tool = combatTool(toolText('zh'));
+  const base = { character: 1404, states: ['破阵状态'] };
+  const initial = await tool.execute(base);
+  assert.deepEqual(
+    initial.timingCatalog?.map(t => t.action),
+    ['破阵之枪第一段', '破阵之枪第二段', '破阵之枪第三段'],
+  );
+  assert.ok(initial.timingCatalog?.every(t => t.confidence === 'estimated' && t.offsetsMs.length === 8));
+  const result = await tool.execute({ ...base, steps: inputs('basicAttack', 'basicAttack', 'heavyAttack') });
+  assert.ok(result.ok);
+  assert.deepEqual(result.assumptions, []);
+  for (const step of result.trace) {
+    assert.deepEqual(
+      step.hits?.map(h => h.offsetMs),
+      [0, 133, 233, 367, 500, 767, 933, 1033],
+    );
+    assert.deepEqual(step.hitTiming, {
+      confidence: 'estimated',
+      source: 'https://www.bilibili.com/video/BV1hFydY4Edm/?t=357',
+      offsetsMs: step.hits?.map(e => e.offsetMs),
+    });
+  }
+  const explicit = await tool.execute({
+    ...base,
+    steps: inputs('basicAttack', 'basicAttack', 'heavyAttack').map(c => ({ ...c, hitOffsetsMs: Array(8).fill(0) })),
+  });
+  assert.ok(explicit.ok);
+  assert.equal(explicit.damage?.totalExpected, result.damage?.totalExpected);
+  assert.deepEqual(explicit.state.resources, result.state.resources);
+  assert.deepEqual(explicit.trace[0].hitTiming, { confidence: 'provided', offsetsMs: Array(8).fill(0) });
+  assert.equal(explicit.assumptions.length, 3);
+});
+
+test('克己在同一招第二次触发后耗尽次数', () => {
+  const t = createTeam([{ character: 1404 }, { character: 1503, resources: { 光合能量: 2 } }, { character: 1204 }]);
+  assert.ok(t.swap(1503, 'intro').ok);
+  assert.ok(t.act(inputs('land')[0]).ok);
+  assert.ok(t.act({ ...inputs('heavyAttack')[0], hitOffsetsMs: [0, 1000] }).ok);
+  const hits = t.trace.flatMap(s => s.events).filter(e => e.type === 'outroHit');
+  assert.deepEqual(
+    hits.map(h => h.offsetMs),
+    [0, 1000],
+  );
+  assert.equal(t.observe(1503).coordinatedOutro, undefined);
+});

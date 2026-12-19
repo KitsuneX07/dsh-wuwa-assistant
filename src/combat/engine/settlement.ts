@@ -15,6 +15,7 @@ export interface DamageSetup
   attack: number;
   baseAttack?: number;
   aeroBonus?: number;
+  fusionBonus?: number;
   electroBonus?: number;
   glacioBonus?: number;
   havocBonus?: number;
@@ -28,6 +29,7 @@ export interface DamageSetup
     id: string;
     level: number;
     aeroResistance?: number;
+    fusionResistance?: number;
     electroResistance?: number;
     glacioResistance?: number;
     havocResistance?: number;
@@ -35,7 +37,7 @@ export interface DamageSetup
   };
 }
 
-type Element = 'electro' | 'aero' | 'glacio' | 'spectro' | 'havoc';
+type Element = 'fusion' | 'electro' | 'aero' | 'glacio' | 'spectro' | 'havoc';
 type Hit = Extract<BattleEvent, { type: 'hit' }>;
 type DirectHit = Hit | Extract<BattleEvent, { type: 'outroHit' | 'echoHit' }>;
 type SettledHit = {
@@ -57,12 +59,15 @@ export function settleDamage(
   const additional = [];
   let subtotalExpected = 0;
   const unresolved = [];
+  let timedStart: number | undefined;
   for (const [index, step] of events.entries()) {
     const firstHit = hits.length;
     for (const event of step) {
+      // Timed team casts span several trace entries, with ally reactions between hits.
+      if (event.type === 'cast') timedStart = event.hitTiming ? hits.length : undefined;
       if (event.type === 'additionalDamage') {
         // 五链引用本段每次命中的结算结果。重复 ID 也要保留，不再套用乘区。
-        const base = hits.slice(firstHit);
+        const base = hits.slice(event.offsetMs === undefined ? firstHit : (timedStart ?? firstHit));
         if (
           base.length !== event.damageIds.length ||
           base.some(

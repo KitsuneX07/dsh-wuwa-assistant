@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { 千古洑流, 梦魇无冠者, 沉日劫明, createBattle, settleHavocRoverDamage } from '../../../index.ts';
+import {
+  千古洑流,
+  梦魇无冠者,
+  沉日劫明,
+  createBattle,
+  createTeam,
+  settleCharacterDamage,
+  settleHavocRoverDamage,
+} from '../../../index.ts';
 
 const setup = {
   level: 90,
@@ -181,4 +189,22 @@ test('行刃和破命各叠一次，增攻仅乘基础攻击，失败的破命�
       near(input.bonus ?? 0, (sequence ? [0.42, 0.195, 0.495, 0.39] : [0.12, 0.195])[step - 1]);
     }
   }
+});
+
+test('队友在强化普攻第五段中途协同时，万物寂听仍只引用本段五击', () => {
+  const t = createTeam([
+    { character: 1604, states: ['暗涌'], resources: { 暗流: 100 } },
+    { character: 1204, states: ['浮翼狂想'] },
+    { character: 1503 },
+  ]);
+  const attack = { type: 'input', input: 'basicAttack' } as const;
+  for (let i = 0; i < 4; i++) assert.ok(t.act(attack).ok);
+  assert.ok(t.ready(1204, '加强音').ok);
+  const last = t.act({ ...attack, hitOffsetsMs: [0, 150, 300, 450, 600] });
+  assert.ok(last.ok);
+  const steps = t.trace.filter(s => s.character === 1604).map(s => s.events);
+  const report = settleCharacterDamage(1604, steps);
+  assert.deepEqual(report.unresolved, []);
+  assert.equal(report.additional.length, 1);
+  near(report.additional[0].expected, report.hits.slice(-5).reduce((sum, h) => sum + h.damage.expected, 0) / 2);
 });

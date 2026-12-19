@@ -1,5 +1,6 @@
 import type { Character } from '../../shared/protocol.ts';
 import { leadEcho, leadEffect } from '../../shared/effects/index.ts';
+import { 赫卡忒 } from '../echoes/赫卡忒/index.ts';
 import { 无常凶鹭 } from '../echoes/无常凶鹭/index.ts';
 import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
 import { 梦魇无冠者 } from '../echoes/梦魇·无冠者/index.ts';
@@ -43,6 +44,7 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
 };
 const passivesByCharacter: Record<number, string[]> = {
   1102: ['凝冰', '瀑雪'],
+  1204: ['密接和应', '节奏自由'],
   1302: ['浸渍痛楚', '目标专注'],
   1404: ['垂天平澜', '蕴风集流'],
   1503: ['自然的献礼', '生命的恩惠'],
@@ -62,6 +64,7 @@ export function prepareCombatant(
   enemy: {
     enemyLevel: number;
     aeroResistance?: number;
+    fusionResistance?: number;
     electroResistance?: number;
     glacioResistance?: number;
     havocResistance?: number;
@@ -74,6 +77,7 @@ export function prepareCombatant(
   const panel = preparePanel(c);
   const lead = leadEffect(c.echoes.items);
   const first = leadEcho(c.echoes.items);
+  const hecate = first && (first.id === 6000085 || first.id === 60000855);
   const heron = first && (first.id === 6000052 || first.id === 60000525 || first.name === '无常凶鹭');
   const fallacy = first && (first.id === 6000060 || first.id === 60000605 || first.name === '无归的谬误');
   const weaponRank = c.weapon?.resonanceLevel;
@@ -90,17 +94,19 @@ export function prepareCombatant(
       隐世回光(panel.sets[7] ?? 0) ??
       (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
     echo:
-      c.element.id === 3 && lead?.id === 6000089
-        ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
-        : c.element.id === 4 && lead?.id === 6000086
-          ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
-          : c.id === 1102 && heron
-            ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
-            : c.element.id === 5 && fallacy
-              ? 无归的谬误(enemy.echoSkillLevel ?? 5)
-              : c.element.id === 6 && lead?.id === 6000090
-                ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-                : undefined,
+      c.id === 1204 && hecate
+        ? 赫卡忒(enemy.echoSkillLevel ?? 5)
+        : c.element.id === 3 && lead?.id === 6000089
+          ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
+          : c.element.id === 4 && lead?.id === 6000086
+            ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
+            : c.id === 1102 && heron
+              ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
+              : c.element.id === 5 && fallacy
+                ? 无归的谬误(enemy.echoSkillLevel ?? 5)
+                : c.element.id === 6 && lead?.id === 6000090
+                  ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
+                  : undefined,
   };
   const covered = new Set([
     equipment.weapon && 'weapon_conditional',
@@ -123,13 +129,14 @@ export function prepareCombatant(
     baseAttack: panel.baseAttack,
     critRate: percent('暴击'),
     critDamage: percent('暴击伤害'),
+    ...(c.id === 1204 && { fusionBonus: percent('热熔伤害加成') }),
     ...(c.id === 1302 && { electroBonus: percent('导电伤害加成') }),
     ...(c.id === 1404 && { aeroBonus: percent('气动伤害加成') }),
     ...(c.id === 1102 && { glacioBonus: percent('冷凝伤害加成') }),
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
     ...(c.id === 1503 && { spectroBonus: percent('衍射伤害加成') }),
-    ...((c.id === 1102 || c.id === 1604) && { havocBonus: percent('湮灭伤害加成') }),
+    ...((c.id === 1102 || c.id === 1604 || c.id === 1204) && { havocBonus: percent('湮灭伤害加成') }),
     skillLevels,
     typeBonus: {
       basic: percent('普攻伤害加成'),
@@ -141,6 +148,7 @@ export function prepareCombatant(
       id: 'enemy',
       level: enemy.enemyLevel,
       aeroResistance: enemy.aeroResistance,
+      ...(enemy.fusionResistance !== undefined && { fusionResistance: enemy.fusionResistance }),
       ...(enemy.electroResistance !== undefined && { electroResistance: enemy.electroResistance }),
       glacioResistance: enemy.glacioResistance,
       havocResistance: enemy.havocResistance,

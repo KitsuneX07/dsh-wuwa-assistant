@@ -182,3 +182,21 @@ test('光合标记在多段首击后响应，协同不触发自身', () => {
     ['扩繁试验', '光合标记', '扩繁试验', '扩繁试验', '扩繁试验'],
   );
 });
+
+test('计时重击再次触发光合标记，六链仍只在首击追加一次', () => {
+  const b = createBattle({ character: 1503, sequence: 6, resources: { 光合能量: 1 } });
+  const result = b.run([...inputs('liberation'), { type: 'input', input: 'heavyAttack', hitOffsetsMs: [0, 1000] }]);
+  assert.ok(result.ok);
+  assert.deepEqual(
+    result.events[1].filter(e => e.type === 'hit').map(e => [e.action, e.offsetMs]),
+    [
+      ['重击·星星花绽放', 0],
+      ['光合标记', 0],
+      ['丰收的喜悦', 0],
+      ['重击·星星花绽放', 1000],
+      ['光合标记', 1000],
+    ],
+  );
+  assert.equal(result.state.resources.光合能量.value, 0);
+  assert.equal(result.events[1].filter(e => e.type === 'healing' && e.source === '光合标记').length, 2);
+});

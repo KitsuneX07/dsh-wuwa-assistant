@@ -2,7 +2,7 @@ import type { Action, Gain } from './model.ts';
 
 type Trigger = 'cast' | 'hit';
 
-function definition(action: Action, trigger: Trigger, gain: Gain) {
+function definition(action: Action, trigger: Trigger, gain: Gain, state?: string) {
   if (!gain.estimate) return;
   return {
     confidence: 'estimated' as const,
@@ -12,6 +12,7 @@ function definition(action: Action, trigger: Trigger, gain: Gain) {
     amount: gain.amount,
     ...(trigger === 'hit' ? { fullHits: action.hits.length } : {}),
     ...gain.estimate,
+    ...(state ? { state } : {}),
   };
 }
 
@@ -26,11 +27,16 @@ export function createEstimates(actions: readonly Action[]) {
       const item = gain && definition(action, trigger, gain);
       if (item) catalog.push(item);
     }
+    if (action.gainOnHitWhile) {
+      const { state, gain } = action.gainOnHitWhile;
+      const item = definition(action, 'hit', gain, state);
+      if (item) catalog.push(item);
+    }
   }
 
   const used = new Map<Estimate, UsedEstimate>();
-  function apply(action: string, trigger: Trigger, step: number, amount: number) {
-    const entry = catalog.find(item => item.action === action && item.trigger === trigger);
+  function apply(action: string, trigger: Trigger, step: number, amount: number, state?: string) {
+    const entry = catalog.find(item => item.action === action && item.trigger === trigger && item.state === state);
     if (!entry) return;
     const summary = used.get(entry) ?? { ...entry, uses: [] };
     summary.uses.push({ step, amount });

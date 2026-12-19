@@ -22,6 +22,12 @@ const normal = (
   }: Partial<Pick<Action, 'input' | 'damageType' | 'staminaCost' | 'explicitVariant'>> = {},
 ): Action => ({ id, input, node: 1, damageType, hits, gainOnHit: estimated(amount), ...extra });
 // Nanoka lists three equally weighted IDs per segment; exact per-ID repetition is provisional.
+// Approximate contact frames in the 30 fps training clip, shared by the three variants.
+const lanceTiming = {
+  offsetsMs: [0, 4, 7, 11, 15, 23, 28, 31].map(frame => Math.round((frame * 1000) / 30)),
+  confidence: 'estimated',
+  source: 'https://www.bilibili.com/video/BV1hFydY4Edm/?t=357',
+} as const;
 const lances: Action[] = [
   [1404301001, 1404301002, 1404301009],
   [1404301003, 1404301004, 1404301008],
@@ -31,6 +37,7 @@ const lances: Action[] = [
   input: 'basicAttack',
   node: 3,
   damageType: 'heavy',
+  hitTiming: lanceTiming,
   hits: [...repeat(first, 3), ...repeat(second, 4), last],
 }));
 const skill: Action = {
@@ -122,7 +129,7 @@ function nextBasic(s: State) {
 
 export const jiyan: CharacterModel = {
   id: 1404,
-  version: '1',
+  version: '2',
   dataVersion: '3.8',
   actions,
   hitEnergy,

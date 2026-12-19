@@ -108,8 +108,9 @@ export interface Equipment {
       attribute?: 'maxHp';
       element?: 'havoc' | 'electro';
       firstHitResonance?: number;
+      coordinatedBonus?: number;
       additionalHits?: readonly EchoHit[];
-      hold?: { repeat: EchoHit; finish: EchoHit; replace?: false } | { repeat: EchoHit; replace: true };
+      hold?: { repeat: EchoHit; finish: EchoHit; replace?: false } | { repeat: EchoHit; replace: true; min?: number };
       buffs?: readonly Buff[];
       lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
       charges: number;
@@ -405,6 +406,8 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
       result.push({ source: sonata.source, stat: 'damageBonus', value: sonata.coordinatedBonus });
     if (echo) {
       const { source } = echo;
+      if (coordinated && echo.coordinatedBonus !== undefined)
+        result.push({ source, stat: 'damageBonus', value: echo.coordinatedBonus });
       for (const { stat, value, damageType } of echo.lead)
         if (!damageType || damageType === type) result.push({ source, stat, value });
       if (type === 'echo' && echo.bonus && stacks.has(source))

@@ -9,6 +9,7 @@ import {
   type BattleEvent,
   type Confidence,
   type DamageCategory,
+  type CoordinatedTrigger,
   type ResourceKind,
   type Transfer,
 } from './model.ts';
@@ -92,7 +93,14 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       const id = options.character;
       const model = lookup(id).model;
       if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
-      const energy: TeamHooks = { efficiency: energyRegen, share: (amount, label) => share(id, amount, label) };
+      const energy: TeamHooks = {
+        efficiency: energyRegen,
+        share: (amount, label) => share(id, amount, label),
+        timedEvents(events, offset, trigger, elapsed, critical) {
+          record(id, events, offset);
+          if (trigger) react(id, trigger, critical, elapsed, offset);
+        },
+      };
       return [
         id,
         {
@@ -124,29 +132,48 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
   function hasTargetState(state: string) {
     return [...party.values()].every(unit => unit.battle.observe().debuffs.includes(state));
   }
-  function record(id: number, events: BattleEvent[]) {
+  function record(id: number, events: BattleEvent[], offset?: number) {
     addModifiers(id, events);
+    if (offset !== undefined) for (const entry of shared) for (const event of entry.events) event.offsetMs = offset;
     trace.push({ character: id, events: structuredClone(events) }, ...shared.splice(0));
   }
-  function perform(id: number, command: Command) {
-    const result = get(id).battle.run([command]);
-    if (!result.ok) return { ok: false as const, reason: result.reason };
-    const events = result.events[0];
-    record(id, events);
-    const effect = coordinated.get(id);
-    if (effect && events.some(e => e.type === 'hit' && e.damageType === 'heavy')) {
-      const extra = get(effect.owner).battle.coordinatedHit();
-      if (extra.length) {
-        record(effect.owner, extra);
-        if (--effect.remaining === 0) coordinated.delete(id);
+  // Reactions do not dispatch new triggers. Snapshot the triggering hit first, so that
+  // team buffs gained here only apply to subsequent hits.
+  function react(id: number, trigger: CoordinatedTrigger, critical?: boolean, elapsed = 0, offset?: number) {
+    for (const [owner, unit] of party) {
+      if (owner === id) continue;
+      const follow: BattleEvent[] = [];
+      unit.battle.advanceIntervals(elapsed, follow);
+      if (id === active && unit.model.coordinatedAttack)
+        follow.push(...unit.battle.reactToActiveAttack(trigger, critical));
+      if (trigger.type === 'hit') {
+        const effect = coordinated.get(id);
+        if (trigger.damageType === 'heavy' && effect?.owner === owner) {
+          const extra = unit.battle.coordinatedHit();
+          if (extra.length && --effect.remaining === 0) coordinated.delete(id);
+          follow.push(...extra);
+        }
+        follow.push(...(unit.energy.allyHit?.(critical) ?? []));
+      }
+      if (follow.length) {
+        if (offset !== undefined) for (const event of follow) event.offsetMs = offset;
+        record(owner, follow, offset);
       }
     }
-    if (events.some(e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit')) {
-      for (const [owner, unit] of party)
-        if (owner !== id) {
-          const follow = unit.energy.allyHit?.('coordinatedCrit' in command ? command.coordinatedCrit : undefined);
-          if (follow?.length) record(owner, follow);
-        }
+  }
+  function perform(id: number, command: Command) {
+    const unit = get(id);
+    const result = unit.battle.run([command]);
+    if (!result.ok) return { ok: false as const, reason: result.reason };
+    const events = result.events[0];
+    const cast = events.find(event => event.type === 'cast');
+    if (!cast?.hitTiming) {
+      record(id, events);
+      const critical = 'coordinatedCrit' in command ? command.coordinatedCrit : undefined;
+      if (cast && unit.model.actions.some(action => action.id === cast.action && action.input === 'resonanceSkill'))
+        react(id, { type: 'skillCast' }, critical);
+      const first = events.find(e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit');
+      if (first) react(id, { type: 'hit', damageType: first.type === 'hit' ? first.damageType : undefined }, critical);
     }
     if (events.some(e => e.type === 'tuneBreak')) {
       for (const [owner, unit] of party)
@@ -283,6 +310,10 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     ready,
     get active() {
       return active;
+    },
+    // Axes can consume only the new entries after each command.
+    traceSince(index: number) {
+      return structuredClone(trace.slice(index));
     },
     get trace() {
       return structuredClone(trace);

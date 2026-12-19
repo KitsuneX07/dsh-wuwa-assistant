@@ -273,3 +273,27 @@ test('模板重建 43311，首位效果只入账一次，武器和套装遵循�
   assert.equal(other.setup.electroBonus, 0.75);
   assert.equal(other.equipment.weapon && 'value' in other.equipment.weapon && other.equipment.weapon.value, 0.15);
 });
+
+test('审判之雷与加强音分别按一秒和 350 毫秒响应同一段重击，印记到期后停止', () => {
+  const team = createTeam([
+    { character: 1302, resources: { 审判值: 78 } },
+    { character: 1404, states: ['破阵状态'] },
+    { character: 1204, states: ['浮翼狂想'] },
+  ]);
+  for (const key of ['resonanceSkill', 'basicAttack', 'heavyAttack'] as const) assert.ok(team.act(input(key)).ok);
+  assert.ok(team.swap(1404, 'normal').ok);
+  assert.ok(team.ready(1204, '加强音').ok);
+  const offsets = [0, 349, 350, 700, 999, 1000, 1050, 1050];
+  const attack = { ...input('basicAttack'), hitOffsetsMs: offsets };
+  assert.ok(team.act(attack).ok);
+  const times = (source: string) =>
+    team.trace
+      .flatMap(s => hit(s.events, source))
+      .filter(h => h.offsetMs !== undefined)
+      .map(h => h.offsetMs);
+  assert.deepEqual(times('审判之雷'), [0, 1000]);
+  assert.deepEqual(times('加强音'), [0, 0, 350, 350, 700, 700, 1050, 1050]);
+  assert.ok(team.expire(1302, '惩罚印记').ok);
+  assert.ok(team.act(attack).ok);
+  assert.deepEqual(times('审判之雷'), [0, 1000]);
+});

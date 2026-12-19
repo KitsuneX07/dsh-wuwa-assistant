@@ -1,12 +1,12 @@
 {
-  "combat": "模拟暗主（1604）、散华（1102）、维里奈（1503）、忌炎（1404）或吟霖（1302）。默认按各自的开发者模板结算。仅当用户明确要求个人练度时传 saved。省略 steps 查询起点。手填 sequence 或 passives 进入无装备的行为模拟。",
+  "combat": "模拟暗主（1604）、散华（1102）、维里奈（1503）、忌炎（1404）、吟霖（1302）或莫特斐（1204）。默认按各自的开发者模板结算。仅当用户明确要求个人练度时传 saved。省略 steps 查询起点。手填 sequence 或 passives 进入无装备的行为模拟。",
   "combatCompare": "暗主模板或已保存配装可试换指定槽位（1–5）的满级五星 COST 3 声骸。mainStat 选攻击或湮灭伤害加成（均为 30%），sonataId 选套装，至少填一项。保留副词条。",
   "combatCompareInvalid": "请检查槽位、声骸等级与品质、百分比主词条和套装 ID。仅支持满级五星 COST 3。",
   "combatComparisonScope": "仅试算，未检查该声骸能否产出指定套装。comparison 为换装结果，delta 为换后减换前，relative 为相对变化率。无命中时只比较面板。total 为空时请核对两侧失败步骤或未结算命中，不能比较整段。面板精度可能影响微小差距。",
   "combatComparisonExcluded": "有未模拟的装备效果，请列出 comparison.excluded 两侧的缺项。若缺项可能改变优劣，请勿据此推荐换装。",
-  "combatEnemy": "模板默认敌人 100 级、各抗性 0.1。暗主用 havocResistance，维里奈用 spectroResistance，散华用 glacioResistance，凶鹭另填 havocResistance。与 saved 互斥。 忌炎使用 aeroResistance，吟霖使用 electroResistance。",
+  "combatEnemy": "模板默认敌人 100 级、各抗性 0.1。暗主用 havocResistance，维里奈用 spectroResistance，散华用 glacioResistance，凶鹭另填 havocResistance。与 saved 互斥。忌炎使用 aeroResistance，吟霖使用 electroResistance。莫特斐用 fusionResistance，赫卡忒用 havocResistance。",
   "combatTemplateScope": "使用开发者模板，未读取个人练度。五件声骸仅计入列出的词条，声骸技能满级。按基础回能、单目标全命中结算。敌人条件见 build.setup.enemy。",
-  "combatSaved": "仅在明确要求个人练度时传入。空对象默认 100 级敌人、各抗性 10%。可指定 enemyLevel 和对应抗性（暗主 havocResistance、维里奈 spectroResistance、散华 glacioResistance，凶鹭另填 havocResistance）。echoSkillLevel 默认 5。不可同时传 enemy、sequence 或 passives。 忌炎使用 aeroResistance，吟霖使用 electroResistance。",
+  "combatSaved": "仅在明确要求个人练度时传入。空对象默认 100 级敌人、各抗性 10%。可指定 enemyLevel 和对应抗性（暗主 havocResistance、维里奈 spectroResistance、散华 glacioResistance，凶鹭另填 havocResistance）。echoSkillLevel 默认 5。不可同时传 enemy、sequence 或 passives。忌炎使用 aeroResistance，吟霖使用 electroResistance。莫特斐用 fusionResistance，赫卡忒用 havocResistance。",
   "sanhuaScope": "散华按全命中、全部冰造物在范围内结算。三链使用固定 targetHpRatio，未填不触发。透视每次到期移除一层。未模拟队友收益和抗打断判定。",
   "sanhuaMissing": "当前所选账号缺少散华（1102）详情。",
   "verinaScope": "维里奈仅模拟本人行动，发出即时治疗即触发隐世回光。持续治疗显示每跳参考值，未推进队友或后台。未给 hp 时不计低血量加成。按基础回能，长按声骸未扣持续耐力。",
@@ -16,7 +16,7 @@
   "combatEchoDefault": "未指定声骸技能等级，默认按满级（5 级）结算。",
   "combatHpMissing": "当前武器有条件效果需要生命值判定或按生命上限治疗，但未提供 hp；生命阈值、低血增益、按生命上限治疗与受击治疗本次无法结算，不会触发也不会消耗层数或冷却。需要验证这些效果时请传入 hp。",
   "combatSavedScope": "按已保存的常驻面板、基础回能和全命中结算。build.panel.comparison 为重建值减库街区显示值，百分比用百分点。excluded 列出未计入的装备效果。请说明未计入项及差异。失败时只结算成功步骤，totalExpected 为空表示有未结算的命中。",
-  "combatSteps": "最多 64 步。input 按当前状态选招，execute 指定中文招式或首位声骸名。后台用 intro 或 swapIn，swapOut 为普通切出；延奏用 execute 指定中文招式名（唤声、凛絜、盛放、克己、策电）。cooldownReady 声明冷却完成或恢复一次声骸次数，stateExpired 声明到期。targetStates 可设初始敌方条件（集谐·干涉、异常效应、光噪效应），targetState 显式施加或移除该条件；步骤类型 tuneBreak 假设前台角色已完成谐度破坏，仅触发装备效果并记录假设。sprint 假设前台角色完成冲刺，damageTaken 假设受击，defeat 假设击败目标，periodicTick 显式推进一次定时层数变化（东落每 2 秒叠层、西升减层、穿击枪叠层），periodicReset 显式声明东落满层后 6 秒重置并结束窗口；均不改变连招且失败无副作用。光噪效应属于异常效应，显式提供光噪效应也能满足异常效应条件，反向不成立。脉冲协臂与漪澜浮录的 0.5 秒触发间隔用 cooldownReady 声明同名武器冷却完成，初始冷却可传同名 cooldowns 并由实际装备校验，触发间隔与增益叠层分别显式到期。散华用 execute 指定重击·爆裂表示冰痕区松手，heavyAttack 为普通重击。要在爆裂冲刺中施放战技，用 execute 指定重击·爆裂（冲刺中），随后用 resonanceSkill 或声明爆裂冲刺到期。无常凶鹭长按用 holdHits 指定喷火段数（1–64）。维里奈可用 land 落地，光合标记再次触发需声明同名冷却完成。无归的谬误长按用 holdHits 指定持续攻击次数。lethalHit 需提供 hp 和获救后的 remainingHp。共鸣能量不检查是否足够，零共鸣也能施放解放；实际消耗与标称值见 trace[].ledger。 忌炎重击后用 execute 指定凌空击或潜渊斩；破阵状态显式到期。一链第二次战技用 resonanceSkill2 声明冷却完成，二链用通变。",
+  "combatSteps": "最多 64 步。input 按当前状态选招，execute 指定中文招式或首位声骸名。后台用 intro 或 swapIn，swapOut 为普通切出；延奏用 execute 指定中文招式名（唤声、凛絜、盛放、克己、策电）。cooldownReady 声明冷却完成或恢复一次声骸次数，stateExpired 声明到期。targetStates 可设初始敌方条件（集谐·干涉、异常效应、光噪效应），targetState 显式施加或移除该条件；步骤类型 tuneBreak 假设前台角色已完成谐度破坏，仅触发装备效果并记录假设。sprint 假设前台角色完成冲刺，damageTaken 假设受击，defeat 假设击败目标，periodicTick 显式推进一次定时层数变化（东落每 2 秒叠层、西升减层、穿击枪叠层），periodicReset 显式声明东落满层后 6 秒重置并结束窗口；均不改变连招且失败无副作用。光噪效应属于异常效应，显式提供光噪效应也能满足异常效应条件，反向不成立。脉冲协臂与漪澜浮录的 0.5 秒触发间隔用 cooldownReady 声明同名武器冷却完成，初始冷却可传同名 cooldowns 并由实际装备校验，触发间隔与增益叠层分别显式到期。散华用 execute 指定重击·爆裂表示冰痕区松手，heavyAttack 为普通重击。要在爆裂冲刺中施放战技，用 execute 指定重击·爆裂（冲刺中），随后用 resonanceSkill 或声明爆裂冲刺到期。无常凶鹭长按用 holdHits 指定喷火段数（1–64）。维里奈可用 land 落地，无命中时点时用 cooldownReady 解除光合标记冷却。无归的谬误长按用 holdHits 指定持续攻击次数。lethalHit 需提供 hp 和获救后的 remainingHp。共鸣能量不检查是否足够，零共鸣也能施放解放；实际消耗与标称值见 trace[].ledger。忌炎重击后用 execute 指定凌空击或潜渊斩；破阵状态显式到期。一链第二次战技用 resonanceSkill2 声明冷却完成，二链用通变。角色伤害招式可传 hitOffsetsMs，按主招命中顺序提供相对施放的非负整数毫秒，长度必须等于命中次数，允许相同值。有逐击时点时可用 coordinatedGapMs 补充上一招末击到本次施放的间隔。两项只推进已触发的协同冷却，未提供的间隔按零处理。初始冷却仍需 cooldownReady。",
   "combatEnergy": "共鸣效率只用于面板和回能记录，不影响伤害或解放判定。按战斗轴施放解放，零共鸣也能施放，实际消耗到零，标称消耗记在台账的 nominal。trace[].ledger 逐条给出资源变化：kind 为 hit（可乘效率，带 base 与 efficiency）、fixed（固定回复，不乘效率）、gain、cost、state；source 标明来源，overflow 为本次被封顶丢弃的量，origin 为产生共享回能的角色。按相邻两次解放的区间把同一角色的 amount 求和即该区间入账量；不要跨角色把 base 相加当作一次命中的总量。本次不给建议效率。",
   "combatBasis": {
     "yinlin_counter": "闪避反击沿用相同动作的普攻第三段，暂计 7 点审判值。",
@@ -24,7 +24,8 @@
     "similar_heavy": "常态闪避反击参考重击，估测回复 13 点。",
     "split_combo_total": "视频中一套五段普攻约回复 30 点，分段值为估测。",
     "subtract_followups": "视频中重击接普攻第四、五段约回复 28 点，扣除估测的 7 和 8 点得到重击回复量。",
-    "provisional_circuit": "视频 2:37–2:47 一套普攻约回复 31–32；按各段基础回能比例分配 32 点，其他常态动作沿用该比例估测。"
+    "provisional_circuit": "视频 2:37–2:47 一套普攻约回复 31–32；按各段基础回能比例分配 32 点，其他常态动作沿用该比例估测。",
+    "gauge_reading": "实战怒气条目测。逐击分配未知，采用该招式全命中时的怒气总量。"
   },
   "combatEstimates": "estimates 列出实际使用的估测回复量和步骤，amount 为封顶前数值。estimatedResource 标明哪些选招或失败原因依赖估测。回答时请指出涉及的估测数据和受影响的结论。",
   "combatScope": "默认前台、零链、未解锁固有技能，资源初始为零。全命中，按基础回能计算。未提供耐力时不检查耐力。假定变奏条件已满足。敌方集谐·干涉、异常效应、光噪效应需用 targetStates 或 targetState 显式提供，不自动施加；光噪效应同时满足异常效应条件。冷却完成、暗涌、武器触发间隔和减抗/增益到期需显式声明。",
@@ -54,7 +55,9 @@
   "partial": "副词条未满五条，仅计算已提供的词条。",
   "unscored": "存在无法评分的声骸，总分只包含成功评分的声骸。",
   "yinlinMissing": "当前所选账号缺少吟霖（1302）详情。",
-  "yinlinScope": "惩罚印记保留到期。审判之雷每次触发后，用 cooldownReady 声明 1 秒间隔结束，用 stateExpired 声明印记到期。输入或指定招式时可传 coordinatedCrit，指定本步触发的协同攻击暴击，触发五件高天共奏之曲。默认以暴击期望结算，套装的暴击增益需要显式指定触发。单人回放只结算吟霖自身动作。同次行动全命中，逐击 ID 分配有估测，详见角色记录。",
+  "yinlinScope": "惩罚印记保留到期。审判之雷按逐击时点检查 1 秒间隔，缺少时点时用 cooldownReady 解除冷却，用 stateExpired 声明印记到期。输入或指定招式时可传 coordinatedCrit，指定本步触发的协同攻击暴击，触发五件高天共奏之曲。默认以暴击期望结算，套装的暴击增益需要显式指定触发。单人回放只结算吟霖自身动作。同次行动全命中，逐击 ID 分配有估测，详见角色记录。",
   "jiyanMissing": "当前所选账号缺少忌炎（1404）详情。",
-  "jiyanScope": "忌炎的破阵状态需显式声明到期；破阵值每次到期扣 1 点。风旋榕木按全命中计入声骸施放步骤。克己需要后续队友重击触发。"
+  "jiyanScope": "忌炎的破阵状态需显式声明到期；破阵值每次到期扣 1 点。风旋榕木按全命中计入声骸施放步骤。克己需要后续队友重击触发。破阵之枪三段共用视频估测的八击时点，见 trace[].hitTiming。hitOffsetsMs 可覆盖估测，时点影响协同次数和后续增益。",
+  "mortefiMissing": "当前所选账号缺少莫特斐（1204）详情。",
+  "mortefiScope": "莫特斐的普通切入模拟战斗中自动打出普攻第四段，空中切入可指定招式。默认重击按完全蓄力，提前松手可指定「瞄准射击」。浮翼狂想、怒气额外回复和密接和应均显式到期。有逐击时点时按 350 毫秒间隔触发加强音，缺少时点时用 cooldownReady 解除冷却。单人回放只响应莫特斐的攻击。普通切入按全命中结算，提前取消与延迟命中按整招回放。五链弱加强音暂按伤害加成减 50 个百分点。赫卡忒默认按一次旋刃扫过目标估计三击，可用 holdHits 指定观察到的命中总数。"
 }

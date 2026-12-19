@@ -1,4 +1,4 @@
-import type { Buff, Healing, HealingStats, Support, FollowUp } from './support.ts';
+import type { Buff, Healing, HealingStats, Support, FollowUp, CoordinatedAttack } from './support.ts';
 import type { Equipment } from './equipment.ts';
 /** Target-side conditions the equipment layer can reference explicitly. */
 export const TARGET_CONDITIONS = ['集谐·干涉', '异常效应', '光噪效应'] as const;
@@ -71,11 +71,13 @@ export interface Gain {
       | 'similar_basic'
       | 'similar_heavy'
       | 'provisional_circuit'
-      | 'yinlin_counter';
+      | 'yinlin_counter'
+      | 'gauge_reading';
   };
 }
 
 export type Blocked =
+  | { type: 'invalid_hit_timing' }
   | { type: 'off_field' | 'already_active' }
   | { type: 'not_applicable' }
   | { type: 'airborne' | 'grounded' }
@@ -96,6 +98,13 @@ export interface State {
   debuffs: ReadonlySet<string>;
   states: ReadonlySet<string>;
   resources: Record<string, Resource>;
+}
+
+export interface HitTiming {
+  offsetsMs: readonly number[];
+  confidence: Confidence | 'provided';
+  source?: string;
+  gapMs?: number;
 }
 
 export interface ActionBase {
@@ -119,6 +128,7 @@ export interface ActionBase {
   seconds?: number;
   consumeState?: string;
   gainOnHit?: Gain;
+  gainOnHitWhile?: { state: string; gain: Gain };
   gainPerHit?: Omit<Gain, 'estimate'>;
   gain?: Gain;
   extraGain?: Gain;
@@ -129,6 +139,7 @@ export type Action = ActionBase &
         node: number;
         damageType: 'resonanceSkill' | 'heavy' | 'basic' | 'liberation' | 'intro';
         hits: readonly number[];
+        hitTiming?: HitTiming;
       }
     | { node?: never; damageType?: never; hits: readonly [] }
   );
@@ -170,7 +181,10 @@ export interface Transfer extends Modifier {
   damageType?: Action['damageType'];
   untilSwap?: boolean;
 }
+export type CoordinatedTrigger = { type: 'skillCast' } | { type: 'hit'; damageType: Action['damageType'] };
 export interface CharacterModel {
+  coordinatedAttack?(trigger: CoordinatedTrigger, state: State): CoordinatedAttack | undefined;
+  echoCastEnergy?: { source: string; sequence: number; amount: number; seconds: number };
   transfer?: Transfer | readonly Transfer[];
   passives: readonly string[];
   passiveCooldowns: readonly string[];
@@ -246,10 +260,15 @@ export type Assumption =
   | { type: 'targetState'; state: string; active: boolean };
 export type CastCommand = ({ type: 'execute'; action: string; holdHits?: number } | { type: 'input'; input: Input }) & {
   coordinatedCrit?: boolean;
+  /** Offsets of primary hits from this cast. Only coordinated cooldowns advance. */
+  hitOffsetsMs?: readonly number[];
+  /** Explicit gap from the previous hit to this timed cast. */
+  coordinatedGapMs?: number;
 };
 export type Command = Assumption | CastCommand;
 
-export type BattleEvent =
+export type BattleEvent = EventDetails & { offsetMs?: number };
+type EventDetails =
   | { type: 'shield'; source: string; amount?: number; ratio: number; seconds: number }
   | (Buff & { type: 'buff'; refresh: boolean })
   | (Omit<Healing, 'rates'> & { type: 'healing'; level?: number; amount?: number; restored?: number; lowBonus: number })
@@ -290,7 +309,7 @@ export type BattleEvent =
   | { type: 'periodicReset' }
   | { type: 'tuneBreak'; source: number }
   | { type: 'stamina'; before: number; after: number }
-  | { type: 'cast'; action: string; estimatedResource?: string }
+  | { type: 'cast'; action: string; estimatedResource?: string; hitTiming?: HitTiming }
   | { type: 'cooldown'; group: string; active: boolean; seconds?: number; source?: string }
   | { type: 'state'; state: string; active: boolean; seconds?: number }
   | {

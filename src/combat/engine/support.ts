@@ -14,6 +14,8 @@ export interface Buff extends Modifier {
   stacks?: number;
   seconds: number;
   scope: 'team' | 'self' | 'active';
+  coordinatedOnly?: boolean;
+  untilState?: string;
 }
 export interface Healing {
   source: string;
@@ -42,6 +44,7 @@ interface FollowUpBase {
   buff?: Buff;
   cooldown?: number;
   coordinated?: boolean;
+  modifiers?: readonly Modifier[];
   gain?: Gain;
   extraGain?: Gain;
   cost?: { resource: string; amount: number };
@@ -52,6 +55,11 @@ export type FollowUp = FollowUpBase &
     | { damageId: number; hitEnergy?: boolean; attackMultiplier?: never }
     | { damageId?: never; hitEnergy?: never; attackMultiplier: number }
   );
+export interface CoordinatedAttack {
+  group: string;
+  cooldown: number;
+  hits: FollowUp[];
+}
 export interface HealingStats {
   attack: number;
   baseAttack: number;
@@ -68,9 +76,15 @@ export function startSupport(
   externalModifiers: () => Modifier[] = () => [],
 ) {
   const buffs = new Map<string, Buff>();
-  function modifiers(type?: DamageCategory): Modifier[] {
+  function modifiers(type?: DamageCategory, coordinated = false): Modifier[] {
     return [...buffs.values()]
-      .filter(b => b.stat !== 'energyRegen' && modifierApplies(b.stat, type) && (b.scope !== 'active' || state.active))
+      .filter(
+        b =>
+          b.stat !== 'energyRegen' &&
+          modifierApplies(b.stat, type) &&
+          (b.scope !== 'active' || state.active) &&
+          (!b.coordinatedOnly || coordinated),
+      )
       .map(({ source, stat, value }) => ({ source, stat, value }));
   }
   function currentAttack() {
@@ -129,7 +143,7 @@ export function startSupport(
     expire: (id: string) => {
       let removed = false;
       for (const [key, buff] of buffs)
-        if (buff.source === id) {
+        if (buff.source === id || buff.untilState === id) {
           buffs.delete(key);
           removed = true;
         }
