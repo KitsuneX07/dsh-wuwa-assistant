@@ -5,6 +5,8 @@ import type { BattleOptions } from './engine/model.ts';
 export type { BattleOptions, BattleEvent, Input, Command, Blocked, Resource, Confidence } from './engine/model.ts';
 
 export type { Estimate, UsedEstimate } from './engine/estimates.ts';
+export { calculateDirectDamage, type DirectDamageInput } from './engine/damage.ts';
+export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters/1_0/漂泊者-湮灭/damage.ts';
 
 const models = [havocRover];
 
