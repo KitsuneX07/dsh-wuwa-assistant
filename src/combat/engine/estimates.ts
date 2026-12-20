@@ -2,7 +2,7 @@ import type { Action, Gain } from './model.ts';
 
 type Trigger = 'cast' | 'hit' | 'hitCost';
 
-function definition(action: Action, trigger: Trigger, gain: Gain, state?: string) {
+function definition(action: Action, trigger: Trigger, gain: Gain, state?: string, hitIndex?: number) {
   if (!gain.estimate) return;
   return {
     confidence: 'estimated' as const,
@@ -11,6 +11,7 @@ function definition(action: Action, trigger: Trigger, gain: Gain, state?: string
     resource: gain.resource,
     amount: gain.amount,
     ...(trigger === 'hit' ? { fullHits: action.hits.length } : {}),
+    ...(hitIndex === undefined ? {} : { hitIndex }),
     ...gain.estimate,
     ...(state ? { state } : {}),
   };
@@ -31,6 +32,15 @@ export function createEstimates(actions: readonly Action[]) {
       const item = definition(action, 'hitCost', action.costPerHit);
       if (item) catalog.push(item);
     }
+    if (action.damageType) {
+      for (const group of [{ gains: action.hitGains, state: undefined }, action.hitGainsWhile]) {
+        if (!group?.gains) continue;
+        for (const [index, gain] of Object.entries(group.gains)) {
+          const item = definition(action, 'hit', gain, group.state, Number(index));
+          if (item) catalog.push(item);
+        }
+      }
+    }
     if (action.gainOnHitWhile) {
       const { state, gain } = action.gainOnHitWhile;
       const item = definition(action, 'hit', gain, state);
@@ -39,9 +49,22 @@ export function createEstimates(actions: readonly Action[]) {
   }
 
   const used = new Map<Estimate, UsedEstimate>();
-  function apply(action: string, trigger: Trigger, resource: string, step: number, amount: number, state?: string) {
+  function apply(
+    action: string,
+    trigger: Trigger,
+    resource: string,
+    step: number,
+    amount: number,
+    state?: string,
+    hitIndex?: number,
+  ) {
     const entry = catalog.find(
-      item => item.action === action && item.trigger === trigger && item.resource === resource && item.state === state,
+      item =>
+        item.action === action &&
+        item.trigger === trigger &&
+        item.resource === resource &&
+        item.state === state &&
+        item.hitIndex === hitIndex,
     );
     if (!entry) return;
     const summary = used.get(entry) ?? { ...entry, uses: [] };

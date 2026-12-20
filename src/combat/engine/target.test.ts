@@ -9,6 +9,75 @@ import { FRAZZLE, type CharacterModel } from './model.ts';
 import { settleDamage, type DamageSetup } from './settlement.ts';
 import { startTeam } from './team.ts';
 
+const marker: CharacterModel = {
+  ...sanhua,
+  markOnHit(action, state) {
+    if (action.input !== 'resonanceSkill') return;
+    return {
+      source: 'mark',
+      seconds: 6,
+      protection: state.sequence === 6 ? { source: 'guard', seconds: 1.2 } : undefined,
+      hit: { source: 'reaction', node: 2, damageType: 'basic', attackMultiplier: 1 },
+    };
+  },
+  onHit(action) {
+    if (action.input !== 'resonanceSkill') return {};
+    return { hits: [{ source: 'assist', node: 2, damageType: 'basic', attackMultiplier: 1, coordinated: true }] };
+  },
+};
+
+test('施加命中和协同攻击不消费新标记，探索工具跳过，后续多段只追加一次', () => {
+  const battle = startBattle(marker, { character: marker.id });
+  assert.ok(battle.input('resonanceSkill').ok);
+  battle.receiveTool({ passive: 'grant', action: 'tool', seconds: 12, element: 'havoc', damage: 50 });
+  assert.ok(battle.execute('tool').ok);
+  assert.deepEqual(battle.observe().debuffs, ['mark']);
+  const before = battle.observe();
+  assert.equal(battle.input('resonanceSkill').ok, false);
+  assert.deepEqual(battle.observe(), before);
+  const result = battle.input('heavyAttack');
+  assert.ok(result.ok);
+  const hits = result.events.filter(e => e.type === 'hit');
+  assert.equal(hits[1].action, 'reaction');
+  assert.equal(hits.filter(e => e.action === 'reaction').length, 1);
+  assert.deepEqual(battle.observe().debuffs, []);
+});
+
+test('标记保护期内仅重新施加触发旧标记，保护与标记可分开到期', () => {
+  const battle = startBattle(marker, { character: marker.id, sequence: 6 });
+  assert.ok(battle.input('resonanceSkill').ok);
+  assert.ok(battle.input('basicAttack').ok);
+  assert.deepEqual(battle.observe().debuffs, ['mark', 'guard']);
+  assert.ok(battle.assumeCooldownReady('resonanceSkill').ok);
+  const refresh = battle.input('resonanceSkill');
+  assert.ok(refresh.ok);
+  assert.equal(refresh.events.filter(e => e.type === 'hit' && e.action === 'reaction').length, 1);
+  assert.deepEqual(battle.observe().debuffs, ['mark', 'guard']);
+  assert.ok(battle.assumeStateExpired('guard').ok);
+  assert.deepEqual(battle.observe().debuffs, ['mark']);
+  const result = battle.input('basicAttack');
+  assert.ok(result.ok);
+  assert.ok(result.events.some(e => e.type === 'hit' && e.action === 'reaction'));
+  assert.deepEqual(battle.observe().debuffs, []);
+  assert.ok(battle.assumeCooldownReady('resonanceSkill').ok);
+  assert.ok(battle.input('resonanceSkill').ok);
+  assert.ok(battle.assumeStateExpired('mark').ok);
+  assert.deepEqual(battle.observe().debuffs, []);
+});
+
+test('队友切入命中清除共享标记与保护，不代替施加者触发追加伤害', () => {
+  const team = startTeam(
+    [{ character: marker.id, sequence: 6 }, { character: mortefi.id }, { character: verina.id }],
+    id => ({ model: id === marker.id ? marker : id === mortefi.id ? mortefi : verina, element: 'glacio' }),
+  );
+  assert.ok(team.act({ type: 'input', input: 'resonanceSkill' }).ok);
+  assert.deepEqual(team.observe(mortefi.id).debuffs, ['mark', 'guard']);
+  assert.ok(team.swap(mortefi.id, 'normal').ok);
+  assert.deepEqual(team.observe(marker.id).debuffs, []);
+  assert.ok(team.swap(marker.id, 'normal').ok);
+  assert.ok(!team.trace.some(step => step.events.some(e => e.type === 'hit' && e.action === 'reaction')));
+});
+
 const applier: CharacterModel = {
   ...sanhua,
   onHit(action, _, index) {

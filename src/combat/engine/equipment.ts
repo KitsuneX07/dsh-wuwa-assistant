@@ -14,8 +14,17 @@ import {
 export interface EffectStat {
   stat: Modifier['stat'];
   value: number;
+  /** False grants this stat once while at least one stack is active. */
+  perStack?: boolean;
 }
-export type Trigger = Input | 'sprint' | 'concertoConsumed' | 'echoCast' | 'applyFrazzle';
+export type Trigger =
+  | Input
+  | 'sprint'
+  | 'concertoConsumed'
+  | 'echoCast'
+  | 'applyFrazzle'
+  | 'applyErosion'
+  | 'applyEmber';
 export interface PeriodicSpec {
   kind: 'add' | 'remove' | 'window';
   amount: number;
@@ -24,14 +33,30 @@ export interface EffectSpec {
   /** State key for effect expiry when one item declares several independent effects. */
   key?: string;
   trigger?: readonly Trigger[];
+  /** Grant scoped buffs only after all trigger conditions and cooldown checks pass. */
+  onTriggerBuffs?: readonly Buff[];
+  /** Requires a separate effect's active window, with its own expiry. */
+  requiresWindow?: string;
+  /** One stack per cast name. The interval gates the first stack, and full stacks never refresh. */
+  distinctCasts?: boolean;
   /** Extend the existing duration without refreshing or starting an absent buff. */
-  extend?: { trigger: Trigger; seconds: number; max: number };
+  extend?: ({ trigger: Trigger; damageType?: never } | { damageType: DamageCategory; trigger?: never }) & {
+    seconds: number;
+    max: number;
+  };
+  onExtendBuffs?: readonly Buff[];
   /** Each stack has a stable expiry key. At cap, refresh the oldest stack. */
   independentStacks?: boolean;
   hitTypes?: readonly NonNullable<Action['damageType']>[];
   onDamage?: boolean;
   targetState?: string;
+  /** Apply to the shared target after the qualifying attack, independent of wearer buffs. */
+  onHitTargetModifiers?: Support['targetModifiers'];
   minFrazzleStacks?: number;
+  /** Checked when reading a modifier, independently of when its window opened. */
+  minErosionStacks?: number;
+  /** Only explicitly eligible effects count embers toward their Frazzle threshold. */
+  includeEmbers?: boolean;
   teamTuneBreak?: boolean;
   /** Only while the equipped character is on field. */
   activeOnly?: boolean;
@@ -44,6 +69,8 @@ export interface EffectSpec {
   passive?: boolean;
   /** Trigger on a dodge counter cast. */
   onCounter?: boolean;
+  /** A dodge counter using the basic attack input does not count as this effect's cast. */
+  excludeCounter?: boolean;
   stat?: Modifier['stat'];
   value?: number;
   stats?: readonly EffectStat[];
@@ -125,7 +152,7 @@ export interface Equipment {
   echo?: EquipmentModel &
     EchoAttack & {
       level: number;
-      attribute?: 'maxHp';
+      attribute?: 'maxHp' | 'defense';
       element?: Element;
       airborne?: boolean;
       targetMultiplier?: { state: string; multiplier: number };
@@ -139,8 +166,9 @@ export interface Equipment {
         | { repeat: EchoHit; replace: true; min?: number; max?: number };
       buffs?: readonly Buff[];
       buffsOnCast?: readonly Buff[];
-      /** The opening damage and energy are dealt once per explicit tick, never on cast. */
-      castPeriodic?: { state: string; count: number; interval: number; seconds: number };
+      /** With tickHit, the opening lands on cast and each tick uses its own hit.
+       * Otherwise the opening is dealt once per explicit tick, never on cast. */
+      castPeriodic?: { state: string; count: number; interval?: number; seconds?: number; tickHit?: EchoHit };
       skillHitPeriodic?: {
         window: string;
         state: string;
@@ -158,12 +186,17 @@ export interface Equipment {
     };
   weapon?: (EquipmentModel | HitStackEffect) & {
     rank: number;
+    onHeal?: Buff;
+    onActionCast?: { characters: readonly number[]; actions: readonly string[]; buff: Buff };
     onSkillHeal?: Buff;
     onOutroTargetModifiers?: Support['targetModifiers'];
   };
   sonata?: SonataModel;
 }
 interface EquipmentHooks {
+  erosionStacks: () => number;
+  applyBuffs: (buffs: readonly Buff[], events: BattleEvent[]) => void;
+  applyTargetModifiers: (effects: NonNullable<Support['targetModifiers']>, events: BattleEvent[]) => void;
   isActive: () => boolean;
   energyRegen: () => number;
   hpRatio: () => number | undefined;
@@ -173,6 +206,7 @@ interface EquipmentHooks {
 }
 interface CastContext {
   counter?: boolean;
+  source?: string;
 }
 interface ModifierContext {
   counter?: boolean;
@@ -263,6 +297,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   const windows = new Set<string>();
   const extensions = new Map<string, number>();
   const stackKeys = new Map<string, string[]>();
+  const castSources = new Map<string, Set<string>>();
   const cooldownGroups = new Set<string>();
   const stateful = (effect: NormalizedEffect) => effect.stats.length > 0 || effect.atMax.length > 0;
   let hpSnapshot: number | undefined | null = null;
@@ -298,11 +333,18 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   }
   function setStacks(effect: NormalizedEffect, count: number, events: BattleEvent[]) {
     if (count > 0) stacks.set(effect.key, count);
-    else stacks.delete(effect.key);
+    else {
+      stacks.delete(effect.key);
+      castSources.delete(effect.key);
+    }
     events.push(equipmentEvent(effect, count));
   }
-  function trigger(effect: NormalizedEffect, events: BattleEvent[], castStacks?: number) {
-    const interval = castStacks === undefined ? effect.interval : undefined;
+  function trigger(effect: NormalizedEffect, events: BattleEvent[], castStacks?: number, source?: string) {
+    if (effect.requiresWindow && !windows.has(effect.requiresWindow)) return false;
+    const sources = castSources.get(effect.key);
+    if (effect.distinctCasts && (!source || sources?.has(source) || stacks.get(effect.key) === effect.max))
+      return false;
+    const interval = castStacks === undefined && !sources ? effect.interval : undefined;
     if (interval !== undefined && cooldownGroups.has(effect.key)) return false;
     if (effect.fullStackSeconds !== undefined && stacks.get(effect.key) === effect.max) return false;
     if (effect.healRatio !== undefined && !hasHp()) return false;
@@ -318,6 +360,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         const before = stacks.get(effect.key) ?? 0;
         const count = Math.min(before + add, effect.max);
         stacks.set(effect.key, count);
+        if (effect.distinctCasts && source) castSources.set(effect.key, (sources ?? new Set<string>()).add(source));
         const event = equipmentEvent(effect, count);
         if (count === effect.max && effect.fullStackSeconds !== undefined) event.seconds = effect.fullStackSeconds;
         if (effect.extend) extensions.set(effect.key, 0);
@@ -335,14 +378,31 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         events.push(event);
       }
     }
-    if (effect.window) windows.add(effect.key);
+    if (effect.window) {
+      windows.add(effect.key);
+      if (!stateful(effect)) events.push({ type: 'state', state: effect.key, active: true, seconds: effect.seconds });
+    }
     if (effect.resonance !== undefined) fixed(effect.resonance, effect.source, events);
+    if (effect.onTriggerBuffs) hooks?.applyBuffs?.(effect.onTriggerBuffs, events);
     if (effect.healRatio !== undefined) heal(effect.healRatio, effect.source, events);
     if (interval !== undefined) {
       cooldownGroups.add(effect.key);
       events.push({ type: 'cooldown', group: effect.key, active: true, seconds: interval });
     }
     return true;
+  }
+  function extend(effect: NormalizedEffect, events: BattleEvent[]) {
+    const extension = effect.extend;
+    const count = extensions.get(effect.key);
+    const activeStacks = stacks.get(effect.key);
+    if (!extension || activeStacks === undefined || count === undefined || count >= extension.max) return;
+    extensions.set(effect.key, count + 1);
+    events.push({
+      ...equipmentEvent(effect, activeStacks),
+      seconds: (effect.seconds ?? 0) + (count + 1) * extension.seconds,
+      extensionSeconds: extension.seconds,
+    });
+    if (effect.onExtendBuffs) hooks?.applyBuffs?.(effect.onExtendBuffs, events);
   }
   function cast(input: Trigger, events: BattleEvent[], context: CastContext = {}) {
     if (echo && empowerment?.trigger === input) {
@@ -358,24 +418,10 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     withHpSnapshot(() => {
       for (const effect of effects) {
         const matched =
-          effect.trigger?.includes(input) === true || (effect.onCounter === true && context.counter === true);
-        if (matched) trigger(effect, events, effect.castStacks);
-        const extension = effect.extend;
-        const count = extensions.get(effect.key);
-        const activeStacks = stacks.get(effect.key);
-        if (
-          extension?.trigger === input &&
-          activeStacks !== undefined &&
-          count !== undefined &&
-          count < extension.max
-        ) {
-          extensions.set(effect.key, count + 1);
-          events.push({
-            ...equipmentEvent(effect, activeStacks),
-            seconds: (effect.seconds ?? 0) + (count + 1) * extension.seconds,
-            extensionSeconds: extension.seconds,
-          });
-        }
+          (effect.trigger?.includes(input) === true && !(effect.excludeCounter && context.counter)) ||
+          (effect.onCounter === true && context.counter === true);
+        if (matched) trigger(effect, events, effect.castStacks, context.source);
+        if (effect.extend?.trigger === input) extend(effect, events);
       }
     });
   }
@@ -384,7 +430,13 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
       for (const effect of effects) if (effect.trigger?.includes('sprint')) trigger(effect, events);
     });
   }
-  function hit(type: DamageCategory, events: BattleEvent[], debuffs?: ReadonlySet<string>, frazzleStacks = 0) {
+  function hit(
+    type: DamageCategory,
+    events: BattleEvent[],
+    debuffs?: ReadonlySet<string>,
+    frazzleStacks = 0,
+    emberStacks = 0,
+  ) {
     withHpSnapshot(() => {
       for (const hitStack of hitStacks)
         if (type === hitStack.hitType) {
@@ -393,12 +445,18 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
           events.push({ type: 'equipment', source: hitStack.source, stacks: count, seconds: hitStack.seconds });
         }
       for (const effect of effects) {
-        if (effect.minFrazzleStacks !== undefined && frazzleStacks < effect.minFrazzleStacks) continue;
+        if (effect.extend?.damageType === type) extend(effect, events);
+        if (
+          effect.minFrazzleStacks !== undefined &&
+          Math.max(frazzleStacks, effect.includeEmbers ? emberStacks : 0) < effect.minFrazzleStacks
+        )
+          continue;
         const typed = effect.hitTypes?.includes(type as NonNullable<Action['damageType']>) ?? false;
-        const damaged =
-          effect.onDamage === true &&
-          (!effect.targetState || (debuffs !== undefined && targetConditionMet(effect.targetState, debuffs)));
-        if (typed || damaged) trigger(effect, events);
+        if (!typed && !effect.onDamage) continue;
+        if (effect.targetState && (!debuffs || !targetConditionMet(effect.targetState, debuffs))) continue;
+        if (!trigger(effect, events)) continue;
+        if (effect.onHitTargetModifiers && type !== 'tool')
+          hooks?.applyTargetModifiers?.(effect.onHitTargetModifiers, events);
       }
     });
   }
@@ -474,7 +532,8 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
       if (!effect.clearOnExit) continue;
       if (!stacks.has(effect.key) && !windows.has(effect.key)) continue;
       if (windows.delete(effect.key)) {
-        if (!stacks.has(effect.key)) events.push(equipmentEvent(effect, 0));
+        if (!stateful(effect)) events.push({ type: 'state', state: effect.key, active: false });
+        else if (!stacks.has(effect.key)) events.push(equipmentEvent(effect, 0));
       }
       if (stacks.has(effect.key)) setStacks(effect, 0, events);
     }
@@ -482,7 +541,9 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   function modifiers(type?: DamageCategory, coordinated = false, context: ModifierContext = {}): Modifier[] {
     const result: Modifier[] = [];
     for (const effect of effects) {
+      if (effect.minErosionStacks !== undefined && (hooks?.erosionStacks?.() ?? 0) < effect.minErosionStacks) continue;
       if (effect.passive) {
+        if (effect.requiresWindow && !windows.has(effect.requiresWindow)) continue;
         if (!conditionMet(effect)) continue;
         for (const { stat, value } of effect.stats)
           if (modifierApplies(stat, type) && (stat !== 'counterBonus' || context.counter))
@@ -493,9 +554,9 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
       if (effect.field && (effect.field === 'active') !== isActive()) continue;
       const count = stacks.get(effect.key);
       if (!count) continue;
-      for (const { stat, value } of effect.stats)
+      for (const { stat, value, perStack } of effect.stats)
         if (modifierApplies(stat, type) && (stat !== 'counterBonus' || context.counter))
-          result.push({ source: effect.source, stat, value: value * count });
+          result.push({ source: effect.source, stat, value: perStack === false ? value : value * count });
       if (count >= effect.max)
         for (const { stat, value } of effect.atMax)
           if (modifierApplies(stat, type) && (stat !== 'counterBonus' || context.counter))
@@ -540,6 +601,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         if (windows.delete(effect.key)) removed = true;
         extensions.delete(effect.key);
         stackKeys.delete(effect.key);
+        castSources.delete(effect.key);
       }
     }
     for (const hitStack of hitStacks)
@@ -561,7 +623,11 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     handover,
     teamTuneBreak,
     coordinatedCritBuff: loadout.sonata?.coordinatedCritBuff,
-    onHeal: loadout.sonata?.onHeal,
+    onHeal: [loadout.weapon?.onHeal, loadout.sonata?.onHeal].filter(buff => buff !== undefined),
+    castBuff(character: number, action: string) {
+      const rule = loadout.weapon?.onActionCast;
+      if (rule?.characters.includes(character) && rule.actions.includes(action)) return rule.buff;
+    },
     modifiers,
     recharge,
     echoHit,
@@ -591,6 +657,9 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         ? { stackKeys: Object.fromEntries([...stackKeys].map(([key, keys]) => [key, [...keys]])) }
         : {}),
       ...(windows.size ? { windows: [...windows] } : {}),
+      ...(castSources.size
+        ? { castSources: Object.fromEntries([...castSources].map(([key, sources]) => [key, [...sources]])) }
+        : {}),
       ...(cooldownGroups.size ? { cooldowns: [...cooldownGroups] } : {}),
     }),
   };

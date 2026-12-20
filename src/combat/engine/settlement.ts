@@ -57,6 +57,19 @@ const frazzleLevel = new Map([
   [90, 3674],
 ]);
 
+function statusBase(erosion: boolean, level: number, stacks: number, immediate = false) {
+  if (erosion) {
+    if (level !== 90) return;
+    return 1104 * 1.5 * (stacks === 1 ? 1 : 2.5 * (stacks - 1));
+  }
+  const scale = frazzleLevel.get(level);
+  if (scale !== undefined) {
+    const count = immediate ? stacks : 1;
+    const totalStacks = immediate ? (stacks * (stacks + 1)) / 2 : stacks;
+    return (208 * count + 896 * totalStacks) * (scale / 3674);
+  }
+}
+
 export function settleDamage(
   source: number,
   rates: Record<number, Record<number, readonly number[]>>,
@@ -97,7 +110,8 @@ export function settleDamage(
         event.type !== 'outroHit' &&
         event.type !== 'echoHit' &&
         event.type !== 'toolDamage' &&
-        event.type !== 'frazzleDamage'
+        event.type !== 'frazzleDamage' &&
+        event.type !== 'erosionDamage'
       )
         continue;
       if (event.target !== setup.enemy.id || event.source !== source) {
@@ -113,19 +127,20 @@ export function settleDamage(
         subtotalExpected += event.amount;
         continue;
       }
-      if (event.type === 'frazzleDamage') {
+      if (event.type === 'frazzleDamage' || event.type === 'erosionDamage') {
+        const erosion = event.type === 'erosionDamage';
         const level = event.level ?? setup.level;
-        const scale = frazzleLevel.get(level);
-        const resistance = setup.enemy.spectroResistance;
-        if (scale === undefined || resistance === undefined) {
+        const base = statusBase(erosion, level, event.stacks, !erosion && event.immediate);
+        const resistance = erosion ? setup.enemy.aeroResistance : setup.enemy.spectroResistance;
+        if (base === undefined || resistance === undefined) {
           unresolved.push({
             step: index + 1,
             event,
-            reason: scale === undefined ? 'missing_frazzle_level' : 'missing_resistance',
+            reason:
+              base === undefined ? (erosion ? 'missing_erosion_level' : 'missing_frazzle_level') : 'missing_resistance',
           });
           continue;
         }
-        const base = (208 + 896 * event.stacks) * (scale / 3674);
         const damage = calculateDirectDamage({
           level,
           enemyLevel: setup.enemy.level,
@@ -134,12 +149,12 @@ export function settleDamage(
           critRate: 0,
           critDamage: 1,
           amplification: event.modifiers.reduce(
-            (sum, m) => (m.stat === 'frazzleAmplification' ? sum + m.value : sum),
+            (sum, m) => (m.stat === (erosion ? 'erosionAmplification' : 'frazzleAmplification') ? sum + m.value : sum),
             0,
           ),
           defenseReduction: setup.defenseReduction,
           resistance: event.modifiers.reduce(
-            (value, m) => (m.stat === 'spectroResistance' ? value + m.value : value),
+            (value, m) => (m.stat === (erosion ? 'aeroResistance' : 'spectroResistance') ? value + m.value : value),
             resistance,
           ),
         });
@@ -206,6 +221,7 @@ function prepareHit(
   let critDamage = setup.critDamage;
 
   let amplification = setup.amplification;
+  let independentMultipliers = setup.independentMultipliers;
   let defenseIgnore = setup.defenseIgnore;
   for (const modifier of event.modifiers) {
     switch (modifier.stat) {
@@ -220,7 +236,18 @@ function prepareHit(
       case 'amplification':
         amplification = (amplification ?? 0) + modifier.value;
         break;
+      case 'independentMultiplier':
+        independentMultipliers = [...(independentMultipliers ?? []), modifier.value];
+        break;
+      case 'frazzleAmplification':
+        if (event.type !== 'echoHit' && event.countsAsFrazzle) amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'erosionAmplification':
+        if (event.type !== 'echoHit' && event.countsAsErosion) amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'spectroAmplification':
       case 'electroAmplification':
+      case 'aeroAmplification':
       case 'glacioAmplification':
       case 'fusionAmplification':
       case 'havocAmplification':
@@ -282,6 +309,12 @@ function prepareHit(
       case 'havocResistance':
         if (element === 'havoc') resistance += modifier.value;
         break;
+      case 'fusionResistance':
+        if (element === 'fusion') resistance += modifier.value;
+        break;
+      case 'aeroResistance':
+        if (element === 'aero') resistance += modifier.value;
+        break;
       case 'spectroResistance':
         if (element === 'spectro') resistance += modifier.value;
         break;
@@ -299,7 +332,7 @@ function prepareHit(
     amplification,
     defenseReduction: setup.defenseReduction,
     defenseIgnore,
-    independentMultipliers: setup.independentMultipliers,
+    independentMultipliers,
     enemyLevel: setup.enemy.level,
     resistance,
   };

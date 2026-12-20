@@ -1,26 +1,44 @@
 import {
   modifierApplies,
+  targetConditionMet,
   type Action,
   type BattleEvent,
   type CharacterModel,
   type DamageCategory,
   type Gain,
   type Modifier,
+  type NegativeStatus,
+  type RateScale,
   type State,
   type TargetModifier,
 } from './model.ts';
 
-export interface Buff extends Modifier {
+interface BuffSpec extends Modifier {
   maxStacks?: number;
   stacks?: number;
-  seconds: number;
-  scope: 'team' | 'self' | 'active' | 'recipient';
+  scope: 'team' | 'self' | 'active' | 'recipient' | 'allies' | 'activeAllies';
+  targetState?: string;
+  /** An active-member buff keeps its remaining incoming hits across swaps. */
+  hitsRemaining?: number;
   coordinatedOnly?: boolean;
   /** Restrict a team buff to the listed characters. */
   characters?: readonly number[];
   /** Same source and stat across the party use the strongest active value. */
   uniqueTeam?: boolean;
-  untilState?: string;
+}
+/** An untimed buff ends with its owner's state. Transferred buffs need their own duration. */
+export type Buff = BuffSpec &
+  (
+    | { seconds: number; untilState?: string }
+    | { seconds?: never; untilState: string; scope: Exclude<BuffSpec['scope'], 'recipient'> }
+  );
+export function buffAppliesToOwner(buff: Buff, state: State) {
+  return (
+    buff.scope !== 'allies' &&
+    buff.scope !== 'activeAllies' &&
+    (buff.scope !== 'active' || state.active) &&
+    (!buff.targetState || targetConditionMet(buff.targetState, state.debuffs))
+  );
 }
 export interface Healing {
   source: string;
@@ -43,8 +61,30 @@ export interface Shield {
   seconds: number;
   bonus?: number;
 }
+export type ErosionOperation =
+  | { stacks: number }
+  | { convert: true }
+  | { fill: true }
+  | { resolve: true; consume: 0 | 1 }
+  | { clear: true };
 export interface Support {
+  /** A direct change to the owner's supplied HP, without hit or healing triggers. */
+  hpChange?: { capRatio: number } | { restoreRatio: number };
+  ember?: { stacks: number } | { clear: true };
+  /** Change the gauge cap before applying costs and gains in this effect. */
+  resourceMax?: { resource: string; max: number };
   frazzle?: { stacks: number; preventDecay?: { source: string; seconds: number } };
+  /** Process these operations in declaration order on the same target. */
+  erosion?: ErosionOperation | readonly ErosionOperation[];
+  erosionLimit?: { source: string; stacks: number; seconds?: number };
+  erosionAtCap?: { source: string; seconds: number };
+  /** Status layers without a built-in damage model. */
+  negativeStatus?: { name: Exclude<NegativeStatus, '光噪效应' | '风蚀效应'>; stacks: number };
+  partyHitWindow?: {
+    source: string;
+    seconds: number;
+    erosionLimit: { source: string; seconds: number; stacks: number };
+  };
   targetModifiers?: readonly (TargetModifier & { seconds: number })[];
   removeTargetModifiers?: readonly string[];
   hits?: FollowUp[];
@@ -56,6 +96,8 @@ export interface Support {
   costs?: readonly { resource: string; amount: number }[];
   removeStates?: readonly string[];
   cooldowns?: readonly { group: string; seconds: number }[];
+  /** Complete the active cooldown once, including one started by removing a state. */
+  cooldownResets?: readonly string[];
   /** Reduce an active character cooldown. Unknown durations still require cooldownReady. */
   cooldownReductions?: readonly { group: string; seconds: number }[];
   staminaGain?: number;
@@ -71,8 +113,12 @@ export interface PeriodicHealing {
   heal: Healing;
   buff?: Buff;
   untilState?: string;
+  /** Extra immediate heal of the active member, independent of the periodic tick count. */
+  lowHp?: { source: string; threshold: number; missingHpRatio: number; cooldown: number };
 }
 interface FollowUpBase {
+  countsAsFrazzle?: boolean;
+  countsAsErosion?: boolean;
   attribute?: 'maxHp' | 'defense';
   rateBonus?: number;
   source: string;
@@ -91,7 +137,15 @@ interface FollowUpBase {
 }
 export type FollowUp = FollowUpBase &
   (
-    | { damageId: number; hitEnergy?: boolean; attackMultiplier?: never; baseEnergy?: never; echoLevel?: never }
+    | {
+        damageId: number;
+        /** Scales the skill-level rate after any additive rate bonus. */
+        rateScale?: RateScale;
+        hitEnergy?: boolean;
+        attackMultiplier?: never;
+        baseEnergy?: never;
+        echoLevel?: never;
+      }
     | { damageId?: never; hitEnergy?: never; attackMultiplier: number; baseEnergy?: number; echoLevel?: never }
     | { damageId: number; hitEnergy?: never; attackMultiplier: number; baseEnergy?: never; echoLevel: number }
   );
@@ -116,22 +170,17 @@ export function startSupport(
   hp: { current: number; max: number } | undefined,
   stats?: HealingStats,
   low?: CharacterModel['lowHpHealing'],
-  onHeal?: Buff,
+  onHeal: readonly Buff[] = [],
   externalModifiers: () => Modifier[] = () => [],
-  healRecipients?: (heal: Healing, amount: number) => { character: number; restored?: number }[],
+  healRecipients?: (heal: Healing, amount?: number) => { character: number; restored?: number }[],
   teamUniqueBuffs?: () => Buff[],
 ) {
   const buffs = new Map<string, Buff>();
   const periodic = new Map<string, PeriodicHealing>();
   function modifiers(type?: DamageCategory, coordinated = false): Modifier[] {
-    return [...[...buffs.values()].filter(b => !teamUniqueBuffs || !b.uniqueTeam), ...(teamUniqueBuffs?.() ?? [])]
-      .filter(
-        b =>
-          b.stat !== 'energyRegen' &&
-          modifierApplies(b.stat, type) &&
-          (b.scope !== 'active' || state.active) &&
-          (!b.coordinatedOnly || coordinated),
-      )
+    const local = [...buffs.values()].filter(b => (!teamUniqueBuffs || !b.uniqueTeam) && buffAppliesToOwner(b, state));
+    return [...local, ...(teamUniqueBuffs?.() ?? [])]
+      .filter(b => b.stat !== 'energyRegen' && modifierApplies(b.stat, type) && (!b.coordinatedOnly || coordinated))
       .map(({ source, stat, value }) => ({ source, stat, value }));
   }
   function currentAttack() {
@@ -162,6 +211,31 @@ export function startSupport(
     const restored = Math.min(amount, hp.max - hp.current);
     hp.current += restored;
     return restored;
+  }
+  function emitHealing(
+    heal: Omit<Healing, 'rates'>,
+    amount: number | undefined,
+    events: BattleEvent[],
+    level?: number,
+    lowBonus = 0,
+  ) {
+    // A schedule announcement is not a tick. Route each actual heal exactly once at emission.
+    const immediate = !heal.interval && heal.target !== 'next';
+    const recipients = immediate ? healRecipients?.(heal, amount) : undefined;
+    const active = heal.target === 'active' ? recipients?.[0] : undefined;
+    const restored =
+      immediate && !recipients && state.active && amount !== undefined ? receiveHealing(amount) : active?.restored;
+    events.push({
+      type: 'healing',
+      ...heal,
+      level,
+      amount,
+      restored,
+      lowBonus,
+      ...(recipients && { recipients }),
+      ...(active && { recipient: active.character }),
+    });
+    if (onHeal.length && !heal.interval) apply({ buffs: onHeal }, events);
   }
   function apply(effect: Support, events: BattleEvent[]) {
     for (const schedule of effect.periodicHealing ?? []) {
@@ -223,28 +297,26 @@ export function startSupport(
           : attribute !== undefined && ratio !== undefined
             ? (attribute * ratio + (rate ? rate[0] : 0)) * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
             : undefined;
-      let restored: number | undefined;
-      const recipients =
-        amount !== undefined && !heal.interval && heal.attribute === 'maxHp'
-          ? healRecipients?.(heal, amount)
-          : undefined;
-      if (!recipients && amount !== undefined && hp && state.active && !heal.interval && heal.target !== 'next') {
-        restored = receiveHealing(amount);
-      }
-      events.push({
-        type: 'healing',
-        ...details,
-        level,
-        amount,
-        restored,
-        lowBonus,
-        ...(recipients && { recipients }),
-      });
-      if (onHeal && !heal.interval) apply({ buffs: [onHeal] }, events);
+      emitHealing(details, amount, events, level, lowBonus);
     }
   }
   return {
     apply,
+    damageTaken(events: BattleEvent[]) {
+      for (const [key, buff] of buffs) {
+        if (buff.scope !== 'active' || buff.hitsRemaining === undefined) continue;
+        const remaining = --buff.hitsRemaining;
+        events.push({ type: 'buffHit', source: buff.source, stat: buff.stat, remaining });
+        if (remaining === 0) {
+          buffs.delete(key);
+          events.push({ type: 'state', state: buff.source, active: false });
+        }
+      }
+    },
+    lowHpHeals: () => [...periodic.values()].flatMap(schedule => schedule.lowHp ?? []),
+    healMissing(source: string, amount: number, events: BattleEvent[]) {
+      emitHealing({ source, target: 'active' }, amount, events);
+    },
     receiveHealing,
     currentAttack,
     periodic: () => [...periodic.values()].map(({ state, count, interval }) => ({ state, remaining: count, interval })),

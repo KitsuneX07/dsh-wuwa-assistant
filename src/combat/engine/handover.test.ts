@@ -150,6 +150,36 @@ test('交接的探索工具仅可使用一次，共享声骸施放触发，不�
   );
 });
 
+test('角色招式与装备声骸共用施放触发，原招式冷却和声骸次数各自独立', () => {
+  const team = party(false, {
+    ...mortefi,
+    actions: mortefi.actions.map(action =>
+      action.input === 'resonanceSkill' ? { ...action, echoCast: true } : action,
+    ),
+    onEchoCast: () => ({
+      buffs: [{ source: 'passive', stat: 'damageBonus', value: 0.1, maxStacks: 2, seconds: 10, scope: 'self' }],
+    }),
+  });
+  assert.ok(team.swap(mortefi.id, 'normal').ok);
+  const skill = team.act({ type: 'input', input: 'resonanceSkill' });
+  assert.ok(skill.ok);
+  assert.ok(skill.events.some(e => e.type === 'cast' && e.echoCast));
+  assert.ok(!skill.events.some(e => e.type === 'echoHit'));
+  assert.ok(skill.events.find(e => e.type === 'hit')?.modifiers.some(m => m.source === 'passive' && m.value === 0.1));
+  const before = team.observe(mortefi.id);
+  assert.equal(before.equipment?.charges, 1);
+  assert.equal(before.equipment?.stacks.echoBuff, 1);
+  assert.equal(team.act({ type: 'input', input: 'resonanceSkill' }).ok, false);
+  assert.deepEqual(team.observe(mortefi.id), before);
+  const echo = team.act({ type: 'execute', action: '无常凶鹭' });
+  assert.ok(echo.ok);
+  assert.ok(
+    echo.events.find(e => e.type === 'echoHit')?.modifiers.some(m => m.source === 'passive' && m.value === 0.2),
+  );
+  assert.equal(team.observe(mortefi.id).equipment?.charges, 0);
+  assert.equal(team.observe(mortefi.id).equipment?.stacks.echoBuff, 2);
+});
+
 test('未解锁、到期、提前切出均不可使用交接工具', () => {
   for (const mode of ['locked', 'expired', 'exit']) {
     const team = party(mode !== 'locked');
@@ -360,6 +390,49 @@ test('声骸领域只在显式跳数命中，后台仍按原装备者回能，�
   assert.equal(team.act(tick).ok, false);
   assert.equal(team.observe(sanhua.id).states.includes('field'), false);
   assert.equal(team.active, changli.id);
+});
+
+test('声骸立即首击与独立延迟命中分别回能，换人后读取实时加成且只花一次充能', () => {
+  const echo = {
+    ...fieldEcho,
+    damageId: 28002801,
+    energy: 114,
+    multiplier: 0.8208,
+    castPeriodic: { state: 'tail', count: 1, tickHit: { damageId: 28002802, energy: 266, multiplier: 1.9152 } },
+  };
+  const ally: CharacterModel = {
+    ...changli,
+    onCast: a =>
+      a.input === 'swapIn'
+        ? { buffs: [{ source: 'late', scope: 'team', stat: 'fusionBonus', value: 0.2, seconds: 10 }] }
+        : {},
+  };
+  const team = startTeam(
+    [{ character: sanhua.id, equipment: { echo } }, { character: ally.id }, { character: verina.id }],
+    id => ({ model: id === sanhua.id ? sanhua : id === ally.id ? ally : verina }),
+  );
+  const first = team.act({ type: 'execute', action: echo.source });
+  assert.ok(first.ok);
+  const opening = first.events.filter(e => e.type === 'echoHit');
+  assert.deepEqual(
+    opening.map(e => [e.damageId, e.attackMultiplier]),
+    [[28002801, 0.8208]],
+  );
+  assert.ok(!opening[0].modifiers.some(m => m.source === 'late'));
+  assert.ok(first.events.some(e => e.type === 'resource' && e.base === 1.14));
+  assert.equal(team.observe(sanhua.id).equipment?.charges, 0);
+  assert.ok(team.swap(ally.id, 'normal').ok);
+  const last = team.act({ type: 'periodicTick', state: 'tail' });
+  assert.ok(last.ok && !last.events.some(e => e.type === 'cast'));
+  const tail = last.events.filter(e => e.type === 'echoHit');
+  assert.deepEqual(
+    tail.map(e => [e.source, e.damageId, e.attackMultiplier]),
+    [[sanhua.id, 28002802, 1.9152]],
+  );
+  assert.ok(tail[0].modifiers.some(m => m.source === 'late'));
+  assert.ok(last.events.some(e => e.type === 'resource' && e.origin === sanhua.id && e.base === 2.66));
+  assert.equal(team.observe(sanhua.id).equipment?.charges, 0);
+  assert.equal(team.tick(sanhua.id, 'tail').ok, false);
 });
 
 test('重名领域显式指定归属，提前到期不补发剩余命中', () => {

@@ -2,10 +2,12 @@ import { startBattle, type TeamHooks } from './battle.ts';
 import { createTarget } from './target.ts';
 import type { Buff } from './support.ts';
 import {
+  EROSION,
   FRAZZLE,
   isSkillAction,
   isTargetCondition,
   modifierApplies,
+  targetConditionMet,
   type BattleOptions,
   type Blocked,
   type CharacterModel,
@@ -36,6 +38,7 @@ export type TeamBlocked =
 /** One resource change in call order, flattened for reading. Nothing here is aggregated. */
 export interface LedgerEntry {
   character: number;
+  hitIndex?: number;
   /** 1-based index of the step inside the given list. */
   step: number;
   resource: string;
@@ -49,6 +52,8 @@ export interface LedgerEntry {
   origin?: number;
   before: number;
   after: number;
+  beforeMax?: number;
+  afterMax?: number;
   confidence: Confidence;
 }
 
@@ -60,6 +65,7 @@ export function readLedger(steps: readonly TeamStep[]): LedgerEntry[] {
         ? [
             {
               character: step.character,
+              ...(event.hitIndex === undefined ? {} : { hitIndex: event.hitIndex }),
               step: index + 1,
               resource: event.resource,
               kind: event.kind,
@@ -72,6 +78,7 @@ export function readLedger(steps: readonly TeamStep[]): LedgerEntry[] {
               ...(event.origin === undefined ? {} : { origin: event.origin }),
               before: event.before.value,
               after: event.after.value,
+              ...(event.before.max !== event.after.max && { beforeMax: event.before.max, afterMax: event.after.max }),
               confidence: event.confidence,
             },
           ]
@@ -86,7 +93,15 @@ export function startTeam(
 ) {
   if (members.length !== 3 || new Set(members.map(m => m.character)).size !== 3) throw new RangeError('invalid_team');
   let active = members[0].character;
+  let afterEntry: (() => void) | undefined;
   const shared: TeamStep[] = [];
+  // Keep the observer's attack between the triggering cast and its first hit in the team trace.
+  const castReactions = new WeakMap<BattleEvent, TeamStep[]>();
+  const ranks = new Set(members.flatMap(m => (m.targetRank === undefined ? [] : [m.targetRank])));
+  if (ranks.size > 1) throw new RangeError('invalid_target_rank');
+  const [targetRank] = ranks;
+  const roster = members.map(member => lookup(member.character));
+  const partyElements = roster.flatMap(unit => (unit.element ? [unit.element] : []));
   function share(source: number, amount: number, label: string, confidence?: Confidence) {
     for (const [character, unit] of party) {
       if (character === source) continue;
@@ -95,15 +110,74 @@ export function startTeam(
     }
   }
   const targetStates = [...new Set(members.flatMap(member => member.targetStates ?? []))];
+  if (members.filter(m => m.emberStacks !== undefined).length > 1) throw new RangeError('invalid_ember_stacks');
   if (targetStates.some(name => !isTargetCondition(name))) throw new RangeError('invalid_target_state');
   const enemy = createTarget('enemy', targetStates);
   const party = new Map(
-    members.map(({ energyRegen = 1, ...options }) => {
+    members.map(({ energyRegen = 1, ...options }, index) => {
       const id = options.character;
-      const { model, element } = lookup(id);
+      const { model, element } = roster[index];
       if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
       const energy: TeamHooks = {
         enemy,
+        partyElements,
+        allyCast(action, castInput, after) {
+          const reactions: TeamStep[] = [];
+          for (const [owner, unit] of party) {
+            if (owner === id || !unit.model.onAllyCast) continue;
+            const start = shared.length;
+            const events = unit.battle.receiveAllyCast(id, action, castInput);
+            if (events.length) reactions.push({ character: owner, events }, ...shared.splice(start));
+          }
+          if (reactions.length) castReactions.set(after, reactions);
+        },
+        allyHitEscape() {
+          for (const [owner, unit] of party) {
+            if (owner === id || !unit.model.onHitEscape) continue;
+            const events: BattleEvent[] = [];
+            if (!unit.battle.consumeHitEscape(events)) continue;
+            if (events.length) shared.push({ character: owner, events });
+            return true;
+          }
+          return false;
+        },
+        partyCast(action, castInput) {
+          const grants = [];
+          for (const [owner, unit] of party) {
+            if (owner === id || !unit.model.onPartyCast) continue;
+            const grant = unit.battle.castGrant(id, action, castInput);
+            if (grant) grants.push(grant);
+          }
+          return grants;
+        },
+        statusApplied(application) {
+          for (const [character, unit] of party) {
+            if (character === id || !unit.model.onPartyStatusApplied) continue;
+            const events = unit.battle.receiveStatus(application);
+            if (events.length) shared.push({ character, events });
+          }
+        },
+        convertFrazzle() {
+          for (const [character, unit] of party) {
+            if (!unit.model.frazzleConversion) continue;
+            const events = unit.battle.convertFrazzle();
+            if (events.length) shared.push({ character, events });
+            break;
+          }
+        },
+        automaticCast(command, events, land) {
+          processEvents(id, command, events);
+          const timed = events.some(e => e.type === 'cast' && e.hitTiming);
+          afterEntry = () => processEvents(id, command, land(), timed);
+        },
+        activeHp: () => get(active).battle.currentHp(),
+        checkAllyHpTriggers: () => {
+          for (const [owner, unit] of party) {
+            if (owner === id) continue;
+            const events = unit.battle.checkActiveHp();
+            if (events.length) shared.push({ character: owner, events });
+          }
+        },
         efficiency: energyRegen,
         uniqueBuffs: () => teamBuffs(id).filter(buff => buff.uniqueTeam),
         energyBuffs: () => teamBuffs(id).reduce((sum, buff) => sum + (buff.stat === 'energyRegen' ? buff.value : 0), 0),
@@ -113,13 +187,16 @@ export function startTeam(
           if (heal.target === 'active') recipients = [active];
           if (heal.target === 'lowest') {
             const knownHp = [...party].flatMap(([character, unit]) => {
-              const hp = unit.battle.observe().hp;
+              const hp = unit.battle.currentHp();
               return hp ? [{ character, ratio: hp.current / hp.max }] : [];
             });
             knownHp.sort((a, b) => a.ratio - b.ratio);
             recipients = knownHp.slice(0, 1).map(member => member.character);
           }
-          return recipients.map(character => ({ character, restored: get(character).battle.receiveHealing(amount) }));
+          return recipients.map(character => ({
+            character,
+            restored: amount === undefined ? undefined : get(character).battle.receiveHealing(amount),
+          }));
         },
         supportModifiers: () => [
           ...teamBuffs(id).filter(buff => buff.stat !== 'energyRegen' && !buff.uniqueTeam && !buff.coordinatedOnly),
@@ -175,7 +252,12 @@ export function startTeam(
           received: new Map<string, Transfer>(),
           battle: startBattle(
             model,
-            { ...options, active: id === active, ...(targetStates.length ? { targetStates } : {}) },
+            {
+              ...options,
+              ...(targetRank && { targetRank }),
+              active: id === active,
+              ...(targetStates.length ? { targetStates } : {}),
+            },
             energy,
             element,
           ),
@@ -203,9 +285,25 @@ export function startTeam(
   }
   const trace: TeamStep[] = [];
   function record(id: number, events: BattleEvent[], offset?: number) {
-    addModifiers(id, events);
     if (offset !== undefined) for (const entry of shared) for (const event of entry.events) event.offsetMs = offset;
-    trace.push({ character: id, events: structuredClone(events) }, ...shared.splice(0));
+    // A detonation can belong to a different member. Keep its position before stack consumption.
+    const copy = structuredClone(events);
+    let start = 0;
+    for (const [i, event] of copy.entries()) {
+      if (event.type === 'erosionDamage' && event.source !== id) {
+        if (start < i) trace.push({ character: id, events: copy.slice(start, i) });
+        trace.push({ character: event.source, events: [event] });
+        start = i + 1;
+      }
+      const reactions = castReactions.get(events[i]);
+      if (reactions) {
+        if (start <= i) trace.push({ character: id, events: copy.slice(start, i + 1) });
+        trace.push(...structuredClone(reactions));
+        start = i + 1;
+      }
+    }
+    if (!start || start < copy.length) trace.push({ character: id, events: start ? copy.slice(start) : copy });
+    trace.push(...shared.splice(0));
   }
   // Reactions do not dispatch new triggers. Snapshot the triggering hit first, so that
   // team buffs gained here only apply to subsequent hits.
@@ -235,11 +333,17 @@ export function startTeam(
     }
   }
   function perform(id: number, command: Command) {
-    if (command.type === 'periodicTick' && command.state === FRAZZLE && enemy.owner !== undefined) id = enemy.owner;
+    if (command.type === 'periodicTick' && (command.state === FRAZZLE || command.state === EROSION))
+      id = enemy.owner(command.state) ?? id;
     const unit = get(id);
     const result = unit.battle.run([command]);
     if (!result.ok) return { ok: false as const, reason: result.reason };
     const events = result.events[0];
+    processEvents(id, command, events);
+    return { ok: true as const, events };
+  }
+  function processEvents(id: number, command: Command, events: BattleEvent[], timed = false) {
+    const unit = get(id);
     for (const event of events) {
       if (event.type === 'buff' && event.scope === 'recipient') {
         event.recipient = active;
@@ -256,22 +360,14 @@ export function startTeam(
         if (hp) recipient.battle.receiveHealing(hp.max);
       }
     }
-    if (command.type === 'periodicTick') {
-      for (const event of events) {
-        if (event.type !== 'healing' || event.target !== 'active' || event.interval) continue;
-        event.recipient = active;
-        if (id !== active && event.amount !== undefined && event.attribute !== 'maxHp')
-          event.restored = get(active).battle.receiveHealing(event.amount);
-      }
-    }
     const cast = events.find(event => event.type === 'cast');
-    if (!cast?.hitTiming) {
+    if (!timed && !cast?.hitTiming) {
       record(id, events);
       const critical = 'coordinatedCrit' in command ? command.coordinatedCrit : undefined;
       const skill =
         cast &&
         !cast.preparation &&
-        unit.model.actions.some(action => action.id === cast.action && isSkillAction(action));
+        unit.model.actions.some(action => action.id === cast.action && isSkillAction(action, cast.castInput));
       if (skill && !cast.continuation) react(id, { type: 'skillCast' }, critical);
       const first = events.find(
         e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit' || e.type === 'toolDamage',
@@ -294,7 +390,6 @@ export function startTeam(
           if (follow.length) record(owner, follow);
         }
     }
-    return { ok: true as const, events };
   }
   function teamBuffs(id: number) {
     const buffs = [...party].flatMap(([owner, unit]) =>
@@ -304,7 +399,11 @@ export function startTeam(
           b =>
             (owner !== id || b.uniqueTeam) &&
             (!b.characters || b.characters.includes(id)) &&
-            (b.scope === 'team' || (b.scope === 'active' && id === active)),
+            (!b.targetState || targetConditionMet(b.targetState, enemy.conditions)) &&
+            (b.scope === 'team' ||
+              (b.scope === 'allies' && owner !== id) ||
+              (b.scope === 'active' && id === active) ||
+              (b.scope === 'activeAllies' && owner !== id && id === active)),
         ),
     );
     const unique = new Map<string, Buff>();
@@ -315,17 +414,9 @@ export function startTeam(
     }
     return [...buffs.filter(buff => !buff.uniqueTeam), ...unique.values()];
   }
-  function addModifiers(id: number, events: BattleEvent[]) {
+  // Read at hit emission. An incoming hit can end an ally's buff partway through an action.
+  function hitModifiers(id: number, type: DamageCategory) {
     const buffs = teamBuffs(id);
-    for (const event of events) {
-      if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
-      if ('snapshot' in event && event.snapshot) continue;
-      const type: DamageCategory =
-        event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
-      event.modifiers.push(...hitModifiers(id, type, buffs));
-    }
-  }
-  function hitModifiers(id: number, type: DamageCategory, buffs = teamBuffs(id)) {
     return [
       ...buffs.filter(buff => buff.stat !== 'energyRegen' && !buff.uniqueTeam && modifierApplies(buff.stat, type)),
       ...[...get(id).received.values()]
@@ -397,7 +488,14 @@ export function startTeam(
         if (owner !== to && unit.model.onPartyIntro) perform(owner, { type: 'partyIntro' });
       }
     }
-    return perform(to, entryAction === undefined ? { type: 'input', input } : { type: 'execute', action: entryAction });
+    const result = perform(
+      to,
+      entryAction === undefined ? { type: 'input', input } : { type: 'execute', action: entryAction },
+    );
+    const land = afterEntry;
+    afterEntry = undefined;
+    land?.();
+    return result;
   }
   function act(command: Command) {
     if (command.type === 'partyIntro') return { ok: false as const, reason: { type: 'use_swap' } as const };
@@ -434,7 +532,7 @@ export function startTeam(
     return perform(active, command);
   }
   function expire(id: number, state: string) {
-    if (enemy.conditions.has(state)) return perform(id, { type: 'stateExpired', state });
+    if (enemy.conditions.has(state) || enemy.hasWindow(state)) return perform(id, { type: 'stateExpired', state });
     for (const [owner, follow] of coordinated) {
       if (follow.recipient !== id || follow.source !== state) continue;
       coordinated.delete(owner);

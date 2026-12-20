@@ -2,12 +2,23 @@ import type { Buff, Healing, HealingStats, Support, FollowUp, CoordinatedAttack 
 import type { Equipment } from './equipment.ts';
 /** Target-side conditions the equipment layer can reference explicitly. */
 export const FRAZZLE = '光噪效应';
-export const TARGET_CONDITIONS = ['集谐·干涉', '异常效应', FRAZZLE] as const;
+/** A character-specific target stack. It is neither Frazzle nor a negative status. */
+export const EMBER = '烈阳余烬';
+export const EROSION = '风蚀效应';
+export const NEGATIVE_STATUSES = [FRAZZLE, EROSION, '虚湮效应', '聚爆效应', '霜渐效应', '电磁效应'] as const;
+export type NegativeStatus = (typeof NEGATIVE_STATUSES)[number];
+export interface StatusApplication {
+  origin: number;
+  action: string;
+  status: NegativeStatus;
+  converted: boolean;
+}
+export const TARGET_CONDITIONS = ['集谐·干涉', '异常效应', ...NEGATIVE_STATUSES] as const;
 export function isTargetCondition(state: string) {
   return (TARGET_CONDITIONS as readonly string[]).includes(state);
 }
 const TARGET_IMPLICATIONS: Record<string, readonly string[]> = {
-  异常效应: ['光噪效应'],
+  异常效应: NEGATIVE_STATUSES,
 };
 /** A required target condition also matches conditions that imply it (光噪效应 implies 异常效应). */
 export function targetConditionMet(required: string, active: ReadonlySet<string>) {
@@ -26,6 +37,8 @@ export type Input =
   | 'swapIn'
   | 'swapOut'
   | 'intro';
+export const TARGET_RANKS = ['common', 'elite', 'overlord', 'calamity'] as const;
+export type TargetRank = (typeof TARGET_RANKS)[number];
 export interface BattleOptions {
   character: number;
   /** Used when more than one character contributes to a target's Spectro Frazzle. */
@@ -41,10 +54,15 @@ export interface BattleOptions {
   hp?: { current: number; max: number };
   passives?: readonly string[];
   states?: readonly string[];
-  /** Explicit enemy conditions; existing characters do not apply these. */
+  /** Boolean conditions alone never supply stacks for conversion or periodic damage. */
   targetStates?: readonly string[];
+  /** Initial stacks are attributed to this member. Declare each status on only one member. */
+  targetStacks?: Partial<Record<NegativeStatus, number>>;
+  /** Existing embers on the shared target, 0–60. Initialization never triggers an application. */
+  emberStacks?: number;
   cooldowns?: readonly string[];
   target?: string;
+  targetRank?: TargetRank;
   targetHpRatio?: number;
   /** Explicit stamina budget. Leave unset to exclude stamina checks. */
   stamina?: number;
@@ -52,6 +70,10 @@ export interface BattleOptions {
 }
 
 export type Confidence = 'confirmed' | 'estimated';
+export interface RateScale {
+  multiplier: number;
+  confidence: Confidence;
+}
 export interface Resource {
   value: number;
   max: number;
@@ -105,7 +127,12 @@ export type Blocked =
   | { type: 'insufficient_resource'; resource: string; current: number; required: number };
 
 export interface State {
+  readonly partyElements: readonly Element[];
+  readonly targetRank: TargetRank;
+  readonly emberStacks: number;
   readonly frazzleStacks: number;
+  readonly erosionStacks: number;
+  readonly erosionLimit: number;
   readonly critRate: number;
   readonly hpRatio?: number;
   readonly energyRegen?: number;
@@ -135,8 +162,15 @@ export interface PartyDamage {
 }
 
 export interface ActionBase {
+  /** Direct damage retaining its original type while also receiving Frazzle amplification. */
+  countsAsFrazzle?: boolean;
+  countsAsErosion?: boolean;
   id: string;
   input: Input;
+  /** Override the cast category without changing the player's input or damage type. */
+  castInput?: Input;
+  /** Also counts as casting an Echo skill without spending an equipped Echo charge. */
+  echoCast?: boolean;
   outro?: {
     node: number;
     count: number;
@@ -192,6 +226,23 @@ export type Action = ActionBase &
         attribute?: 'maxHp' | 'defense';
         damageType: 'resonanceSkill' | 'heavy' | 'basic' | 'liberation' | 'intro';
         hits: readonly number[];
+        /** Zero-based gains after each hit. Listed indices override gainPerHit. */
+        hitGains?: Readonly<Record<number, Gain>>;
+        /** While active, only the listed indices override the regular hit gains. */
+        hitGainsWhile?: { state: string; gains: Readonly<Record<number, Gain>> };
+        /** Zero-based hit index. Pay up to the available amount before resolving that hit.
+         * Per-point bonuses are skill-level ratios added before rateScale. */
+        hitCosts?: Readonly<
+          Record<
+            number,
+            {
+              resource: string;
+              amount: number;
+              requiresState?: string;
+              rateBonusPerPoint?: readonly number[];
+            }
+          >
+        >;
         hitRateBonus?: Readonly<Record<number, readonly number[]>>;
         hitTiming?: HitTiming;
         /** Number of repeated channel hits, including those already present before the finisher. */
@@ -207,12 +258,18 @@ export interface Modifier {
     | 'fusionBonus'
     | 'glacioBonus'
     | 'electroAmplification'
+    | 'aeroAmplification'
     | 'fusionAmplification'
     | 'glacioAmplification'
+    | 'spectroAmplification'
+    | 'frazzleAmplification'
+    | 'erosionAmplification'
     | 'havocAmplification'
     | 'defenseIgnore'
     | 'energyRegen'
     | 'amplification'
+    /** Final factor, e.g. 1.4 for a separate 40% increase. */
+    | 'independentMultiplier'
     | 'aeroBonus'
     | 'heavyBonus'
     | 'spectroBonus'
@@ -226,6 +283,8 @@ export interface Modifier {
     | 'critDamage'
     | 'critRate'
     | 'havocResistance'
+    | 'fusionResistance'
+    | 'aeroResistance'
     | 'spectroResistance'
     | 'defPercent'
     | 'hpPercent'
@@ -236,8 +295,11 @@ export interface Modifier {
 
 /** The interval change applies to the next tick and never advances a clock. */
 export type TargetModifier =
-  | (Modifier & { stat: 'spectroResistance' | 'havocResistance' })
-  | { source: string; stat: 'frazzleAmplification'; value: number; nextIntervalMultiplier?: number };
+  | (Modifier & { stat: 'spectroResistance' | 'havocResistance' | 'aeroResistance' })
+  | ({ source: string; value: number; nextIntervalMultiplier?: number } & (
+      | { stat: 'frazzleAmplification' }
+      | { stat: 'erosionAmplification' }
+    ));
 
 export type HitEffect =
   | { type: 'debuff'; seconds?: number; source: string; replaces?: string }
@@ -255,8 +317,8 @@ export type CoordinatedTrigger =
   | { type: 'hit'; damageType: Action['damageType']; skillHit?: boolean };
 
 /** A skill landing is distinct from an attack merely classified as skill damage. */
-export function isSkillAction(action: Action) {
-  return action.input === 'resonanceSkill' && !action.preparation && !action.circuitCast;
+export function isSkillAction(action: Action, castInput = action.castInput ?? action.input) {
+  return castInput === 'resonanceSkill' && !action.preparation && !action.circuitCast;
 }
 export interface PeriodicDamage {
   state: string;
@@ -265,16 +327,48 @@ export interface PeriodicDamage {
   snapshot?: boolean;
   hit(state: State): FollowUp | { source: string; node: number; outroMultiplier: number };
 }
+/** A named tick resolves the selected hits, then applies their effects. */
+export interface DelayedAttack {
+  state: string;
+  tick(state: State):
+    | { hits: FollowUp[]; effect: Support }
+    /** Resume a declared action at this zero-based hit, without casting or finishing it again. */
+    | { action: string; fromHit: number; effect: Support }
+    | undefined;
+}
+/** A direct hit consumes the mark. Only the applier deals the follow-up. */
+export interface TargetMark {
+  source: string;
+  seconds: number;
+  hit: FollowUp;
+  /** Until explicit expiry, the applier must reapply the mark to trigger it. */
+  protection?: { source: string; seconds: number };
+}
 export interface CharacterModel {
   /** A one-use exploration tool granted to the next Intro recipient until expiry or exit. */
   handoverTool?: { passive: string; action: string; seconds: number; element: Element; damage: number };
   /** Observes a successful Intro by another party member. */
   onPartyIntro?(state: State): Support | undefined;
+  /** Apply to the observer when another member casts, before the caster's first hit. */
+  onAllyCast?(cast: { origin: number; action: string; castInput: Input }, state: State): Support | undefined;
+  /** A qualifying sprint, with its duration supplied implicitly by the axis. */
+  onSprint?(state: State): Support | undefined;
+  /** Return the owner's charge consumption to escape an active member's hit reaction. */
+  onHitEscape?(state: State): Support | undefined;
+  /** Credit the casting party member, using the passive owner's state. */
+  onPartyCast?(
+    cast: { origin: number; action: string; castInput: Input },
+    state: State,
+  ): { source: string; gain: Gain } | undefined;
+  /** Includes the owner. Initial and boolean target conditions do not count. */
+  onPartyStatusApplied?(
+    application: StatusApplication,
+    state: State,
+  ): Pick<Support, 'buffs' | 'gains' | 'states' | 'removeStates'> | undefined;
   onPartyDamage?(damage: PartyDamage, state: State): { group: string; seconds: number; gain: Gain }[];
   /** A direct hit by the active party member may arm delayed coordinated damage. */
   onActiveDamage?(state: State): Support | undefined;
-  /** A named explicit tick may emit delayed damage after a qualifying active hit. */
-  delayedAttack?: { state: string; tick(state: State): { hits: FollowUp[]; effect: Support } | undefined };
+  delayedAttack?: DelayedAttack | readonly DelayedAttack[];
   /** Fixed energy credited to the next Intro recipient when this passive is unlocked. */
   handoverEnergy?: { passive: string; amount: number };
   coordinatedAttack?(trigger: CoordinatedTrigger, state: State): CoordinatedAttack | undefined;
@@ -305,19 +399,25 @@ export interface CharacterModel {
   /** Start full. Each declared cooldown interval restores the specified amount (one by default). */
   recharges?: Record<string, { group: string; seconds: number; amount?: number }>;
   clearStatesOnEcho?: readonly string[];
+  onEchoCast?(state: State): Support | undefined;
   onEchoFinish?(airborne: boolean, state: State): Support | undefined;
   clearStatesOnDodgeSuccess?: readonly string[];
   onDodgeSuccess?(state: State): Support | undefined;
   onTuneBreak?(state: State): Support | undefined;
   onDamageTaken?(state: State): Support | undefined;
+  /** An explicit defeat credits the active character with a direct kill. */
+  onDefeat?(state: State): Support | undefined;
   damageTakenAction?(state: State): string | undefined;
+  /** Cast before either kind of exit, then resolve hits off field after the next member enters. */
+  actionOnExit?(state: State): string | undefined;
   expiryAction?(name: string, state: State): string | undefined;
   /** State markers whose lifetime is controlled by another state or action. */
   derivedStates?: readonly string[];
   onExpiryEffect?(name: string, state: State): Support | undefined;
-  hitRateScale?(action: Action, state: State): { multiplier: number; confidence: Confidence } | undefined;
+  hitRateScale?(action: Action, state: State): RateScale | undefined;
   hitEnergyScale?(action: Action, state: State): { multiplier: number; confidence: Confidence } | undefined;
   onHit?(action: Action, state: State, index: number, costPaid?: number): Support;
+  markOnHit?(action: Action, state: State, index: number): TargetMark | undefined;
   onDamage?(type: DamageCategory, state: State): Support;
   onFirstHit?(action: Action, state: State): HitEffect[];
   clearDebuffsOnExit?: readonly string[];
@@ -340,8 +440,10 @@ export interface CharacterModel {
   hitEnergy: Record<number, number>;
   modeledSequences: readonly number[];
   resources: Record<string, number>;
-  /** Sequence-dependent gauge limits override the default maximum. */
-  resourceMax?(resource: string, sequence: number): number | undefined;
+  /** Initial gauge limits can depend on sequence and starting form. */
+  resourceMax?(resource: string, sequence: number, states: ReadonlySet<string>): number | undefined;
+  /** Converts party Frazzle applications to embers even while off field. */
+  frazzleConversion?: { resource: string; perStack: number };
   actions: readonly Action[];
   validInitialState(state: State): boolean;
   modifiers?(action: Pick<Action, 'damageType' | 'node'>, state: State): Modifier[];
@@ -377,7 +479,7 @@ export type Assumption =
   | { type: 'lethalHit'; remainingHp: number }
   | { type: 'dodgeSuccess' }
   | { type: 'sprint' }
-  | { type: 'damageTaken' }
+  | { type: 'damageTaken'; remainingHp?: number }
   | { type: 'defeat' }
   | { type: 'pickup'; state: string }
   | { type: 'allyDefeated'; character: number }
@@ -409,6 +511,7 @@ type EventDetails =
     }
   | { type: 'damageReduction'; source: string; ratio: number; recipient?: number }
   | (Buff & { type: 'buff'; refresh: boolean; recipient?: number })
+  | { type: 'buffHit'; source: string; stat: Modifier['stat']; remaining: number }
   | (Omit<Healing, 'rates'> & {
       type: 'healing';
       level?: number;
@@ -433,6 +536,8 @@ type EventDetails =
   | { type: 'equipment'; source: string; stacks: number; seconds?: number; extensionSeconds?: number; key?: string }
   | ({
       type: 'outroHit';
+      countsAsFrazzle?: true;
+      countsAsErosion?: true;
       damageId?: number;
       source: number;
       action: string;
@@ -457,21 +562,41 @@ type EventDetails =
   | { type: 'swap'; active: boolean }
   | { type: 'debuff'; seconds?: number; source: string; target: string; refresh: boolean }
   | { type: 'frazzle'; source: number; target: string; before: number; after: number; action: string }
+  | { type: 'ember'; source: number; target: string; before: number; after: number; action: string; seconds?: number }
+  | { type: 'erosion'; source: number; target: string; before: number; after: number; action: string; limit: number }
   | {
-      type: 'frazzleDamage';
+      type: 'statusApplied';
+      status: NegativeStatus;
+      source: number;
+      target: string;
+      action: string;
+      before: number;
+      after: number;
+    }
+  | {
+      type: 'conversion';
+      source: number;
+      target: string;
+      action: string;
+      removed: Partial<Record<NegativeStatus, number>>;
+    }
+  | (({ type: 'frazzleDamage' } | { type: 'erosionDamage' }) & {
+      immediate?: true;
+      origin?: number;
       source: number;
       target: string;
       stacks: number;
       level?: number;
       modifiers: TargetModifier[];
       nextIntervalSeconds?: number;
-    }
+    })
   | { type: 'heal'; source: string; missingHpRatio: number; amount?: number }
+  | { type: 'hpChange'; source: string; before: number; after: number; max: number }
   | { type: 'additionalDamage'; source: string; ratio: number; target: string; damageIds: readonly number[] }
   | { type: 'toolDamage'; source: number; action: string; target: string; element: Element; amount: number }
   | { type: 'dodgeSuccess' }
   | { type: 'sprint' }
-  | { type: 'damageTaken' }
+  | { type: 'damageTaken'; remainingHp?: number }
   | { type: 'defeat' }
   | { type: 'pickup'; state: string }
   | { type: 'revival'; source: string; character: number; ratio: number }
@@ -483,6 +608,7 @@ type EventDetails =
   | {
       type: 'cast';
       action: string;
+      castInput?: Input;
       echoCast?: true;
       estimatedResource?: string;
       hitTiming?: HitTiming;
@@ -495,6 +621,7 @@ type EventDetails =
   | {
       type: 'resource';
       resource: string;
+      hitIndex?: number;
       before: Resource;
       after: Resource;
       confidence: Confidence;
@@ -516,6 +643,8 @@ type EventDetails =
     }
   | ({
       type: 'hit';
+      countsAsFrazzle?: true;
+      countsAsErosion?: true;
       source: number;
       target: string;
       action: string;
