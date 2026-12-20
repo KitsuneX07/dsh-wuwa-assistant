@@ -75,6 +75,7 @@ export function compareEchoBuild(
     passives: candidate.passives,
     equipment: candidate.equipment,
     healingStats: candidate.healingStats,
+    energyRegen: candidate.panel.stats.共鸣效率 / 100,
   }).run(commands);
   const next = settleCharacterDamage(character.id, replay.events, candidate.setup);
   const aligned =

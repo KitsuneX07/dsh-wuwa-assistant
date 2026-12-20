@@ -17,6 +17,7 @@ export function 无归的谬误(level: number) {
     recharge: 20,
     lead: [],
     attribute: 'maxHp',
+    airborne: true,
     element: 'spectro',
     ...hit(280013010, 304, [991, 1139, 1288, 1436, 1585]),
     hold: {

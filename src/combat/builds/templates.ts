@@ -1,3 +1,4 @@
+import { shorekeeperTemplate } from '../characters/1_3/守岸人/template.ts';
 import { xiangliyaoTemplate } from '../characters/1_2/相里要/template.ts';
 import { zhezhiTemplate } from '../characters/1_2/折枝/template.ts';
 import { taoqiTemplate } from '../characters/1_0/桃祈/template.ts';
@@ -51,6 +52,7 @@ function defaultSlots(t: BuildTemplate, { damageBonus, leadMain }: DefaultSlots)
 }
 
 const templates = new Map<number, BuildTemplate>([
+  [shorekeeperTemplate.id, shorekeeperTemplate],
   [xiangliyaoTemplate.id, xiangliyaoTemplate],
   [zhezhiTemplate.id, zhezhiTemplate],
   [changliTemplate.id, changliTemplate],
@@ -142,6 +144,7 @@ export function battleTarget(id: number, options: Partial<Target> = {}): Target 
     case 1102:
       return { ...target, glacioResistance: 0.1, havocResistance: 0.1 };
     case 1304:
+    case 1505:
     case 1503:
       return { ...target, spectroResistance: 0.1 };
     case 1601:

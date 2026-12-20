@@ -83,6 +83,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('pickup'), state: name }),
   z.strictObject({ type: z.literal('periodicTick'), state: name.optional(), coordinatedCrit: z.boolean().optional() }),
   z.strictObject({ type: z.literal('periodicReset') }),
+  z.strictObject({ type: z.literal('partyIntro') }),
   z.strictObject({ type: z.literal('tuneBreak') }),
   z.strictObject({ type: z.literal('cooldownReady'), group: name }),
   z.strictObject({ type: z.literal('stateExpired'), state: name }),
@@ -107,6 +108,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       z.literal(1604),
       z.literal(1601),
       z.literal(1503),
+      z.literal(1505),
       z.literal(1404),
       z.literal(1405),
       z.literal(1302),
@@ -137,6 +139,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
     passives: z
       .array(
         z.enum([
+          '死生流溢',
+          '自我引力',
           '护心',
           '岿然',
           '泛音区间',
@@ -171,6 +175,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
     sequence: z.int().min(0).max(6).optional(),
     resources: z
       .strictObject({
+        实论数据: z.int().min(0).max(5).optional(),
+        演算数据: z.int().min(0).max(5).optional(),
+        坍缩核: z.int().min(0).max(5).optional(),
         灵韵: z.int().min(0).max(90).optional(),
         极意: z.int().min(0).max(2).optional(),
         墨鹤次数: z.int().min(0).max(27).optional(),
@@ -201,6 +208,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
     states: z
       .array(
         z.enum([
+          '解限状态',
           '磐岩护壁',
           '磐岩守势',
           '御反之隙可用',
@@ -342,7 +350,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const jianxin = options.character === 1405;
       const jiyan = options.character === 1404;
       const verina = options.character === 1503;
-      const spectro = verina || jinhsi;
+      const shorekeeper = options.character === 1505;
+      const spectro = verina || jinhsi || shorekeeper;
       const sanhua = options.character === 1102;
       const manual = options.sequence !== undefined || options.passives !== undefined;
       if (saved && (manual || enemy)) throw new Error(text.invalid);
@@ -419,7 +428,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
                                     ? text.jinhsiMissing
                                     : zhezhi
                                       ? text.zhezhiMissing
-                                      : text.combatMissing,
+                                      : shorekeeper
+                                        ? text.shorekeeperMissing
+                                        : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -444,6 +455,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
           passives,
           equipment: prepared?.equipment,
           healingStats: prepared?.healingStats,
+          energyRegen: prepared && prepared.panel.stats.共鸣效率 / 100,
         });
       } catch (error) {
         if (error instanceof RangeError) throw new Error(text.invalid);
@@ -462,6 +474,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (jianxin) notices.push(text.jianxinScope);
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
+      if (shorekeeper) notices.push(text.shorekeeperScope);
       if (encore) notices.push(text.encoreScope);
       if (changli) notices.push(text.changliScope);
       if (xiangliyao) notices.push(text.xiangliyaoScope);
@@ -488,11 +501,13 @@ export function combatTool(text: Text, credentials?: Credentials) {
           source.type === 'damageTaken' ||
           source.type === 'defeat' ||
           source.type === 'periodicTick' ||
-          source.type === 'periodicReset';
+          source.type === 'periodicReset' ||
+          source.type === 'partyIntro';
         if (!cast && !shield && !traceAssumption) return [];
         const changes = events.filter(event => event.type === 'resource');
         const change = changes.find(
           event =>
+            (shorekeeper && ['实论数据', '演算数据', '坍缩核'].includes(event.resource)) ||
             (xiangliyao && ['演算效能', '超算效能', '幻方'].includes(event.resource)) ||
             event.resource ===
               (taoqi

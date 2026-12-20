@@ -143,7 +143,7 @@ export interface Equipment {
       bonus?: number;
       seconds?: number;
     };
-  weapon?: (EquipmentModel | HitStackEffect) & { rank: number };
+  weapon?: (EquipmentModel | HitStackEffect) & { rank: number; onSkillHeal?: Buff };
   sonata?: SonataModel;
 }
 interface EquipmentHooks {

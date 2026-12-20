@@ -29,6 +29,8 @@ export interface BattleOptions {
   character: number;
   equipment?: Equipment;
   healingStats?: HealingStats;
+  /** Static resonance efficiency as a ratio, before temporary combat buffs. */
+  energyRegen?: number;
   active?: boolean;
   sequence?: number;
   hp?: { current: number; max: number };
@@ -76,7 +78,8 @@ export interface Gain {
       | 'yinlin_counter'
       | 'gauge_reading'
       | 'encore_gauge'
-      | 'baizhi_nonbasic';
+      | 'baizhi_nonbasic'
+      | 'shorekeeper_swap';
   };
 }
 
@@ -94,6 +97,7 @@ export type Blocked =
 
 export interface State {
   readonly hpRatio?: number;
+  readonly energyRegen?: number;
   targetHpRatio?: number;
   sequence: number;
   active: boolean;
@@ -125,6 +129,8 @@ export interface ActionBase {
   outro?: { node: number; count: number; attackMultiplier: number };
   /** Dodge counter action, independent of its damage type. */
   counter?: boolean;
+  /** All direct hits of this action are guaranteed critical hits. */
+  critical?: boolean;
   /** This exit performs the outro handover. The axis names it; nothing about the state decides it. */
   handover?: boolean;
   swap?: 'in' | 'out';
@@ -220,6 +226,8 @@ export interface PeriodicDamage {
   hit(state: State): FollowUp | { source: string; node: number; outroMultiplier: number };
 }
 export interface CharacterModel {
+  /** Observes a successful Intro by another party member. */
+  onPartyIntro?(state: State): Support | undefined;
   onPartyDamage?(damage: PartyDamage, state: State): { group: string; seconds: number; gain: Gain }[];
   /** A direct hit by the active party member may arm delayed coordinated damage. */
   onActiveDamage?(state: State): Support | undefined;
@@ -254,6 +262,8 @@ export interface CharacterModel {
   onDamageTaken?(state: State): Support | undefined;
   damageTakenAction?(state: State): string | undefined;
   expiryAction?(name: string, state: State): string | undefined;
+  /** State markers whose lifetime is controlled by another state or action. */
+  derivedStates?: readonly string[];
   onExpiryEffect?(name: string, state: State): Support | undefined;
   onHit?(action: Action, state: State, index: number): Support;
   onDamage?(type: DamageCategory, state: State): Support;
@@ -310,6 +320,7 @@ export function modifierApplies(stat: Modifier['stat'], type?: DamageCategory) {
 }
 
 export type Assumption =
+  | { type: 'partyIntro' }
   | { type: 'tuneBreak' }
   | { type: 'lethalHit'; remainingHp: number }
   | { type: 'dodgeSuccess' }
@@ -399,6 +410,7 @@ type EventDetails =
   | { type: 'pickup'; state: string }
   | { type: 'revival'; source: string; character: number; ratio: number }
   | { type: 'periodicTick' }
+  | { type: 'partyIntro' }
   | { type: 'periodicReset' }
   | { type: 'tuneBreak'; source: number }
   | { type: 'stamina'; before: number; after: number }

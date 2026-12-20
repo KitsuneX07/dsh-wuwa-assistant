@@ -15,6 +15,10 @@ export interface Buff extends Modifier {
   seconds: number;
   scope: 'team' | 'self' | 'active' | 'recipient';
   coordinatedOnly?: boolean;
+  /** Restrict a team buff to the listed characters. */
+  characters?: readonly number[];
+  /** Same source and stat across the party use the strongest active value. */
+  uniqueTeam?: boolean;
   untilState?: string;
 }
 export interface Healing {
@@ -39,6 +43,7 @@ export interface Shield {
   bonus?: number;
 }
 export interface Support {
+  hits?: FollowUp[];
   shields?: readonly Shield[];
   states?: { name: string; seconds?: number }[];
   resonance?: number;
@@ -59,6 +64,7 @@ export interface PeriodicHealing {
   interval: number;
   heal: Healing;
   buff?: Buff;
+  untilState?: string;
 }
 interface FollowUpBase {
   attribute?: 'maxHp' | 'defense';
@@ -107,11 +113,12 @@ export function startSupport(
   onHeal?: Buff,
   externalModifiers: () => Modifier[] = () => [],
   healRecipients?: (heal: Healing, amount: number) => { character: number; restored?: number }[],
+  teamUniqueBuffs?: () => Buff[],
 ) {
   const buffs = new Map<string, Buff>();
   const periodic = new Map<string, PeriodicHealing>();
   function modifiers(type?: DamageCategory, coordinated = false): Modifier[] {
-    return [...buffs.values()]
+    return [...[...buffs.values()].filter(b => !teamUniqueBuffs || !b.uniqueTeam), ...(teamUniqueBuffs?.() ?? [])]
       .filter(
         b =>
           b.stat !== 'energyRegen' &&
@@ -246,6 +253,11 @@ export function startSupport(
     modifiers,
     expire: (id: string) => {
       let removed = periodic.delete(id);
+      for (const [key, schedule] of periodic)
+        if (schedule.untilState === id) {
+          periodic.delete(key);
+          removed = true;
+        }
       for (const [key, buff] of buffs)
         if (buff.source === id || buff.untilState === id) {
           buffs.delete(key);

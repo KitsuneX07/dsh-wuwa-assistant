@@ -1,4 +1,5 @@
 import { startBattle, type TeamHooks } from './battle.ts';
+import type { Buff } from './support.ts';
 import {
   isTargetCondition,
   modifierApplies,
@@ -15,7 +16,7 @@ import {
   type Transfer,
 } from './model.ts';
 
-export type TeamMember = Omit<BattleOptions, 'active' | 'target'> & { energyRegen?: number };
+export type TeamMember = Omit<BattleOptions, 'active' | 'target'>;
 /** The axis names how the handover happens. Nothing about the state decides it. */
 export type SwapMode = 'normal' | 'intro';
 export interface TeamStep {
@@ -99,6 +100,8 @@ export function startTeam(
       if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
       const energy: TeamHooks = {
         efficiency: energyRegen,
+        uniqueBuffs: () => teamBuffs(id).filter(buff => buff.uniqueTeam),
+        energyBuffs: () => teamBuffs(id).reduce((sum, buff) => sum + (buff.stat === 'energyRegen' ? buff.value : 0), 0),
         healRecipients: (heal, amount) => {
           let recipients: number[] = [];
           if (heal.target === 'team') recipients = [...party.keys()];
@@ -114,7 +117,7 @@ export function startTeam(
           return recipients.map(character => ({ character, restored: get(character).battle.receiveHealing(amount) }));
         },
         supportModifiers: () => [
-          ...teamBuffs(id),
+          ...teamBuffs(id).filter(buff => buff.stat !== 'energyRegen' && !buff.uniqueTeam),
           ...[...get(id).received.values()].filter(effect => !effect.damageType),
         ],
         hitModifiers: type => hitModifiers(id, type),
@@ -277,11 +280,23 @@ export function startTeam(
     return { ok: true as const, events };
   }
   function teamBuffs(id: number) {
-    return [...party].flatMap(([owner, unit]) =>
-      owner === id
-        ? []
-        : unit.battle.observe().buffs.filter(b => b.scope === 'team' || (b.scope === 'active' && id === active)),
+    const buffs = [...party].flatMap(([owner, unit]) =>
+      unit.battle
+        .activeBuffs()
+        .filter(
+          b =>
+            (owner !== id || b.uniqueTeam) &&
+            (!b.characters || b.characters.includes(id)) &&
+            (b.scope === 'team' || (b.scope === 'active' && id === active)),
+        ),
     );
+    const unique = new Map<string, Buff>();
+    for (const buff of buffs) {
+      if (!buff.uniqueTeam) continue;
+      const key = `${buff.source}/${buff.stat}`;
+      if ((unique.get(key)?.value ?? -Infinity) < buff.value) unique.set(key, buff);
+    }
+    return [...buffs.filter(buff => !buff.uniqueTeam), ...unique.values()];
   }
   function addModifiers(id: number, events: BattleEvent[]) {
     const buffs = teamBuffs(id);
@@ -295,7 +310,7 @@ export function startTeam(
   }
   function hitModifiers(id: number, type: DamageCategory, buffs = teamBuffs(id)) {
     return [
-      ...buffs.filter(buff => modifierApplies(buff.stat, type)),
+      ...buffs.filter(buff => buff.stat !== 'energyRegen' && !buff.uniqueTeam && modifierApplies(buff.stat, type)),
       ...[...get(id).received.values()]
         .filter(effect => (!effect.damageType || effect.damageType === type) && modifierApplies(effect.stat, type))
         .map(effect => ({ ...effect })),
@@ -347,9 +362,15 @@ export function startTeam(
         if (effect) get(to).received.set(`${effect.source}/${effect.stat}`, effect);
     }
     active = to;
+    if (mode === 'intro') {
+      for (const [owner, unit] of party) {
+        if (owner !== to && unit.model.onPartyIntro) perform(owner, { type: 'partyIntro' });
+      }
+    }
     return perform(to, { type: 'input', input });
   }
   function act(command: Command) {
+    if (command.type === 'partyIntro') return { ok: false as const, reason: { type: 'use_swap' } as const };
     if (command.type === 'stateExpired') return expire(active, command.state);
     if (command.type === 'pickup') {
       const owner = [...party].find(

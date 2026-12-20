@@ -1,3 +1,5 @@
+import { shorekeeper } from './characters/1_3/守岸人/index.ts';
+import { rates as shorekeeperRates } from './characters/1_3/守岸人/data.ts';
 import { xiangliyao } from './characters/1_2/相里要/index.ts';
 import { rates as xiangliyaoRates } from './characters/1_2/相里要/data.ts';
 import { zhezhi } from './characters/1_2/折枝/index.ts';
@@ -51,6 +53,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: shorekeeper, rates: shorekeeperRates, element: 'spectro' },
   { model: xiangliyao, rates: xiangliyaoRates, element: 'electro' },
   { model: zhezhi, rates: zhezhiRates, element: 'glacio' },
   { model: changli, rates: changliRates, element: 'fusion' },
@@ -121,7 +124,14 @@ function defaultBuild(options: BattleOptions) {
 function withBuild(options: BattleOptions, build: ReturnType<typeof prepareTemplate>) {
   if (!build) return options;
   const { sequence, passives, equipment, healingStats } = build;
-  return { ...options, sequence, passives, equipment, healingStats };
+  return {
+    ...options,
+    sequence,
+    passives,
+    equipment,
+    healingStats,
+    energyRegen: options.energyRegen ?? build.panel.stats.共鸣效率 / 100,
+  };
 }
 export function createBattle(options: BattleOptions) {
   const { model, element } = lookup(options.character);
@@ -203,8 +213,10 @@ export function createTeam(...args: [members: readonly TeamMember[]]) {
   const members = args[0].map(member => {
     const build = defaultBuild(member);
     if (!build) return member;
-    return { ...withBuild(member, build), energyRegen: member.energyRegen ?? build.panel.stats.共鸣效率 / 100 };
+    return withBuild(member, build);
   });
   return startTeam(members, lookup);
 }
 export { 轻云出月 } from './sonatas/轻云出月/index.ts';
+
+export { 星序协响 } from './weapons/音感仪/星序协响/index.ts';

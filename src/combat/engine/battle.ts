@@ -1,4 +1,4 @@
-import { startSupport, type FollowUp, type Healing, type Support } from './support.ts';
+import { startSupport, type Buff, type FollowUp, type Healing, type Support } from './support.ts';
 import { startEquipment } from './equipment.ts';
 import { createEstimates } from './estimates.ts';
 import {
@@ -71,6 +71,8 @@ export interface TeamHooks {
   allyDamageTaken?: () => boolean;
   allyHit?: (coordinatedCrit?: boolean) => BattleEvent[];
   efficiency: number;
+  energyBuffs?: () => number;
+  uniqueBuffs?: () => Buff[];
   healRecipients?: (heal: Healing, amount: number) => { character: number; restored?: number }[];
   supportModifiers?: () => Modifier[];
   hitModifiers?: (type: DamageCategory) => Modifier[];
@@ -84,6 +86,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   if (hp && (!Number.isFinite(hp.current) || !Number.isFinite(hp.max) || hp.current <= 0 || hp.current > hp.max))
     throw new RangeError('invalid_hp');
   const initial = structuredClone(options);
+  if (initial.energyRegen !== undefined && (!Number.isFinite(initial.energyRegen) || initial.energyRegen <= 0))
+    throw new RangeError('invalid_efficiency');
   const gear = startEquipment(initial.equipment ?? {}, {
     isActive: () => state.active,
     hpRatio: () => (hp ? hp.current / hp.max : undefined),
@@ -185,6 +189,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     throw new RangeError('invalid_target_hp');
   const state = {
     targetHpRatio,
+    get energyRegen() {
+      return (team?.efficiency ?? initial.energyRegen ?? 1) + localEnergyRegen() + (team?.energyBuffs?.() ?? 0);
+    },
     get hpRatio() {
       return hp ? hp.current / hp.max : undefined;
     },
@@ -209,6 +216,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       ...(team?.supportModifiers?.() ?? []),
     ],
     team?.healRecipients,
+    team?.uniqueBuffs,
   );
   if (!model.validInitialState(state)) throw new RangeError('invalid_state');
   const echoPeriodic = echo?.skillHitPeriodic;
@@ -451,6 +459,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
     if (effect.resonance) fixed(effect.resonance, events, `fixed:${effect.resonanceSource ?? source}`);
     support.apply(effect, events);
+    const skillHeal = initial.equipment?.weapon?.onSkillHeal;
+    if (
+      skillHeal &&
+      model.actions.some(action => action.id === source && action.input === 'resonanceSkill') &&
+      effect.heals?.some(heal => !heal.interval)
+    )
+      support.apply({ buffs: [skillHeal] }, events);
+    followUps(events, effect.hits);
   }
 
   function stateEndCooldown(name: string, events: BattleEvent[], natural = false) {
@@ -461,11 +477,18 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     events.push({ type: 'cooldown', group: effect.group, seconds, source: name, active: true });
   }
 
+  function localEnergyRegen() {
+    return support
+      .observe()
+      .reduce(
+        (sum, buff) =>
+          sum +
+          (buff.stat === 'energyRegen' && (!buff.characters || buff.characters.includes(model.id)) ? buff.value : 0),
+        0,
+      );
+  }
   function efficiency() {
-    return (
-      (team?.efficiency ?? 1) +
-      (team ? support.observe().reduce((n, b) => (b.stat === 'energyRegen' ? n + b.value : n), 0) : 0)
-    );
+    return team ? state.energyRegen : 1;
   }
   // Only hit energy scales with energy regen. Fixed recoveries stay untouched by it.
   function energy(amount: number, events: BattleEvent[], source: string, origin?: number) {
@@ -889,6 +912,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           damageId,
           ...(action.hitRateBonus?.[damageId] && { rateBonusByLevel: action.hitRateBonus[damageId] }),
           ...(action.attribute && { attribute: action.attribute }),
+          ...(action.critical && { critical: true as const }),
           damageType: action.damageType,
           modifiers: [
             ...(model.modifiers?.(action, state) ?? []),
@@ -973,7 +997,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
 
   function assume(change: Assumption) {
     const events: BattleEvent[] = [];
-    if (change.type === 'lethalHit') {
+    if (change.type === 'partyIntro') {
+      if (state.active) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      const effect = model.onPartyIntro?.(state);
+      if (!effect) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      events.push(change);
+      applySupport(effect, 'partyIntro', events);
+    } else if (change.type === 'lethalHit') {
       const guard = model.deathProtection;
       if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
       if (!guard || !passives.has(guard.source))
@@ -1115,6 +1145,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         events.push({ type: 'state', state: change.state, active: false });
       }
     } else {
+      if (model.derivedStates?.includes(change.state))
+        return { ok: false as const, reason: { type: 'not_applicable' } as const };
       const wasState = states.has(change.state);
       const expiryAction = wasState && model.expiryAction?.(change.state, state);
       if (expiryAction) {
@@ -1266,6 +1298,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       return events;
     },
     receiveHealing: support.receiveHealing,
+    activeBuffs: support.observe,
     estimateCatalog: estimates.catalog,
     timingCatalog: () =>
       structuredClone(
