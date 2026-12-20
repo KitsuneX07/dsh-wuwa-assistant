@@ -78,6 +78,12 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
   21050046: 和光回唱,
 };
 const passivesByCharacter: Record<number, string[]> = {
+  1206: ['领航之焰', '迎海投火的决意'],
+  1501: ['屏息', '静聆'],
+  1502: ['屏息', '静聆'],
+  1506: ['临在', '启示'],
+  1606: ['沉浸式演出', '无尽引力珍奇箱'],
+  1107: ['无瑕净度', '艺术至上'],
   1105: ['挥毫', '点睛'],
   1102: ['凝冰', '瀑雪'],
   1103: ['泛音区间', '激策回馈'],

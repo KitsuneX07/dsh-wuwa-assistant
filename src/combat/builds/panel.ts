@@ -62,6 +62,7 @@ export function preparePanel(c: Character) {
   add('character', '暴击', 5);
   add('character', '暴击伤害', 150);
   add('character', '共鸣效率', 100);
+  if ((c.id === 1501 || c.id === 1502) && c.chainUnlocked >= 3) add('chain:3', '共鸣效率', 20);
   const weapon = c.weapon;
   const info = weapon && data.weapons[String(weapon.id) as keyof typeof data.weapons];
   const weaponLevel = weapon && row(weapon);

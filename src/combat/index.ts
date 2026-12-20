@@ -1,3 +1,13 @@
+import { brant } from './characters/2_1/布兰特/index.ts';
+import { rates as brantRates } from './characters/2_1/布兰特/data.ts';
+import { phoebe } from './characters/2_1/菲比/index.ts';
+import { rates as phoebeRates } from './characters/2_1/菲比/data.ts';
+import { spectroRover, maleSpectroRover } from './characters/2_1/漂泊者-衍射/index.ts';
+import { rates as spectroRoverRates } from './characters/2_1/漂泊者-衍射/data.ts';
+import { roccia } from './characters/2_0/洛可可/index.ts';
+import { rates as rocciaRates } from './characters/2_0/洛可可/data.ts';
+import { carlotta } from './characters/2_0/珂莱塔/index.ts';
+import { rates as carlottaRates } from './characters/2_0/珂莱塔/data.ts';
 import { camellya } from './characters/1_4/椿/index.ts';
 import { rates as camellyaRates } from './characters/1_4/椿/data.ts';
 import { shorekeeper } from './characters/1_3/守岸人/index.ts';
@@ -55,6 +65,12 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: brant, rates: brantRates, element: 'fusion' },
+  { model: phoebe, rates: phoebeRates, element: 'spectro' },
+  { model: spectroRover, rates: spectroRoverRates, element: 'spectro' },
+  { model: maleSpectroRover, rates: spectroRoverRates, element: 'spectro' },
+  { model: roccia, rates: rocciaRates, element: 'havoc' },
+  { model: carlotta, rates: carlottaRates, element: 'glacio' },
   { model: camellya, rates: camellyaRates, element: 'havoc' },
   { model: shorekeeper, rates: shorekeeperRates, element: 'spectro' },
   { model: xiangliyao, rates: xiangliyaoRates, element: 'electro' },
@@ -136,7 +152,15 @@ function defaultBuild(options: BattleOptions) {
   return prepareTemplate(options.character);
 }
 function withBuild(options: BattleOptions, build: ReturnType<typeof prepareTemplate>) {
-  if (!build) return options;
+  if (!build) {
+    if (
+      (options.character === 1501 || options.character === 1502) &&
+      (options.sequence ?? 0) >= 3 &&
+      options.energyRegen === undefined
+    )
+      return { ...options, energyRegen: 1.2 };
+    return options;
+  }
   const { sequence, passives, equipment, healingStats } = build;
   return {
     ...options,
@@ -145,6 +169,8 @@ function withBuild(options: BattleOptions, build: ReturnType<typeof prepareTempl
     equipment,
     healingStats,
     energyRegen: options.energyRegen ?? build.panel.stats.共鸣效率 / 100,
+    critRate: options.critRate ?? build.setup.critRate,
+    level: options.level ?? build.setup.level,
   };
 }
 export function createBattle(options: BattleOptions) {
@@ -226,7 +252,6 @@ export function createTeam(...args: [members: readonly TeamMember[]]) {
   if (args.length !== 1) throw new RangeError('invalid_team');
   const members = args[0].map(member => {
     const build = defaultBuild(member);
-    if (!build) return member;
     return withBuild(member, build);
   });
   return startTeam(members, lookup);

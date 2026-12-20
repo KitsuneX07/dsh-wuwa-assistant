@@ -41,12 +41,14 @@ interface TraceEntry {
 }
 type TraceHit =
   | Extract<BattleEvent, { type: 'hit' | 'echoHit' }>
-  | (Extract<BattleEvent, { type: 'outroHit' }> & ({ snapshot: string } | { damageId: number }));
+  | (Extract<BattleEvent, { type: 'outroHit' }> &
+      ({ snapshot: string } | { damageId: number } | { rateSource: 'equipment' }));
 function isTraceHit(event: BattleEvent): event is TraceHit {
   return (
     event.type === 'hit' ||
     event.type === 'echoHit' ||
-    (event.type === 'outroHit' && (event.snapshot !== undefined || event.damageId !== undefined))
+    (event.type === 'outroHit' &&
+      (event.rateSource === 'equipment' || event.snapshot !== undefined || event.damageId !== undefined))
   );
 }
 const attackOptions = {
@@ -87,7 +89,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('periodicReset') }),
   z.strictObject({ type: z.literal('partyIntro') }),
   z.strictObject({ type: z.literal('tuneBreak') }),
-  z.strictObject({ type: z.literal('cooldownReady'), group: name }),
+  z.strictObject({ type: z.literal('cooldownReady'), group: name, count: z.int().positive().optional() }),
   z.strictObject({ type: z.literal('stateExpired'), state: name }),
   z.strictObject({ type: z.literal('targetState'), state: targetCondition, active: z.boolean() }),
 ]);
@@ -104,10 +106,15 @@ export function combatTool(text: Text, credentials?: Credentials) {
   });
   const args = z.strictObject({
     character: z.union([
+      z.literal(1606),
+      z.literal(1107),
       z.literal(1102),
       z.literal(1105),
       z.literal(1103),
       z.literal(1604),
+      z.literal(1501),
+      z.literal(1502),
+      z.literal(1506),
       z.literal(1603),
       z.literal(1601),
       z.literal(1503),
@@ -120,6 +127,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       z.literal(1204),
       z.literal(1203),
       z.literal(1205),
+      z.literal(1206),
     ]),
     compareEcho: z
       .strictObject({
@@ -142,6 +150,10 @@ export function combatTool(text: Text, credentials?: Credentials) {
     passives: z
       .array(
         z.enum([
+          '沉浸式演出',
+          '无尽引力珍奇箱',
+          '无瑕净度',
+          '艺术至上',
           '温床',
           '侵占',
           '死生流溢',
@@ -152,6 +164,10 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '激策回馈',
           '凝冰',
           '瀑雪',
+          '临在',
+          '启示',
+          '屏息',
+          '静聆',
           '变格',
           '拢音',
           '自然的献礼',
@@ -178,8 +194,14 @@ export function combatTool(text: Text, credentials?: Credentials) {
       .optional(),
     hp: z.strictObject({ current: z.number().positive(), max: z.number().positive() }).optional(),
     sequence: z.int().min(0).max(6).optional(),
+    critRate: z.number().nonnegative().optional(),
     resources: z
       .strictObject({
+        想象力: z.number().min(0).max(300).optional(),
+        海萤石层数: z.int().min(0).max(3).optional(),
+        可塑晶质: z.int().min(0).max(6).optional(),
+        灵萃: z.int().min(0).max(120).optional(),
+        镜向箔: z.int().min(0).max(4).optional(),
         红椿·蕊: z.int().min(0).max(100).optional(),
         红椿·蕾: z.int().min(0).max(10).optional(),
         红椿·蕾进度: z.int().min(0).max(9).optional(),
@@ -211,12 +233,27 @@ export function combatTool(text: Text, credentials?: Credentials) {
         赫羽三相次数: z.int().min(0).max(2).optional(),
         刚柔化势: z.int().min(0).max(3).optional(),
         磐岩护壁: z.int().min(0).max(3).optional(),
+        祈愿: z.int().min(0).max(120).optional(),
+        福音: z.int().min(0).max(60).optional(),
+        尘微之声: z.number().min(0).max(100).optional(),
         暗流: z.number().min(0).max(100).optional(),
       })
       .optional(),
     states: z
       .array(
         z.enum([
+          '飞跃幻想',
+          '重击蓄力',
+          '幻想照进现实第二段可用',
+          '幻想照进现实第三段可用',
+          '构筑现实可用',
+          '飞跃幻想切回窗口',
+          '千万“奇藏”于箱中汇聚',
+          '飞吧，乘着金色的翅膀',
+          '可塑晶质',
+          '枪花轮舞',
+          '揭幕者',
+          '示我璀璨可用',
           '盛绽状态',
           '含苞状态',
           '永生花可用',
@@ -235,6 +272,17 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '特殊行气反击',
           '林间青枝',
           '混元气旋护盾',
+          '余音可用',
+          '赦罪',
+          '告解',
+          '星辉可用',
+          '镜之环',
+          '镜之环内',
+          '镜之环·传送可用',
+          '空中重击一次',
+          '空中重击耗尽',
+          '鸣奏可用',
+          '回声可用',
           '暗涌',
           '破阵状态',
           '磁殛状态',
@@ -271,6 +319,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
     cooldowns: z
       .array(
         z.enum([
+          '镀色晶',
           '一日花',
           '永生花',
           '在无人知晓的秘密小径',
@@ -279,6 +328,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '承负重之担',
           'resonanceSkill',
           'liberation',
+          '祈愿',
+          '镜之环·折射圣辉',
           '被回应的祈愿',
           '加强音',
           '虚伪的赞美诗',
@@ -357,12 +408,15 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
       const { steps = [], saved, enemy, compareEcho, ...options } = parsed.data;
+      const roccia = options.character === 1606;
+      const carlotta = options.character === 1107;
       const camellya = options.character === 1603;
       const taoqi = options.character === 1601;
       const baizhi = options.character === 1103;
       const encore = options.character === 1203;
       const zhezhi = options.character === 1105;
       const changli = options.character === 1205;
+      const brant = options.character === 1206;
       const mortefi = options.character === 1204;
       const xiangliyao = options.character === 1305;
       const yinlin = options.character === 1302;
@@ -371,9 +425,12 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const jiyan = options.character === 1404;
       const verina = options.character === 1503;
       const shorekeeper = options.character === 1505;
-      const spectro = verina || jinhsi || shorekeeper;
+      const spectroRover = options.character === 1501 || options.character === 1502;
+      const phoebe = options.character === 1506;
+      const spectro = verina || jinhsi || shorekeeper || spectroRover || phoebe;
       const sanhua = options.character === 1102;
       const manual = options.sequence !== undefined || options.passives !== undefined;
+      if (!manual && options.critRate !== undefined) throw new Error(text.invalid);
       if (saved && (manual || enemy)) throw new Error(text.invalid);
       const template = !manual && !saved ? templateCharacter(options.character) : undefined;
       if (enemy && !template) throw new Error(text.invalid);
@@ -382,30 +439,41 @@ export function combatTool(text: Text, credentials?: Credentials) {
       let character = template;
       let updatedAt: number | undefined;
       let issue: string | undefined;
-      const conditions = battleTarget(options.character, saved ?? enemy);
+      let conditions = battleTarget(options.character, saved ?? enemy);
+      const defaultResistances = !Object.keys(saved ?? enemy ?? {}).some(key => key.endsWith('Resistance'));
       if (compareEcho) {
         const { mainStat, sonataId } = compareEcho;
-        const element = zhezhi
-          ? '冷凝伤害加成'
-          : xiangliyao
-            ? '导电伤害加成'
-            : changli
-              ? '热熔伤害加成'
-              : jinhsi
-                ? '衍射伤害加成'
-                : '湮灭伤害加成';
+        const element =
+          zhezhi || carlotta
+            ? '冷凝伤害加成'
+            : xiangliyao
+              ? '导电伤害加成'
+              : changli || brant
+                ? '热熔伤害加成'
+                : jinhsi || spectroRover || phoebe
+                  ? '衍射伤害加成'
+                  : '湮灭伤害加成';
         if (
-          (!camellya && !zhezhi && !xiangliyao && !changli && !jinhsi && options.character !== 1604) ||
+          (!roccia &&
+            !carlotta &&
+            !camellya &&
+            !zhezhi &&
+            !xiangliyao &&
+            !changli &&
+            !brant &&
+            !jinhsi &&
+            !spectroRover &&
+            !phoebe &&
+            options.character !== 1604) ||
           (!mainStat && !sonataId) ||
           (mainStat && mainStat !== '攻击' && mainStat !== element)
         )
           throw new Error(text.invalid);
       }
-      if ((saved || template) && !validResistances(options.character, conditions)) throw new Error(text.invalid);
       if (saved) {
         const { snapshot } = await selectedRoster(credentials, text, exec?.signal ?? new AbortController().signal);
         const row = snapshot?.rows.find(row => row.id === options.character);
-        const fusion = encore || mortefi || changli;
+        const fusion = encore || mortefi || changli || brant;
         if (
           row?.character?.id !== options.character ||
           row.character.element.id !==
@@ -415,44 +483,54 @@ export function combatTool(text: Text, credentials?: Credentials) {
                 ? 3
                 : jiyan || jianxin
                   ? 4
-                  : sanhua || baizhi || zhezhi
+                  : sanhua || baizhi || zhezhi || carlotta
                     ? 1
                     : spectro
                       ? 5
                       : 6)
         )
           throw new Error(
-            camellya
-              ? text.camellyaMissing
-              : taoqi
-                ? text.taoqiMissing
-                : baizhi
-                  ? text.baizhiMissing
-                  : encore
-                    ? text.encoreMissing
-                    : mortefi
-                      ? text.mortefiMissing
-                      : yinlin
-                        ? text.yinlinMissing
-                        : xiangliyao
-                          ? text.xiangliyaoMissing
-                          : jiyan
-                            ? text.jiyanMissing
-                            : jianxin
-                              ? text.jianxinMissing
-                              : sanhua
-                                ? text.sanhuaMissing
-                                : verina
-                                  ? text.verinaMissing
-                                  : changli
-                                    ? text.changliMissing
-                                    : jinhsi
-                                      ? text.jinhsiMissing
-                                      : zhezhi
-                                        ? text.zhezhiMissing
-                                        : shorekeeper
-                                          ? text.shorekeeperMissing
-                                          : text.combatMissing,
+            brant
+              ? text.brantMissing
+              : roccia
+                ? text.rocciaMissing
+                : carlotta
+                  ? text.carlottaMissing
+                  : camellya
+                    ? text.camellyaMissing
+                    : taoqi
+                      ? text.taoqiMissing
+                      : baizhi
+                        ? text.baizhiMissing
+                        : encore
+                          ? text.encoreMissing
+                          : mortefi
+                            ? text.mortefiMissing
+                            : yinlin
+                              ? text.yinlinMissing
+                              : xiangliyao
+                                ? text.xiangliyaoMissing
+                                : jiyan
+                                  ? text.jiyanMissing
+                                  : jianxin
+                                    ? text.jianxinMissing
+                                    : sanhua
+                                      ? text.sanhuaMissing
+                                      : verina
+                                        ? text.verinaMissing
+                                        : changli
+                                          ? text.changliMissing
+                                          : jinhsi
+                                            ? text.jinhsiMissing
+                                            : zhezhi
+                                              ? text.zhezhiMissing
+                                              : shorekeeper
+                                                ? text.shorekeeperMissing
+                                                : spectroRover
+                                                  ? text.spectroRoverMissing
+                                                  : phoebe
+                                                    ? text.phoebeMissing
+                                                    : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -461,6 +539,12 @@ export function combatTool(text: Text, credentials?: Credentials) {
       let passives: readonly string[] | undefined = options.passives;
       if (character) {
         prepared = prepareCombatant(character, conditions, updatedAt, issue);
+        const havocEquipment = prepared.equipment.sonata?.id === 12 || prepared.equipment.echo?.id === 6000087;
+        if (havocEquipment && conditions.havocResistance === undefined && defaultResistances) {
+          conditions = { ...conditions, havocResistance: 0.1 };
+          prepared = prepareCombatant(character, conditions, updatedAt, issue);
+        }
+        if (!validResistances(options.character, conditions, false, havocEquipment)) throw new Error(text.invalid);
         if (prepared.panel.gaps.length) throw new Error(text.combatGaps + prepared.panel.gaps.join(', '));
         options.sequence = prepared.sequence;
         passives = prepared.passives;
@@ -478,6 +562,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
           equipment: prepared?.equipment,
           healingStats: prepared?.healingStats,
           energyRegen: prepared && prepared.panel.stats.共鸣效率 / 100,
+          critRate: options.critRate ?? prepared?.setup.critRate,
+          level: prepared?.setup.level,
         });
       } catch (error) {
         if (error instanceof RangeError) throw new Error(text.invalid);
@@ -490,6 +576,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
         template ? text.combatTemplateScope : prepared ? text.combatSavedScope : text.combatScope,
         text.combatEnergy,
       ];
+      if (spectroRover) notices.push(text.spectroRoverScope);
+      if (phoebe) notices.push(text.phoebeScope);
+      if (brant) notices.push(text.brantScope);
       if (mortefi) notices.push(text.mortefiScope);
       if (yinlin) notices.push(text.yinlinScope);
       if (jiyan) notices.push(text.jiyanScope);
@@ -497,6 +586,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
       if (shorekeeper) notices.push(text.shorekeeperScope);
+      if (roccia) notices.push(text.rocciaScope);
+      if (carlotta) notices.push(text.carlottaScope);
       if (camellya) notices.push(text.camellyaScope);
       if (encore) notices.push(text.encoreScope);
       if (changli) notices.push(text.changliScope);
@@ -520,6 +611,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
           source.type === 'tuneBreak' ||
           source.type === 'stateExpired' ||
           (source.type === 'cooldownReady' && events.some(event => event.type === 'resource')) ||
+          (source.type === 'dodgeSuccess' && events.some(event => event.type === 'resource')) ||
           source.type === 'sprint' ||
           source.type === 'damageTaken' ||
           source.type === 'defeat' ||
@@ -530,6 +622,11 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const changes = events.filter(event => event.type === 'resource');
         const change = changes.find(
           event =>
+            (spectroRover && event.resource === '尘微之声') ||
+            (brant && event.resource === '喝彩') ||
+            (phoebe && (event.resource === '祈愿' || event.resource === '福音')) ||
+            (roccia && ['想象力', '海萤石层数'].includes(event.resource)) ||
+            (carlotta && ['可塑晶质', '灵萃', '镜向箔'].includes(event.resource)) ||
             (camellya && ['红椿·蕊', '红椿·蕾', '红椿·蕾进度', '酣梦层数'].includes(event.resource)) ||
             (shorekeeper && ['实论数据', '演算数据', '坍缩核'].includes(event.resource)) ||
             (xiangliyao && ['演算效能', '超算效能', '幻方'].includes(event.resource)) ||
@@ -619,10 +716,17 @@ export function combatTool(text: Text, credentials?: Credentials) {
           },
         ];
       });
-      const damage = prepared ? settleCharacterDamage(options.character, result.events, prepared.setup) : undefined;
+      const damage = prepared
+        ? settleCharacterDamage(
+            options.character,
+            result.events,
+            prepared.setup,
+            prepared.equipment.sonata?.id === 12 || prepared.equipment.echo?.id === 6000087,
+          )
+        : undefined;
       const comparison =
         change && prepared && damage
-          ? compareEchoBuild(change, conditions, options, steps, prepared, damage, result.ok)
+          ? compareEchoBuild(change, conditions, options, steps, prepared, damage, result.ok, defaultResistances)
           : undefined;
       if (comparison) {
         notices.push(text.combatComparisonScope);
