@@ -106,7 +106,9 @@ export function settleDamage(
           unresolved.push({ step: index + 1, event, skillLevel, reason: 'missing_rate' });
           continue;
         }
-        multiplier = rate / 10000 + (event.rateBonus ?? 0) + (event.rateBonusByLevel?.[skillLevel - 1] ?? 0);
+        multiplier =
+          (rate / 10000 + (event.rateBonus ?? 0) + (event.rateBonusByLevel?.[skillLevel - 1] ?? 0)) *
+          (event.rateScale ?? 1);
       } else {
         if (event.type === 'echoHit' || (event.type === 'hit' && event.rateSource === 'echo'))
           skillLevel = event.skillLevel;

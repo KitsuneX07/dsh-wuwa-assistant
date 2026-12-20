@@ -79,7 +79,8 @@ export interface Gain {
       | 'gauge_reading'
       | 'encore_gauge'
       | 'baizhi_nonbasic'
-      | 'shorekeeper_swap';
+      | 'shorekeeper_swap'
+      | 'camellya_pollen';
   };
 }
 
@@ -126,7 +127,13 @@ export interface PartyDamage {
 export interface ActionBase {
   id: string;
   input: Input;
-  outro?: { node: number; count: number; attackMultiplier: number };
+  outro?: {
+    node: number;
+    count: number;
+    attackMultiplier: number;
+    damageId?: number;
+    extraHit?: { attackMultiplier: number; damageId: number };
+  };
   /** Dodge counter action, independent of its damage type. */
   counter?: boolean;
   /** All direct hits of this action are guaranteed critical hits. */
@@ -156,6 +163,12 @@ export interface ActionBase {
   consumeState?: string;
   gainOnHit?: Gain;
   gainOnHitWhile?: { state: string; gain: Gain };
+  /** Deduct up to the available gauge on each hit. */
+  costPerHit?: Gain;
+  /** The input selects a circuit action instead of casting a resonance skill. */
+  circuitCast?: boolean;
+  /** Explicit circuit action spends concerto, which is otherwise outside simulation. */
+  consumesConcerto?: boolean;
   gainPerHit?: Omit<Gain, 'estimate'>;
   gain?: Gain;
   extraGain?: Gain;
@@ -170,7 +183,7 @@ export type Action = ActionBase &
         hitRateBonus?: Readonly<Record<number, readonly number[]>>;
         hitTiming?: HitTiming;
         /** Number of repeated channel hits, including those already present before the finisher. */
-        hold?: { min: number; max: number; damageId: number; finisherHits?: number };
+        hold?: { min: number; max: number; damageId: number; finisherHits?: number; defaultHits?: number };
       }
     | { node?: never; damageType?: never; hits: readonly [] }
   );
@@ -265,7 +278,9 @@ export interface CharacterModel {
   /** State markers whose lifetime is controlled by another state or action. */
   derivedStates?: readonly string[];
   onExpiryEffect?(name: string, state: State): Support | undefined;
-  onHit?(action: Action, state: State, index: number): Support;
+  hitRateScale?(action: Action, state: State): { multiplier: number; confidence: Confidence } | undefined;
+  hitEnergyScale?(action: Action, state: State): { multiplier: number; confidence: Confidence } | undefined;
+  onHit?(action: Action, state: State, index: number, costPaid?: number): Support;
   onDamage?(type: DamageCategory, state: State): Support;
   onFirstHit?(action: Action, state: State): HitEffect[];
   clearDebuffsOnExit?: readonly string[];
@@ -455,6 +470,8 @@ type EventDetails =
       critical?: true;
       coordinated?: true;
       attribute?: 'maxHp' | 'defense';
+      rateScale?: number;
+      rateScaleConfidence?: Confidence;
       rateBonus?: number;
       rateBonusByLevel?: readonly number[];
       damageType: NonNullable<Action['damageType']>;

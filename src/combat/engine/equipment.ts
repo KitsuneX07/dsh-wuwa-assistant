@@ -14,7 +14,7 @@ export interface EffectStat {
   stat: Modifier['stat'];
   value: number;
 }
-export type Trigger = Input | 'sprint';
+export type Trigger = Input | 'sprint' | 'concertoConsumed';
 export interface PeriodicSpec {
   kind: 'add' | 'remove' | 'window';
   amount: number;
@@ -319,7 +319,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     }
     return true;
   }
-  function cast(input: Input, events: BattleEvent[], context: CastContext = {}) {
+  function cast(input: Trigger, events: BattleEvent[], context: CastContext = {}) {
     withHpSnapshot(() => {
       for (const effect of effects) {
         const matched =

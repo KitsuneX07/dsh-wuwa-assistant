@@ -1,3 +1,4 @@
+import { 裁春 } from '../weapons/迅刀/裁春/index.ts';
 import { 星序协响 } from '../weapons/音感仪/星序协响/index.ts';
 import { 诸方玄枢 } from '../weapons/臂铠/诸方玄枢/index.ts';
 import { 彻空冥雷 } from '../sonatas/彻空冥雷/index.ts';
@@ -41,6 +42,7 @@ import type { DamageSetup } from '../engine/settlement.ts';
 import { preparePanel } from './panel.ts';
 
 const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>> = {
+  21020026: 裁春,
   21050036: 星序协响,
   21020015: 千古洑流,
   21020016: 赫奕流明,
@@ -73,6 +75,7 @@ const passivesByCharacter: Record<number, string[]> = {
   1405: ['形释无极', '覆映吾身'],
   1503: ['自然的献礼', '生命的恩惠'],
   1505: ['死生流溢', '自我引力'],
+  1603: ['温床', '侵占'],
   1601: ['护心', '岿然'],
   1604: ['变格', '拢音'],
 };

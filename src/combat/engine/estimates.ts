@@ -1,6 +1,6 @@
 import type { Action, Gain } from './model.ts';
 
-type Trigger = 'cast' | 'hit';
+type Trigger = 'cast' | 'hit' | 'hitCost';
 
 function definition(action: Action, trigger: Trigger, gain: Gain, state?: string) {
   if (!gain.estimate) return;
@@ -25,6 +25,10 @@ export function createEstimates(actions: readonly Action[]) {
     for (const trigger of ['cast', 'hit'] as const) {
       const gain = trigger === 'cast' ? action.gain : action.gainOnHit;
       const item = gain && definition(action, trigger, gain);
+      if (item) catalog.push(item);
+    }
+    if (action.costPerHit) {
+      const item = definition(action, 'hitCost', action.costPerHit);
       if (item) catalog.push(item);
     }
     if (action.gainOnHitWhile) {

@@ -6,6 +6,7 @@ import {
   type CastCommand,
   type Assumption,
   type Command,
+  type Confidence,
   type Action,
   type Blocked,
   type BattleEvent,
@@ -76,8 +77,8 @@ export interface TeamHooks {
   healRecipients?: (heal: Healing, amount: number) => { character: number; restored?: number }[];
   supportModifiers?: () => Modifier[];
   hitModifiers?: (type: DamageCategory) => Modifier[];
-  share: (hundredths: number, source: string) => void;
-  receive?: (hundredths: number, source: string, origin: number) => BattleEvent[];
+  share: (hundredths: number, source: string, confidence?: Confidence) => void;
+  receive?: (hundredths: number, source: string, origin: number, confidence?: Confidence) => BattleEvent[];
 }
 export function startBattle(model: CharacterModel, options: BattleOptions, team?: TeamHooks, element?: Element) {
   const estimates = createEstimates(model.actions);
@@ -392,7 +393,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     });
   }
 
-  function spend(resource: string, amount: number, id: string, events: BattleEvent[], estimated = false) {
+  function spend(
+    resource: string,
+    amount: number,
+    id: string,
+    events: BattleEvent[],
+    estimated = false,
+    uncertainCost = false,
+  ) {
     const before = resources[resource];
     // The gauge pays what it holds. Nothing is granted first and it never goes below zero; the declared
     // cost stays on the event so an interval between two casts can be reconstructed.
@@ -400,11 +408,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     const after: Resource = {
       ...before,
       value: before.value - paid,
-      confidence: paid === before.value ? 'confirmed' : before.confidence,
+      confidence: uncertainCost ? 'estimated' : paid === before.value ? 'confirmed' : before.confidence,
     };
     resources[resource] = after;
-    if (after.value === 0) uncertainUpper.delete(resource);
-    guaranteed[resource] = Math.max(0, guaranteed[resource] - paid);
+    if (uncertainCost) uncertainUpper.add(resource);
+    else if (after.value === 0) uncertainUpper.delete(resource);
+    guaranteed[resource] = uncertainCost ? 0 : Math.max(0, guaranteed[resource] - paid);
     energyBase[resource] = after.value;
     energyGain[resource] = 0;
     events.push({
@@ -491,9 +500,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     return team ? state.energyRegen : 1;
   }
   // Only hit energy scales with energy regen. Fixed recoveries stay untouched by it.
-  function energy(amount: number, events: BattleEvent[], source: string, origin?: number) {
+  function energy(amount: number, events: BattleEvent[], source: string, origin?: number, confidence?: Confidence) {
     const rate = efficiency();
-    recover('resonance', amount * rate, events, { kind: 'hit', source, base: amount / 100, efficiency: rate, origin });
+    recover('resonance', amount * rate, events, {
+      kind: 'hit',
+      source,
+      base: amount / 100,
+      efficiency: rate,
+      origin,
+      confidence,
+    });
   }
   function fixed(amount: number, events: BattleEvent[], source: string, estimated = false) {
     recover('resonance', amount * 100, events, {
@@ -504,14 +520,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     });
   }
   if (team)
-    team.receive = (amount, source, origin) => {
+    team.receive = (amount, source, origin, confidence) => {
       const events: BattleEvent[] = [];
-      energy(amount, events, source, origin);
+      energy(amount, events, source, origin, confidence);
       return events;
     };
-  function shareEnergy(amount: number, events: BattleEvent[], source: string) {
-    energy(amount, events, source, model.id);
-    if (amount) team?.share(amount, source);
+  function shareEnergy(amount: number, events: BattleEvent[], source: string, confidence?: Confidence) {
+    energy(amount, events, source, model.id, confidence);
+    if (amount || confidence === 'estimated') team?.share(amount, source, confidence);
   }
   function recoverHit(damageId: number, events: BattleEvent[]) {
     shareEnergy(model.hitEnergy[damageId], events, `hit:${damageId}`);
@@ -594,6 +610,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     events: BattleEvent[],
     modifiers: Modifier[],
     snapshot?: string,
+    damageId?: number,
   ) {
     events.push({
       type: 'outroHit',
@@ -603,6 +620,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       node,
       rateSource: 'description',
       attackMultiplier,
+      ...(damageId !== undefined && { damageId }),
       ...(snapshot && { snapshot }),
       modifiers,
     });
@@ -796,8 +814,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
     const base = model.actions.find(action => action.id === id);
     let action = base && (model.adjustAction?.(base, state) ?? base);
-    if (action?.damageType && action.hold && hold !== undefined) {
-      const extra = Array<number>(hold - action.hold.min).fill(action.hold.damageId);
+    if (action?.damageType && action.hold && (hold !== undefined || action.hold.defaultHits !== undefined)) {
+      const extra = Array<number>((hold ?? action.hold.defaultHits ?? action.hold.min) - action.hold.min).fill(
+        action.hold.damageId,
+      );
       const end = action.hits.length - (action.hold.finisherHits ?? 1);
       action = {
         ...action,
@@ -834,7 +854,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (action.swap === 'out')
       for (const name of model.clearDebuffsOnExit ?? [])
         if (debuffs.delete(name)) events.push({ type: 'state', state: name, active: false });
-    if (!action.continuation && !action.preparation) gear.cast(action.input, events, { counter });
+    if (!action.continuation && !action.preparation && !action.circuitCast)
+      gear.cast(action.input, events, { counter });
+    if (action.consumesConcerto) gear.cast('concertoConsumed', events);
     const scheduled = periodicDamage.find(effect => effect.snapshot && effect.state === action.enter);
     const beforeExit = scheduled && action.swap === 'out' ? snapshotDamage(scheduled) : undefined;
     if (action.handover) gear.handover(events);
@@ -876,7 +898,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       const { source, seconds, cooldown, count, damageType = 'heavy' } = model.coordinatedOutro;
       events.push({ type: 'coordinatedOutro', source, seconds, cooldown, count, damageType });
     }
-    if (action.input === 'resonanceSkill' && !action.continuation && !action.preparation) {
+    if (action.input === 'resonanceSkill' && !action.continuation && !action.preparation && !action.circuitCast) {
       const start = events.length;
       advanceDamageSpacing(gap, events);
       advanceIntervals(gap, events);
@@ -886,14 +908,24 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       gap = 0;
     }
     if (action.outro) {
-      const { node, count, attackMultiplier } = action.outro;
-      for (let i = 0; i < count; i++) {
-        outroHit(action.id, node, attackMultiplier, events, [
-          ...(model.modifiers?.(action, state) ?? []),
-          ...(action.modifiers ?? []),
-          ...support.modifiers(action.damageType),
-          ...gear.modifiers(action.damageType),
-        ]);
+      const { node, count, attackMultiplier, damageId, extraHit } = action.outro;
+      const hits = Array.from({ length: count }, () => ({ attackMultiplier, damageId }));
+      if (extraHit) hits.push(extraHit);
+      for (const hit of hits) {
+        outroHit(
+          action.id,
+          node,
+          hit.attackMultiplier,
+          events,
+          [
+            ...(model.modifiers?.(action, state) ?? []),
+            ...(action.modifiers ?? []),
+            ...support.modifiers(action.damageType),
+            ...gear.modifiers(action.damageType),
+          ],
+          undefined,
+          hit.damageId,
+        );
       }
     }
     if (action.damageType)
@@ -903,6 +935,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         const elapsed = index ? offset - (hitTiming?.offsetsMs[index - 1] ?? 0) : gap + offset;
         advanceDamageSpacing(elapsed, events);
         advanceIntervals(elapsed, events);
+        const rateScale = model.hitRateScale?.(action, state);
         events.push({
           type: 'hit',
           source: model.id,
@@ -910,6 +943,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           action: action.id,
           node: action.node,
           damageId,
+          ...(rateScale && { rateScale: rateScale.multiplier, rateScaleConfidence: rateScale.confidence }),
           ...(action.hitRateBonus?.[damageId] && { rateBonusByLevel: action.hitRateBonus[damageId] }),
           ...(action.attribute && { attribute: action.attribute }),
           ...(action.critical && { critical: true as const }),
@@ -921,7 +955,15 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
             ...gear.modifiers(action.damageType, false, { counter }),
           ],
         });
-        recoverHit(damageId, events);
+        const energyScale = model.hitEnergyScale?.(action, state);
+        if (energyScale) {
+          shareEnergy(
+            model.hitEnergy[damageId] * energyScale.multiplier,
+            events,
+            `hit:${damageId}`,
+            energyScale.confidence,
+          );
+        } else recoverHit(damageId, events);
         gain(action.id, 'hit', action.gainPerHit, events);
         afterDamage(action.damageType, events);
         if (
@@ -947,7 +989,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           applySupport(model.onDamageTaken?.(state), 'damageTaken', events, 'damageTaken');
           team?.allyDamageTaken?.();
         }
-        applySupport(model.onHit?.(action, state, index), action.id, events);
+        let paid: number | undefined;
+        if (action.costPerHit) {
+          const { resource, amount, estimate } = action.costPerHit;
+          paid = Math.min(resources[resource].value, amount);
+          if (paid > 0) {
+            if (estimate) estimates.apply(action.id, 'hitCost', steps.length + 1, paid);
+            spend(resource, amount, action.id, events, !!estimate, !!estimate);
+          }
+        }
+        applySupport(model.onHit?.(action, state, index, paid), action.id, events);
         const trigger = { type: 'hit', damageType: action.damageType } as const;
         if (action.damageType === 'basic' || action.damageType === 'heavy')
           events.push(...reactToActiveAttack(trigger, command.coordinatedCrit));

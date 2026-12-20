@@ -1,3 +1,5 @@
+import { camellya } from './characters/1_4/椿/index.ts';
+import { rates as camellyaRates } from './characters/1_4/椿/data.ts';
 import { shorekeeper } from './characters/1_3/守岸人/index.ts';
 import { rates as shorekeeperRates } from './characters/1_3/守岸人/data.ts';
 import { xiangliyao } from './characters/1_2/相里要/index.ts';
@@ -53,6 +55,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: camellya, rates: camellyaRates, element: 'havoc' },
   { model: shorekeeper, rates: shorekeeperRates, element: 'spectro' },
   { model: xiangliyao, rates: xiangliyaoRates, element: 'electro' },
   { model: zhezhi, rates: zhezhiRates, element: 'glacio' },
@@ -220,3 +223,5 @@ export function createTeam(...args: [members: readonly TeamMember[]]) {
 export { 轻云出月 } from './sonatas/轻云出月/index.ts';
 
 export { 星序协响 } from './weapons/音感仪/星序协响/index.ts';
+
+export { 裁春 } from './weapons/迅刀/裁春/index.ts';

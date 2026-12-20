@@ -15,6 +15,7 @@ export function 梦魇无冠者(level: number) {
     version: '1',
     dataVersion: '3.8',
     level,
+    airborne: true,
     damageId: 28002201,
     energy: 367,
     multiplier,

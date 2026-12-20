@@ -41,10 +41,12 @@ interface TraceEntry {
 }
 type TraceHit =
   | Extract<BattleEvent, { type: 'hit' | 'echoHit' }>
-  | (Extract<BattleEvent, { type: 'outroHit' }> & { snapshot: string });
+  | (Extract<BattleEvent, { type: 'outroHit' }> & ({ snapshot: string } | { damageId: number }));
 function isTraceHit(event: BattleEvent): event is TraceHit {
   return (
-    event.type === 'hit' || event.type === 'echoHit' || (event.type === 'outroHit' && event.snapshot !== undefined)
+    event.type === 'hit' ||
+    event.type === 'echoHit' ||
+    (event.type === 'outroHit' && (event.snapshot !== undefined || event.damageId !== undefined))
   );
 }
 const attackOptions = {
@@ -106,6 +108,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       z.literal(1105),
       z.literal(1103),
       z.literal(1604),
+      z.literal(1603),
       z.literal(1601),
       z.literal(1503),
       z.literal(1505),
@@ -139,6 +142,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
     passives: z
       .array(
         z.enum([
+          '温床',
+          '侵占',
           '死生流溢',
           '自我引力',
           '护心',
@@ -175,6 +180,10 @@ export function combatTool(text: Text, credentials?: Credentials) {
     sequence: z.int().min(0).max(6).optional(),
     resources: z
       .strictObject({
+        红椿·蕊: z.int().min(0).max(100).optional(),
+        红椿·蕾: z.int().min(0).max(10).optional(),
+        红椿·蕾进度: z.int().min(0).max(9).optional(),
+        酣梦层数: z.int().min(0).max(10).optional(),
         实论数据: z.int().min(0).max(5).optional(),
         演算数据: z.int().min(0).max(5).optional(),
         坍缩核: z.int().min(0).max(5).optional(),
@@ -208,6 +217,11 @@ export function combatTool(text: Text, credentials?: Credentials) {
     states: z
       .array(
         z.enum([
+          '盛绽状态',
+          '含苞状态',
+          '永生花可用',
+          '缠绕强化',
+          '红椿·蕾',
           '解限状态',
           '磐岩护壁',
           '磐岩守势',
@@ -257,6 +271,11 @@ export function combatTool(text: Text, credentials?: Credentials) {
     cooldowns: z
       .array(
         z.enum([
+          '一日花',
+          '永生花',
+          '在无人知晓的秘密小径',
+          '裁春·普攻',
+          '裁春·消耗',
           '承负重之担',
           'resonanceSkill',
           'liberation',
@@ -338,6 +357,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
       const { steps = [], saved, enemy, compareEcho, ...options } = parsed.data;
+      const camellya = options.character === 1603;
       const taoqi = options.character === 1601;
       const baizhi = options.character === 1103;
       const encore = options.character === 1203;
@@ -375,7 +395,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
                 ? '衍射伤害加成'
                 : '湮灭伤害加成';
         if (
-          (!zhezhi && !xiangliyao && !changli && !jinhsi && options.character !== 1604) ||
+          (!camellya && !zhezhi && !xiangliyao && !changli && !jinhsi && options.character !== 1604) ||
           (!mainStat && !sonataId) ||
           (mainStat && mainStat !== '攻击' && mainStat !== element)
         )
@@ -402,35 +422,37 @@ export function combatTool(text: Text, credentials?: Credentials) {
                       : 6)
         )
           throw new Error(
-            taoqi
-              ? text.taoqiMissing
-              : baizhi
-                ? text.baizhiMissing
-                : encore
-                  ? text.encoreMissing
-                  : mortefi
-                    ? text.mortefiMissing
-                    : yinlin
-                      ? text.yinlinMissing
-                      : xiangliyao
-                        ? text.xiangliyaoMissing
-                        : jiyan
-                          ? text.jiyanMissing
-                          : jianxin
-                            ? text.jianxinMissing
-                            : sanhua
-                              ? text.sanhuaMissing
-                              : verina
-                                ? text.verinaMissing
-                                : changli
-                                  ? text.changliMissing
-                                  : jinhsi
-                                    ? text.jinhsiMissing
-                                    : zhezhi
-                                      ? text.zhezhiMissing
-                                      : shorekeeper
-                                        ? text.shorekeeperMissing
-                                        : text.combatMissing,
+            camellya
+              ? text.camellyaMissing
+              : taoqi
+                ? text.taoqiMissing
+                : baizhi
+                  ? text.baizhiMissing
+                  : encore
+                    ? text.encoreMissing
+                    : mortefi
+                      ? text.mortefiMissing
+                      : yinlin
+                        ? text.yinlinMissing
+                        : xiangliyao
+                          ? text.xiangliyaoMissing
+                          : jiyan
+                            ? text.jiyanMissing
+                            : jianxin
+                              ? text.jianxinMissing
+                              : sanhua
+                                ? text.sanhuaMissing
+                                : verina
+                                  ? text.verinaMissing
+                                  : changli
+                                    ? text.changliMissing
+                                    : jinhsi
+                                      ? text.jinhsiMissing
+                                      : zhezhi
+                                        ? text.zhezhiMissing
+                                        : shorekeeper
+                                          ? text.shorekeeperMissing
+                                          : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -475,6 +497,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
       if (shorekeeper) notices.push(text.shorekeeperScope);
+      if (camellya) notices.push(text.camellyaScope);
       if (encore) notices.push(text.encoreScope);
       if (changli) notices.push(text.changliScope);
       if (xiangliyao) notices.push(text.xiangliyaoScope);
@@ -507,6 +530,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const changes = events.filter(event => event.type === 'resource');
         const change = changes.find(
           event =>
+            (camellya && ['红椿·蕊', '红椿·蕾', '红椿·蕾进度', '酣梦层数'].includes(event.resource)) ||
             (shorekeeper && ['实论数据', '演算数据', '坍缩核'].includes(event.resource)) ||
             (xiangliyao && ['演算效能', '超算效能', '幻方'].includes(event.resource)) ||
             event.resource ===
@@ -581,7 +605,12 @@ export function combatTool(text: Text, credentials?: Credentials) {
               hit =>
                 hit.damageId === undefined ||
                 'snapshot' in hit ||
-                (hit.type === 'hit' && (hit.attribute || hit.rateBonus || hit.rateBonusByLevel || 'rateSource' in hit)),
+                (hit.type === 'hit' &&
+                  (hit.attribute ||
+                    hit.rateScale !== undefined ||
+                    hit.rateBonus ||
+                    hit.rateBonusByLevel ||
+                    'rateSource' in hit)),
             )
               ? { hits }
               : {}),

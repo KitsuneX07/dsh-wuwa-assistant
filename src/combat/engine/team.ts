@@ -84,10 +84,10 @@ export function startTeam(
   if (members.length !== 3 || new Set(members.map(m => m.character)).size !== 3) throw new RangeError('invalid_team');
   let active = members[0].character;
   const shared: TeamStep[] = [];
-  function share(source: number, amount: number, label: string) {
+  function share(source: number, amount: number, label: string, confidence?: Confidence) {
     for (const [character, unit] of party) {
       if (character === source) continue;
-      const events = unit.energy.receive?.(amount / 2, label, source);
+      const events = unit.energy.receive?.(amount / 2, label, source, confidence);
       if (events) shared.push({ character, events });
     }
   }
@@ -134,7 +134,7 @@ export function startTeam(
           }
           return applied;
         },
-        share: (amount, label) => share(id, amount, label),
+        share: (amount, label, confidence) => share(id, amount, label, confidence),
         activeDamage: () => {
           for (const [owner, unit] of party) {
             if (owner === id || !unit.model.onActiveDamage) continue;
@@ -263,7 +263,9 @@ export function startTeam(
         cast &&
         !cast.continuation &&
         !cast.preparation &&
-        unit.model.actions.some(action => action.id === cast.action && action.input === 'resonanceSkill')
+        unit.model.actions.some(
+          action => action.id === cast.action && action.input === 'resonanceSkill' && !action.circuitCast,
+        )
       )
         react(id, { type: 'skillCast' }, critical);
       const first = events.find(e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit');
