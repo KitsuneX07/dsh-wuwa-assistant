@@ -1,5 +1,7 @@
 import { xiangliyao } from './characters/1_2/相里要/index.ts';
 import { rates as xiangliyaoRates } from './characters/1_2/相里要/data.ts';
+import { zhezhi } from './characters/1_2/折枝/index.ts';
+import { rates as zhezhiRates } from './characters/1_2/折枝/data.ts';
 import { taoqi } from './characters/1_0/桃祈/index.ts';
 import { changli } from './characters/1_1/长离/index.ts';
 import { rates as changliRates } from './characters/1_1/长离/data.ts';
@@ -50,6 +52,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 export type { DamageSetup };
 const models = [
   { model: xiangliyao, rates: xiangliyaoRates, element: 'electro' },
+  { model: zhezhi, rates: zhezhiRates, element: 'glacio' },
   { model: changli, rates: changliRates, element: 'fusion' },
   { model: jinhsi, rates: jinhsiRates, element: 'spectro' },
   { model: taoqi, rates: taoqiRates, element: 'havoc' },

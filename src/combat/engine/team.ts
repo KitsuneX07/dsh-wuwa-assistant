@@ -132,6 +132,13 @@ export function startTeam(
           return applied;
         },
         share: (amount, label) => share(id, amount, label),
+        activeDamage: () => {
+          for (const [owner, unit] of party) {
+            if (owner === id || !unit.model.onActiveDamage) continue;
+            const events = unit.battle.receiveActiveDamage(id);
+            if (events.length) shared.push({ character: owner, events });
+          }
+        },
         partyDamage: damage => {
           for (const [owner, unit] of party) {
             if (owner === id || !unit.model.onPartyDamage) continue;
@@ -257,7 +264,8 @@ export function startTeam(
       )
         react(id, { type: 'skillCast' }, critical);
       const first = events.find(e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit');
-      if (first) react(id, { type: 'hit', damageType: first.type === 'hit' ? first.damageType : undefined }, critical);
+      if (first && !(first.type === 'hit' && first.coordinated))
+        react(id, { type: 'hit', damageType: first.type === 'hit' ? first.damageType : undefined }, critical);
     }
     if (events.some(e => e.type === 'tuneBreak')) {
       for (const [owner, unit] of party)
@@ -319,6 +327,9 @@ export function startTeam(
     if (!exitResult.ok) return exitResult;
     for (const [key, effect] of from.received) if (effect.untilSwap) from.received.delete(key);
     if (mode === 'intro') {
+      const energy = from.model.handoverEnergy;
+      if (energy && observe(active).passives.includes(energy.passive))
+        record(to, get(to).battle.receiveFixed(energy.amount, `fixed:${energy.passive}`));
       const follow = from.model.coordinatedOutro;
       if (follow) {
         for (const [recipient, current] of coordinated) if (current.owner === active) coordinated.delete(recipient);
@@ -411,7 +422,8 @@ export function startTeam(
     act,
     expire,
     ready,
-    tick: (id: number, state?: string) => perform(id, { type: 'periodicTick', ...(state && { state }) }),
+    tick: (id: number, state?: string, coordinatedCrit?: boolean) =>
+      perform(id, { type: 'periodicTick', ...(state && { state }), ...(coordinatedCrit && { coordinatedCrit }) }),
     get active() {
       return active;
     },

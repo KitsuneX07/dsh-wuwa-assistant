@@ -161,6 +161,7 @@ export const xiangliyao: CharacterModel = {
   resources: { resonance: 125, [normal]: 100, [superCapacity]: 5, [cubes]: 3, 邃古的遗墟次数: 5 },
   cooldownGroups: [outro],
   coordinatedOutro: {
+    coordinated: false,
     source: outro,
     seconds: 8,
     cooldown: 2,

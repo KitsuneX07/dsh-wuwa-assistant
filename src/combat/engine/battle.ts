@@ -58,6 +58,7 @@ function resolveTiming(action: Action, command: CastCommand): HitTiming | null |
 }
 
 export interface TeamHooks {
+  activeDamage?: () => void;
   partyDamage?: (damage: PartyDamage) => void;
   advancePartyDamage?: (elapsedMs: number) => void;
   timedEvents: (
@@ -132,18 +133,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   if (stamina !== undefined && (!Number.isFinite(stamina) || stamina < 0)) throw new RangeError('invalid_stamina');
   const sequence = options.sequence ?? 0;
   if (!Number.isInteger(sequence) || sequence < 0 || sequence > 6) throw new RangeError('invalid_sequence');
+  const limits = Object.fromEntries(
+    Object.entries(model.resources).map(([name, max]) => [name, model.resourceMax?.(name, sequence) ?? max]),
+  );
   for (const [name, value] of Object.entries(options.resources ?? {})) {
-    if (
-      !Object.hasOwn(model.resources, name) ||
-      !Number.isFinite(value) ||
-      value < 0 ||
-      value > model.resources[name]
-    ) {
+    if (!Object.hasOwn(model.resources, name) || !Number.isFinite(value) || value < 0 || value > limits[name]) {
       throw new RangeError('invalid_resource');
     }
   }
   const resources: Record<string, Resource> = {};
-  for (const [name, max] of Object.entries(model.resources))
+  for (const [name, max] of Object.entries(limits))
     resources[name] = {
       value: options.resources?.[name] ?? (model.recharges?.[name] ? max : 0),
       max,
@@ -425,11 +424,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     source: string,
     events: BattleEvent[],
     trigger: 'cast' | 'hit' | 'state' | 'damageTaken' = 'hit',
+    origin?: number,
   ) {
     if (!effect) return;
     for (const reduction of effect.damageReduction ?? []) events.push({ type: 'damageReduction', ...reduction });
     for (const cost of effect.costs ?? []) spend(cost.resource, cost.amount, source, events);
-    for (const credit of effect.gains ?? []) gain(source, trigger, credit, events);
+    for (const credit of effect.gains ?? []) gain(source, trigger, credit, events, undefined, origin);
     for (const name of effect.removeStates ?? []) {
       if (!states.delete(name)) continue;
       support.expire(name);
@@ -535,11 +535,19 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     receivePartyDamage(damage, events);
     team?.partyDamage?.(damage);
   }
+  function receiveActiveDamage(origin: number, events: BattleEvent[] = []) {
+    applySupport(model.onActiveDamage?.(state), 'activeDamage', events, 'hit', origin);
+    return events;
+  }
   function afterDamage(type: DamageCategory, events: BattleEvent[], coordinated = false) {
     gear.hit(type, events, debuffs);
     const effect = model.onDamage?.(type, state);
     if (effect) support.apply(effect, events);
     if (type !== 'echo') publishDamage(events, coordinated);
+    if (state.active && !coordinated) {
+      receiveActiveDamage(model.id, events);
+      team?.activeDamage?.();
+    }
   }
 
   function snapshotDamage(effect: PeriodicDamage): DamageSnapshot {
@@ -621,6 +629,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
             ? { attackMultiplier: follow.attackMultiplier, rateSource: 'description' as const }
             : { damageId }),
         ...(critical ? { critical: true as const } : {}),
+        ...(follow.coordinated ? { coordinated: true as const } : {}),
         target,
         ...(snapshot && { snapshot: snapshot.state }),
         modifiers: snapshot
@@ -805,6 +814,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (!action.continuation && !action.preparation) gear.cast(action.input, events, { counter });
     const scheduled = periodicDamage.find(effect => effect.snapshot && effect.state === action.enter);
     const beforeExit = scheduled && action.swap === 'out' ? snapshotDamage(scheduled) : undefined;
+    if (action.handover) gear.handover(events);
     if (action.swap) {
       state.active = action.swap === 'in';
       events.push({ type: 'swap', active: state.active });
@@ -1035,6 +1045,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         { type: 'revival', source: revival.source, character: change.character, ratio: 1 },
         { type: 'cooldown', group: revival.source, seconds: revival.cooldown, active: true },
       );
+    } else if (
+      change.type === 'periodicTick' &&
+      change.state !== undefined &&
+      change.state === model.delayedAttack?.state
+    ) {
+      const next = model.delayedAttack.tick(state);
+      if (!next) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      events.push(change);
+      followUps(events, next.hits, change.coordinatedCrit);
+      applySupport(next.effect, change.state, events);
     } else if (change.type === 'periodicTick') {
       const scheduled = periodicDamage.filter(
         effect =>
@@ -1214,7 +1234,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     ];
     startInterval(effect.source, effect.cooldown, events);
     gear.hit('outro', events, debuffs);
-    publishDamage(events, true);
+    publishDamage(events, effect.coordinated);
     const action = model.actions.find(action => action.id === effect.source);
     if (action) support.apply(model.onHit?.(action, state, 0) ?? {}, events);
     return events;
@@ -1233,6 +1253,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     reactToActiveAttack,
     receiveTuneBreak,
     receivePartyDamage,
+    receiveActiveDamage,
+    receiveFixed: (amount: number, source: string) => {
+      const events: BattleEvent[] = [];
+      fixed(amount, events, source);
+      return events;
+    },
     receiveAllyDamageTaken: () => {
       const effect = model.onDamageTaken?.(state);
       const events: BattleEvent[] = [];

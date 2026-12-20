@@ -1,6 +1,7 @@
 import { 诸方玄枢 } from '../weapons/臂铠/诸方玄枢/index.ts';
 import { 彻空冥雷 } from '../sonatas/彻空冥雷/index.ts';
 import { 梦魇云闪之鳞 } from '../echoes/梦魇·云闪之鳞/index.ts';
+import { 琼枝冰绡 } from '../weapons/音感仪/琼枝冰绡/index.ts';
 import type { Character } from '../../shared/protocol.ts';
 import { leadEcho, leadEffect } from '../../shared/effects/index.ts';
 import { 赫卡忒 } from '../echoes/赫卡忒/index.ts';
@@ -44,6 +45,7 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
   21040016: 诸方玄枢,
   21010016: 苍鳞千嶂,
   21010026: 时和岁稔,
+  21050026: 琼枝冰绡,
   21050016: 掣傀之手,
   21010045: 源能机锋,
   21010015: 浩境粼光,
@@ -56,6 +58,7 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
   21050015: 漪澜浮录,
 };
 const passivesByCharacter: Record<number, string[]> = {
+  1105: ['挥毫', '点睛'],
   1102: ['凝冰', '瀑雪'],
   1103: ['泛音区间', '激策回馈'],
   1203: ['生气的黑咩', '咩咩加油歌'],
@@ -130,7 +133,7 @@ export function prepareCombatant(
               ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
               : c.element.id === 4 && lead?.id === 6000086
                 ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
-                : (c.id === 1102 || c.id === 1405 || c.id === 1601) && heron
+                : (c.id === 1105 || c.id === 1102 || c.id === 1405 || c.id === 1601) && heron
                   ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
                   : (c.element.id === 5 || c.id === 1103) && fallacy
                     ? 无归的谬误(enemy.echoSkillLevel ?? 5)
@@ -171,7 +174,9 @@ export function prepareCombatant(
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
     ...((c.element.id === 5 || fallacy) && { spectroBonus: percent('衍射伤害加成') }),
-    ...((c.id === 1102 || c.element.id === 6 || c.id === 1204) && { havocBonus: percent('湮灭伤害加成') }),
+    ...((c.id === 1105 || c.id === 1102 || c.element.id === 6 || c.id === 1204) && {
+      havocBonus: percent('湮灭伤害加成'),
+    }),
     skillLevels,
     typeBonus: {
       basic: percent('普攻伤害加成'),

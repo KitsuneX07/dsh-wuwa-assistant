@@ -140,6 +140,7 @@ export const jiyan: CharacterModel = {
   modeledSequences: [1, 2, 3, 4, 5, 6],
   cooldownGroups: ['resonanceSkill2', '通变', '克己'],
   coordinatedOutro: {
+    coordinated: true,
     source: '克己',
     seconds: 8,
     cooldown: 1,

@@ -67,6 +67,23 @@ test('公开工具 43311 模板、三次万方法则和换装', async () => {
   assert.equal(result.damage?.hits.filter(h => h.event.action === '万方法则').length, 15);
   assert.ok(result.comparison?.ok);
 });
+test('公开工具可指定演算效能和洞见起点，最后一枚幻方耗尽后退出洞见', async () => {
+  const normal = await tool.execute({ character: id, resources: { 演算效能: 100 }, steps: [skill] });
+  assert.equal(normal.trace[0].action, '应刃');
+  const start = {
+    character: id,
+    passives: ['睿知', '潜心'],
+    states: ['洞见'],
+    cooldowns: ['一相万殊'],
+    resources: { 超算效能: 5, 幻方: 1 },
+  };
+  const end = await tool.execute({ ...start, steps: [skill] });
+  assert.equal(end.trace[0].action, '万方法则');
+  assert.equal(end.state.resources.幻方.value, 0);
+  assert.ok(!end.state.states.includes('洞见'));
+  await assert.rejects(tool.execute({ ...start, states: [] }));
+});
+
 test('常态估测、替换、独立冷却及拒绝无副作用', () => {
   const b = createBattle({ character: id, sequence: 0, resources: { 演算效能: 60 }, stamina: 29 });
   assert.ok(b.run([skill]).ok);
