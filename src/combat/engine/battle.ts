@@ -90,7 +90,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   const echo = initial.equipment?.echo;
   function echoBlocked(): Blocked | null {
     if (!state.active) return { type: 'off_field' };
-    if (model.airborne?.(state)) return { type: 'airborne' };
+    if (!echo?.airborne && model.airborne?.(state)) return { type: 'airborne' };
     const special = echo && model.check?.(echo.source, state);
     if (special) return special;
     return echo && !gear.charges ? { type: 'cooldown', group: echo.source } : null;
@@ -140,24 +140,35 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   }
   const resources: Record<string, Resource> = {};
   for (const [name, max] of Object.entries(model.resources))
-    resources[name] = { value: options.resources?.[name] ?? 0, max, confidence: 'confirmed' };
+    resources[name] = {
+      value: options.resources?.[name] ?? (model.recharges?.[name] ? max : 0),
+      max,
+      confidence: 'confirmed',
+    };
   // Count known gains separately. An estimated full gauge is certain only once these alone reach the cap.
   const guaranteed = Object.fromEntries(Object.entries(resources).map(([name, gauge]) => [name, gauge.value]));
   const uncertainUpper = new Set<string>();
   const passives = new Set(options.passives);
   for (const name of passives) if (!model.passives.includes(name)) throw new RangeError('unknown_passive');
   const cooldowns = new Set<string>();
+  const recharges = Object.entries(model.recharges ?? {});
   for (const group of options.cooldowns ?? []) {
     const equipmentCooldown = gear.knowsCooldownGroup(group);
     if (
       !equipmentCooldown &&
       !(passives.has(group) && model.passiveCooldowns.includes(group)) &&
       !model.actions.some(action => action.cooldown === group) &&
-      !model.cooldownGroups?.includes(group)
+      !model.cooldownGroups?.includes(group) &&
+      !recharges.some(([, spec]) => spec.group === group)
     )
       throw new RangeError('unknown_cooldown');
     if (equipmentCooldown) gear.startCooldown(group);
     else cooldowns.add(group);
+  }
+  for (const [name, { group }] of recharges) {
+    const { value, max } = resources[name];
+    if (!Number.isInteger(value) || (value === max && cooldowns.has(group))) throw new RangeError('invalid_charge');
+    if (value < max) cooldowns.add(group);
   }
   const target = options.target ?? 'enemy';
 
@@ -328,7 +339,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
 
   function gain(
     id: string,
-    trigger: 'cast' | 'hit' | 'state' | 'damageTaken',
+    trigger: 'cast' | 'hit' | 'state' | 'damageTaken' | 'cooldownReady',
     effect: Gain | undefined,
     events: BattleEvent[],
     condition?: string,
@@ -390,6 +401,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       source: `cost:${id}`,
       confidence: estimated || (before.confidence === 'estimated' && paid < amount) ? 'estimated' : 'confirmed',
     });
+    const recharge = model.recharges?.[resource];
+    if (recharge && paid > 0 && !cooldowns.has(recharge.group)) startRecharge(recharge, events);
+  }
+
+  function startRecharge({ group, seconds }: { group: string; seconds: number }, events: BattleEvent[]) {
+    cooldowns.add(group);
+    events.push({ type: 'cooldown', group, seconds, active: true });
   }
 
   function applySupport(
@@ -713,7 +731,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       };
     }
     if (!action) return { ok: false as const, reason: { type: 'unknown_action' } as const };
-    const counter = action.counter === true || (state.previous === 'dodgeSuccess' && action.input === 'basicAttack');
+    const counter = action.counter ?? (state.previous === 'dodgeSuccess' && action.input === 'basicAttack');
     const reason = check(action, inputs);
     const estimatedResource = estimatedSelection(action, reason);
     const dependency = estimatedResource ? { estimatedResource } : {};
@@ -759,7 +777,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
     if (action.cooldown) {
       cooldowns.add(action.cooldown);
-      events.push({ type: 'cooldown', group: action.cooldown, active: true });
+      events.push({
+        type: 'cooldown',
+        group: action.cooldown,
+        active: true,
+        ...(action.cooldownSeconds !== undefined && { seconds: action.cooldownSeconds }),
+      });
     }
     if (action.extraCooldown) {
       const { group, seconds } = action.extraCooldown;
@@ -982,6 +1005,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
       coordinatedRemaining.delete(change.group);
       events.push({ type: 'cooldown', group: change.group, active: false });
+      const recharge = recharges.find(([, { group }]) => group === change.group);
+      if (recharge) {
+        const [resource, spec] = recharge;
+        gain(change.group, 'cooldownReady', { resource, amount: 1 }, events);
+        if (resources[resource].value < resources[resource].max) startRecharge(spec, events);
+      }
     } else if (change.type === 'targetState') {
       if (!isTargetCondition(change.state))
         return { ok: false as const, reason: { type: 'unknown_target_state', state: change.state } as const };

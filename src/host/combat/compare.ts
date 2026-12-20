@@ -6,7 +6,7 @@ import { prepareCombatant } from '../../combat/builds/combatant.ts';
 interface EchoChange {
   slot: number;
   sonataId?: number;
-  mainStat?: '攻击' | '湮灭伤害加成';
+  mainStat?: '攻击' | '热熔伤害加成' | '湮灭伤害加成';
 }
 
 export function changeEcho(c: Character, change: EchoChange) {

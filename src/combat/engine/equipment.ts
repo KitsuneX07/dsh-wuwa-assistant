@@ -43,6 +43,10 @@ export interface EffectSpec {
   seconds?: number;
   /** Explicit trigger interval in seconds; 1 trigger per interval. */
   interval?: number;
+  /** Casts add to the same gauge without using the hit interval. */
+  castStacks?: number;
+  /** An expiry window opens only on reaching the cap. Further triggers do not refresh it. */
+  fullStackSeconds?: number;
   /** Stacks added per trigger; defaults to 1 and may be 0 for a window opener. */
   triggerStacks?: number;
   /** Reset existing stacks when the trigger starts a new window. */
@@ -107,6 +111,7 @@ export interface Equipment {
       level: number;
       attribute?: 'maxHp';
       element?: 'havoc' | 'electro' | 'fusion' | 'spectro';
+      airborne?: boolean;
       firstHitResonance?: number;
       coordinatedBonus?: number;
       additionalHits?: readonly EchoHit[];
@@ -239,7 +244,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     if (effect.hpBelow !== undefined && !(ratio !== undefined && ratio < effect.hpBelow)) return false;
     return true;
   }
-  function equipmentEvent(effect: NormalizedEffect, count: number): BattleEvent {
+  function equipmentEvent(effect: NormalizedEffect, count: number): Extract<BattleEvent, { type: 'equipment' }> {
     return {
       type: 'equipment',
       source: effect.source,
@@ -253,11 +258,13 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     else stacks.delete(effect.key);
     events.push(equipmentEvent(effect, count));
   }
-  function trigger(effect: NormalizedEffect, events: BattleEvent[]) {
-    if (effect.interval !== undefined && cooldownGroups.has(effect.key)) return false;
+  function trigger(effect: NormalizedEffect, events: BattleEvent[], castStacks?: number) {
+    const interval = castStacks === undefined ? effect.interval : undefined;
+    if (interval !== undefined && cooldownGroups.has(effect.key)) return false;
+    if (effect.fullStackSeconds !== undefined && stacks.get(effect.key) === effect.max) return false;
     if (effect.healRatio !== undefined && !hasHp()) return false;
     if (!conditionMet(effect)) return false;
-    const add = effect.triggerStacks ?? 1;
+    const add = castStacks ?? effect.triggerStacks ?? 1;
     if (stateful(effect)) {
       if (effect.resetOnTrigger) {
         const had = stacks.has(effect.key);
@@ -265,17 +272,20 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         if (had) events.push(equipmentEvent(effect, 0));
       }
       if (add !== 0) {
-        const count = Math.min((stacks.get(effect.key) ?? 0) + add, effect.max);
+        const before = stacks.get(effect.key) ?? 0;
+        const count = Math.min(before + add, effect.max);
         stacks.set(effect.key, count);
-        events.push(equipmentEvent(effect, count));
+        const event = equipmentEvent(effect, count);
+        if (count === effect.max && effect.fullStackSeconds !== undefined) event.seconds = effect.fullStackSeconds;
+        events.push(event);
       }
     }
     if (effect.window) windows.add(effect.key);
     if (effect.resonance !== undefined) fixed(effect.resonance, effect.source, events);
     if (effect.healRatio !== undefined) heal(effect.healRatio, effect.source, events);
-    if (effect.interval !== undefined) {
+    if (interval !== undefined) {
       cooldownGroups.add(effect.key);
-      events.push({ type: 'cooldown', group: effect.key, active: true, seconds: effect.interval });
+      events.push({ type: 'cooldown', group: effect.key, active: true, seconds: interval });
     }
     return true;
   }
@@ -284,7 +294,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
       for (const effect of effects) {
         const matched =
           effect.trigger?.includes(input) === true || (effect.onCounter === true && context.counter === true);
-        if (matched) trigger(effect, events);
+        if (matched) trigger(effect, events, effect.castStacks);
       }
     });
   }
@@ -422,13 +432,13 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     let removed = false;
     for (const effect of effects)
       if (effect.key === name || effect.source === name) {
+        if (effect.fullStackSeconds !== undefined && stacks.get(effect.key) !== effect.max) continue;
         if (stacks.delete(effect.key)) removed = true;
         if (windows.delete(effect.key)) removed = true;
       }
     for (const hitStack of hitStacks)
       if ((hitStack.source === name || hitStack.key === name) && stacks.delete(hitStack.source)) removed = true;
-    if (stacks.delete(name)) removed = true;
-    if (windows.delete(name)) removed = true;
+    if (name === echo?.source && stacks.delete(name)) removed = true;
     return removed;
   }
   const knowsCooldownGroup = (group: string) =>

@@ -144,6 +144,7 @@ function prepareHit(
   let critDamage = setup.critDamage;
 
   let amplification = setup.amplification;
+  let defenseIgnore = setup.defenseIgnore;
   for (const modifier of event.modifiers) {
     switch (modifier.stat) {
       case 'attackPercent':
@@ -156,6 +157,12 @@ function prepareHit(
         break;
       case 'electroAmplification':
         if (element === 'electro') amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'fusionAmplification':
+        if (element === 'fusion') amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'defenseIgnore':
+        defenseIgnore = (defenseIgnore ?? 0) + modifier.value;
         break;
       case 'electroBonus':
         if (element === 'electro') bonus += modifier.value;
@@ -223,7 +230,7 @@ function prepareHit(
     critDamage,
     amplification,
     defenseReduction: setup.defenseReduction,
-    defenseIgnore: setup.defenseIgnore,
+    defenseIgnore,
     independentMultipliers: setup.independentMultipliers,
     enemyLevel: setup.enemy.level,
     resistance,

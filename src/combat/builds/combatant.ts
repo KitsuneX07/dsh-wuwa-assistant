@@ -2,6 +2,7 @@ import type { Character } from '../../shared/protocol.ts';
 import { leadEcho, leadEffect } from '../../shared/effects/index.ts';
 import { 赫卡忒 } from '../echoes/赫卡忒/index.ts';
 import { 燎照之骑 } from '../echoes/燎照之骑/index.ts';
+import { 梦魇燎照之骑 } from '../echoes/梦魇·燎照之骑/index.ts';
 import { 无常凶鹭 } from '../echoes/无常凶鹭/index.ts';
 import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
 import { 梦魇无冠者 } from '../echoes/梦魇·无冠者/index.ts';
@@ -16,6 +17,7 @@ import { 苍鳞千嶂 } from '../weapons/长刃/苍鳞千嶂/index.ts';
 import { 啸谷长风 } from '../sonatas/啸谷长风/index.ts';
 import { 梦魇飞廉之猩 } from '../echoes/梦魇·飞廉之猩/index.ts';
 import { 千古洑流 } from '../weapons/迅刀/千古洑流/index.ts';
+import { 赫奕流明 } from '../weapons/迅刀/赫奕流明/index.ts';
 import { 源能机锋 } from '../weapons/长刃/源能机锋/index.ts';
 import { 浩境粼光 } from '../weapons/长刃/浩境粼光/index.ts';
 import { 镭射切变 } from '../weapons/迅刀/镭射切变/index.ts';
@@ -32,6 +34,7 @@ import { preparePanel } from './panel.ts';
 
 const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>> = {
   21020015: 千古洑流,
+  21020016: 赫奕流明,
   21010016: 苍鳞千嶂,
   21050016: 掣傀之手,
   21010045: 源能机锋,
@@ -49,6 +52,7 @@ const passivesByCharacter: Record<number, string[]> = {
   1103: ['泛音区间', '激策回馈'],
   1203: ['生气的黑咩', '咩咩加油歌'],
   1204: ['密接和应', '节奏自由'],
+  1205: ['潜谋', '散势'],
   1302: ['浸渍痛楚', '目标专注'],
   1404: ['垂天平澜', '蕴风集流'],
   1405: ['形释无极', '覆映吾身'],
@@ -85,6 +89,7 @@ export function prepareCombatant(
   const first = leadEcho(c.echoes.items);
   const hecate = first && (first.id === 6000085 || first.id === 60000855);
   const rider = first && (first.id === 390080007 || first.name === '燎照之骑');
+  const nightmareRider = first && (first.id === 6000091 || first.id === 60000915 || first.name === '梦魇·燎照之骑');
   const heron = first && (first.id === 6000052 || first.id === 60000525 || first.name === '无常凶鹭');
   const fallacy = first && (first.id === 6000060 || first.id === 60000605 || first.name === '无归的谬误');
   const weaponRank = c.weapon?.resonanceLevel;
@@ -116,7 +121,9 @@ export function prepareCombatant(
                   ? 无归的谬误(enemy.echoSkillLevel ?? 5)
                   : c.element.id === 6 && lead?.id === 6000090
                     ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-                    : undefined,
+                    : c.element.id === 2 && nightmareRider
+                      ? 梦魇燎照之骑(enemy.echoSkillLevel ?? 5)
+                      : undefined,
   };
   const covered = new Set([
     equipment.weapon && 'weapon_conditional',

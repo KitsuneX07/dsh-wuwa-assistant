@@ -1,4 +1,5 @@
 import { taoqiTemplate } from '../characters/1_0/桃祈/template.ts';
+import { changliTemplate } from '../characters/1_1/长离/template.ts';
 import { baizhiTemplate } from '../characters/1_0/白芷/template.ts';
 import { jianxinTemplate } from '../characters/1_0/鉴心/template.ts';
 import { encoreTemplate } from '../characters/1_0/安可/template.ts';
@@ -47,6 +48,7 @@ function defaultSlots(t: BuildTemplate, { damageBonus, leadMain }: DefaultSlots)
 }
 
 const templates = new Map<number, BuildTemplate>([
+  [changliTemplate.id, changliTemplate],
   [taoqiTemplate.id, taoqiTemplate],
   [baizhiTemplate.id, baizhiTemplate],
   [encoreTemplate.id, encoreTemplate],
@@ -117,6 +119,7 @@ export function battleTarget(id: number, options: Partial<Target> = {}): Target 
     return target;
   switch (id) {
     case 1203:
+    case 1205:
       return { ...target, fusionResistance: 0.1 };
     case 1204:
       return { ...target, fusionResistance: 0.1, havocResistance: 0.1 };

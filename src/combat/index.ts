@@ -1,4 +1,6 @@
 import { taoqi } from './characters/1_0/桃祈/index.ts';
+import { changli } from './characters/1_1/长离/index.ts';
+import { rates as changliRates } from './characters/1_1/长离/data.ts';
 import { rates as taoqiRates } from './characters/1_0/桃祈/data.ts';
 import { baizhi } from './characters/1_0/白芷/index.ts';
 import { rates as baizhiRates } from './characters/1_0/白芷/data.ts';
@@ -43,6 +45,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: changli, rates: changliRates, element: 'fusion' },
   { model: taoqi, rates: taoqiRates, element: 'havoc' },
   { model: baizhi, rates: baizhiRates, element: 'glacio' },
   { model: encore, rates: encoreRates, element: 'fusion' },

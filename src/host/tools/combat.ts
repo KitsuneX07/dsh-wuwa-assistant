@@ -111,11 +111,12 @@ export function combatTool(text: Text, credentials?: Credentials) {
       z.literal(1302),
       z.literal(1204),
       z.literal(1203),
+      z.literal(1205),
     ]),
     compareEcho: z
       .strictObject({
         slot: z.int().min(1).max(5),
-        mainStat: z.enum(['攻击', '湮灭伤害加成']).optional(),
+        mainStat: z.enum(['攻击', '热熔伤害加成', '湮灭伤害加成']).optional(),
         sonataId: z.int().positive().optional(),
       })
       .optional()
@@ -151,6 +152,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '目标专注',
           '生气的黑咩',
           '咩咩加油歌',
+          '潜谋',
+          '散势',
         ]),
       )
       .max(2)
@@ -171,6 +174,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
         疾霆昭彰次数: z.int().min(0).max(4).optional(),
         怒气值: z.number().min(0).max(100).optional(),
         失序值: z.number().min(0).max(100).optional(),
+        离火: z.int().min(0).max(4).optional(),
+        赫羽三相次数: z.int().min(0).max(2).optional(),
         刚柔化势: z.int().min(0).max(3).optional(),
         磐岩护壁: z.int().min(0).max(3).optional(),
         暗流: z.number().min(0).max(100).optional(),
@@ -199,6 +204,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '浮翼狂想',
           '怒气额外回复',
           '密接和应',
+          '心眼',
+          '焰羽',
+          '空中',
         ]),
       )
       .max(4)
@@ -220,6 +228,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '审判之雷',
           '脉冲协臂',
           '漪澜浮录',
+          '灼羽',
           '纹秋',
           '容赦的沉思录',
           '风流的寓言诗',
@@ -283,6 +292,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const taoqi = options.character === 1601;
       const baizhi = options.character === 1103;
       const encore = options.character === 1203;
+      const changli = options.character === 1205;
       const mortefi = options.character === 1204;
       const yinlin = options.character === 1302;
       const jianxin = options.character === 1405;
@@ -299,16 +309,22 @@ export function combatTool(text: Text, credentials?: Credentials) {
       let updatedAt: number | undefined;
       let issue: string | undefined;
       const conditions = battleTarget(options.character, saved ?? enemy);
-      if (compareEcho && (options.character !== 1604 || (!compareEcho.mainStat && !compareEcho.sonataId)))
+      if (
+        compareEcho &&
+        ((!changli && options.character !== 1604) ||
+          (!compareEcho.mainStat && !compareEcho.sonataId) ||
+          compareEcho.mainStat === (changli ? '湮灭伤害加成' : '热熔伤害加成'))
+      )
         throw new Error(text.invalid);
       if ((saved || template) && !validResistances(options.character, conditions)) throw new Error(text.invalid);
       if (saved) {
         const { snapshot } = await selectedRoster(credentials, text, exec?.signal ?? new AbortController().signal);
         const row = snapshot?.rows.find(row => row.id === options.character);
+        const fusion = encore || mortefi || changli;
         if (
           row?.character?.id !== options.character ||
           row.character.element.id !==
-            (encore || mortefi ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi ? 1 : verina ? 5 : 6)
+            (fusion ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi ? 1 : verina ? 5 : 6)
         )
           throw new Error(
             taoqi
@@ -329,7 +345,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
                             ? text.sanhuaMissing
                             : verina
                               ? text.verinaMissing
-                              : text.combatMissing,
+                              : changli
+                                ? text.changliMissing
+                                : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -373,6 +391,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
       if (encore) notices.push(text.encoreScope);
+      if (changli) notices.push(text.changliScope);
       if (baizhi) notices.push(text.baizhiScope);
       if (taoqi) notices.push(text.taoqiScope);
       if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
@@ -389,6 +408,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
           source.type === 'targetState' ||
           source.type === 'tuneBreak' ||
           source.type === 'stateExpired' ||
+          (source.type === 'cooldownReady' && events.some(event => event.type === 'resource')) ||
           source.type === 'sprint' ||
           source.type === 'damageTaken' ||
           source.type === 'defeat' ||
@@ -417,7 +437,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
                             ? '透视'
                             : verina
                               ? '光合能量'
-                              : '暗流'),
+                              : changli
+                                ? '离火'
+                                : '暗流'),
         );
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         // 逐条资源台账：来源、原始量、效率、标称消耗与溢出都可追溯，便于按相邻两次解放的区间取数。
@@ -444,6 +466,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
             ...(cast ?? { type: source.type }),
             ...(!cast && shield && { action: shield.source }),
             ...(!cast && 'state' in source && { action: source.state }),
+            ...(!cast && source.type === 'cooldownReady' && { action: source.group }),
             ...(source.type === 'targetState' && { active: source.active }),
             ...(change ? { change } : {}),
             ...(hits.length

@@ -122,6 +122,7 @@ export interface ActionBase {
   handover?: boolean;
   swap?: 'in' | 'out';
   cooldown?: string;
+  cooldownSeconds?: number;
   staminaCost?: number;
   staminaPerExtraHit?: number;
   cost?: { resource: string; amount: number };
@@ -167,6 +168,8 @@ export interface Modifier {
     | 'fusionBonus'
     | 'glacioBonus'
     | 'electroAmplification'
+    | 'fusionAmplification'
+    | 'defenseIgnore'
     | 'energyRegen'
     | 'amplification'
     | 'aeroBonus'
@@ -225,6 +228,8 @@ export interface CharacterModel {
     damageId?: (sequence: number) => number;
   };
   cooldownGroups?: readonly string[];
+  /** Charge gauges start full and recover one use at a time through cooldownReady. */
+  recharges?: Record<string, { group: string; seconds: number }>;
   clearStatesOnEcho?: readonly string[];
   clearStatesOnDodgeSuccess?: readonly string[];
   onDamageTaken?(state: State): Support | undefined;
