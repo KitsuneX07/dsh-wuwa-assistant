@@ -199,7 +199,11 @@ export function startTeam(
         follow.push(...unit.battle.reactToActiveAttack(trigger, critical));
       if (trigger.type === 'hit') {
         const effect = coordinated.get(id);
-        if (trigger.damageType === 'heavy' && effect?.owner === owner) {
+        if (
+          trigger.damageType === (unit.model.coordinatedOutro?.damageType ?? 'heavy') &&
+          effect?.owner === owner &&
+          id === active
+        ) {
           const extra = unit.battle.coordinatedHit();
           if (extra.length && --effect.remaining === 0) coordinated.delete(id);
           follow.push(...extra);

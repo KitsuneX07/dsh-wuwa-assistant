@@ -228,6 +228,7 @@ export interface CharacterModel {
   deathProtection?: { source: string; ratio: number; seconds: number; cooldown: number };
   lowHpHealing?: { sequence: number; threshold: number; bonus: number };
   coordinatedOutro?: {
+    damageType?: 'heavy' | 'basic';
     source: string;
     seconds: number;
     cooldown: number;
@@ -355,7 +356,7 @@ type EventDetails =
       attackMultiplier: number;
       modifiers: Modifier[];
     }
-  | { type: 'equipment'; source: string; stacks: number; seconds?: number; key?: string }
+  | { type: 'equipment'; source: string; stacks: number; seconds?: number; extensionSeconds?: number; key?: string }
   | {
       type: 'outroHit';
       damageId?: number;
@@ -368,7 +369,14 @@ type EventDetails =
       modifiers: Modifier[];
       snapshot?: string;
     }
-  | { type: 'coordinatedOutro'; source: string; seconds: number; cooldown: number; count: number; damageType: 'heavy' }
+  | {
+      type: 'coordinatedOutro';
+      source: string;
+      seconds: number;
+      cooldown: number;
+      count: number;
+      damageType: 'heavy' | 'basic';
+    }
   | { type: 'swap'; active: boolean }
   | { type: 'debuff'; seconds?: number; source: string; target: string; refresh: boolean }
   | { type: 'heal'; source: string; missingHpRatio: number; amount?: number }

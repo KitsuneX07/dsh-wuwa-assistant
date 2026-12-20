@@ -840,8 +840,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
     applySupport(model.onCast?.(action, state), action.id, events, 'cast');
     if (action.handover && model.coordinatedOutro) {
-      const { source, seconds, cooldown, count } = model.coordinatedOutro;
-      events.push({ type: 'coordinatedOutro', source, seconds, cooldown, count, damageType: 'heavy' });
+      const { source, seconds, cooldown, count, damageType = 'heavy' } = model.coordinatedOutro;
+      events.push({ type: 'coordinatedOutro', source, seconds, cooldown, count, damageType });
     }
     if (action.input === 'resonanceSkill' && !action.continuation && !action.preparation) {
       const start = events.length;

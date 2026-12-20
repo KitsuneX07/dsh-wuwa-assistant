@@ -23,6 +23,10 @@ export interface EffectSpec {
   /** State key for effect expiry when one item declares several independent effects. */
   key?: string;
   trigger?: readonly Trigger[];
+  /** Extend the existing duration without refreshing or starting an absent buff. */
+  extend?: { trigger: Trigger; seconds: number; max: number };
+  /** Each stack has a stable expiry key. At cap, refresh the oldest stack. */
+  independentStacks?: boolean;
   hitTypes?: readonly NonNullable<Action['damageType']>[];
   onDamage?: boolean;
   targetState?: string;
@@ -230,6 +234,8 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   }
   const stacks = new Map<string, number>();
   const windows = new Set<string>();
+  const extensions = new Map<string, number>();
+  const stackKeys = new Map<string, string[]>();
   const cooldownGroups = new Set<string>();
   const stateful = (effect: NormalizedEffect) => effect.stats.length > 0 || effect.atMax.length > 0;
   let hpSnapshot: number | undefined | null = null;
@@ -285,6 +291,18 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         stacks.set(effect.key, count);
         const event = equipmentEvent(effect, count);
         if (count === effect.max && effect.fullStackSeconds !== undefined) event.seconds = effect.fullStackSeconds;
+        if (effect.extend) extensions.set(effect.key, 0);
+        if (effect.independentStacks) {
+          const keys = stackKeys.get(effect.key) ?? [];
+          const key =
+            keys.length >= effect.max
+              ? keys.shift()
+              : Array.from({ length: effect.max }, (_, i) => `${effect.key}:${i + 1}`).find(key => !keys.includes(key));
+          if (key === undefined) throw new RangeError('invalid_stack_count');
+          keys.push(key);
+          stackKeys.set(effect.key, keys);
+          event.key = key;
+        }
         events.push(event);
       }
     }
@@ -303,6 +321,22 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         const matched =
           effect.trigger?.includes(input) === true || (effect.onCounter === true && context.counter === true);
         if (matched) trigger(effect, events, effect.castStacks);
+        const extension = effect.extend;
+        const count = extensions.get(effect.key);
+        const activeStacks = stacks.get(effect.key);
+        if (
+          extension?.trigger === input &&
+          activeStacks !== undefined &&
+          count !== undefined &&
+          count < extension.max
+        ) {
+          extensions.set(effect.key, count + 1);
+          events.push({
+            ...equipmentEvent(effect, activeStacks),
+            seconds: (effect.seconds ?? 0) + (count + 1) * extension.seconds,
+            extensionSeconds: extension.seconds,
+          });
+        }
       }
     });
   }
@@ -438,12 +472,26 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   }
   function expire(name: string) {
     let removed = false;
-    for (const effect of effects)
+    for (const effect of effects) {
+      const keys = stackKeys.get(effect.key);
+      if (keys?.includes(name)) {
+        keys.splice(keys.indexOf(name), 1);
+        if (keys.length) stacks.set(effect.key, keys.length);
+        else {
+          stacks.delete(effect.key);
+          stackKeys.delete(effect.key);
+        }
+        removed = true;
+        continue;
+      }
       if (effect.key === name || effect.source === name) {
         if (effect.fullStackSeconds !== undefined && stacks.get(effect.key) !== effect.max) continue;
         if (stacks.delete(effect.key)) removed = true;
         if (windows.delete(effect.key)) removed = true;
+        extensions.delete(effect.key);
+        stackKeys.delete(effect.key);
       }
+    }
     for (const hitStack of hitStacks)
       if ((hitStack.source === name || hitStack.key === name) && stacks.delete(hitStack.source)) removed = true;
     if (name === echo?.source && stacks.delete(name)) removed = true;
@@ -485,6 +533,9 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     observe: () => ({
       ...(echo ? { charges } : {}),
       stacks: Object.fromEntries(stacks),
+      ...(stackKeys.size
+        ? { stackKeys: Object.fromEntries([...stackKeys].map(([key, keys]) => [key, [...keys]])) }
+        : {}),
       ...(windows.size ? { windows: [...windows] } : {}),
       ...(cooldownGroups.size ? { cooldowns: [...cooldownGroups] } : {}),
     }),

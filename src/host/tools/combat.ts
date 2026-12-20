@@ -109,6 +109,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       z.literal(1404),
       z.literal(1405),
       z.literal(1302),
+      z.literal(1305),
       z.literal(1304),
       z.literal(1204),
       z.literal(1203),
@@ -117,7 +118,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
     compareEcho: z
       .strictObject({
         slot: z.int().min(1).max(5),
-        mainStat: z.enum(['攻击', '热熔伤害加成', '湮灭伤害加成', '衍射伤害加成']).optional(),
+        mainStat: z.enum(['攻击', '热熔伤害加成', '湮灭伤害加成', '衍射伤害加成', '导电伤害加成']).optional(),
         sonataId: z.int().positive().optional(),
       })
       .optional()
@@ -295,6 +296,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const encore = options.character === 1203;
       const changli = options.character === 1205;
       const mortefi = options.character === 1204;
+      const xiangliyao = options.character === 1305;
       const yinlin = options.character === 1302;
       const jinhsi = options.character === 1304;
       const jianxin = options.character === 1405;
@@ -314,9 +316,15 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const conditions = battleTarget(options.character, saved ?? enemy);
       if (compareEcho) {
         const { mainStat, sonataId } = compareEcho;
-        const element = changli ? '热熔伤害加成' : jinhsi ? '衍射伤害加成' : '湮灭伤害加成';
+        const element = xiangliyao
+          ? '导电伤害加成'
+          : changli
+            ? '热熔伤害加成'
+            : jinhsi
+              ? '衍射伤害加成'
+              : '湮灭伤害加成';
         if (
-          (!changli && !jinhsi && options.character !== 1604) ||
+          (!xiangliyao && !changli && !jinhsi && options.character !== 1604) ||
           (!mainStat && !sonataId) ||
           (mainStat && mainStat !== '攻击' && mainStat !== element)
         )
@@ -330,7 +338,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         if (
           row?.character?.id !== options.character ||
           row.character.element.id !==
-            (fusion ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi ? 1 : spectro ? 5 : 6)
+            (fusion ? 2 : yinlin || xiangliyao ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi ? 1 : spectro ? 5 : 6)
         )
           throw new Error(
             taoqi
@@ -343,19 +351,21 @@ export function combatTool(text: Text, credentials?: Credentials) {
                     ? text.mortefiMissing
                     : yinlin
                       ? text.yinlinMissing
-                      : jiyan
-                        ? text.jiyanMissing
-                        : jianxin
-                          ? text.jianxinMissing
-                          : sanhua
-                            ? text.sanhuaMissing
-                            : verina
-                              ? text.verinaMissing
-                              : changli
-                                ? text.changliMissing
-                                : jinhsi
-                                  ? text.jinhsiMissing
-                                  : text.combatMissing,
+                      : xiangliyao
+                        ? text.xiangliyaoMissing
+                        : jiyan
+                          ? text.jiyanMissing
+                          : jianxin
+                            ? text.jianxinMissing
+                            : sanhua
+                              ? text.sanhuaMissing
+                              : verina
+                                ? text.verinaMissing
+                                : changli
+                                  ? text.changliMissing
+                                  : jinhsi
+                                    ? text.jinhsiMissing
+                                    : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -400,6 +410,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (verina) notices.push(text.verinaScope);
       if (encore) notices.push(text.encoreScope);
       if (changli) notices.push(text.changliScope);
+      if (xiangliyao) notices.push(text.xiangliyaoScope);
       if (baizhi) notices.push(text.baizhiScope);
       if (taoqi) notices.push(text.taoqiScope);
       if (jinhsi) notices.push(text.jinhsiScope);
@@ -427,30 +438,31 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const changes = events.filter(event => event.type === 'resource');
         const change = changes.find(
           event =>
+            (xiangliyao && ['演算效能', '超算效能', '幻方'].includes(event.resource)) ||
             event.resource ===
-            (taoqi
-              ? '刚柔化势'
-              : baizhi
-                ? '念意'
-                : encore
-                  ? '失序值'
-                  : mortefi
-                    ? '怒气值'
-                    : yinlin
-                      ? '审判值'
-                      : jianxin
-                        ? '气'
-                        : jiyan
-                          ? '破阵值'
-                          : sanhua
-                            ? '透视'
-                            : verina
-                              ? '光合能量'
-                              : changli
-                                ? '离火'
-                                : jinhsi
-                                  ? '韶光'
-                                  : '暗流'),
+              (taoqi
+                ? '刚柔化势'
+                : baizhi
+                  ? '念意'
+                  : encore
+                    ? '失序值'
+                    : mortefi
+                      ? '怒气值'
+                      : yinlin
+                        ? '审判值'
+                        : jianxin
+                          ? '气'
+                          : jiyan
+                            ? '破阵值'
+                            : sanhua
+                              ? '透视'
+                              : verina
+                                ? '光合能量'
+                                : changli
+                                  ? '离火'
+                                  : jinhsi
+                                    ? '韶光'
+                                    : '暗流'),
         );
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         // 逐条资源台账：来源、原始量、效率、标称消耗与溢出都可追溯，便于按相邻两次解放的区间取数。
