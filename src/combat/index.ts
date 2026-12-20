@@ -1,3 +1,15 @@
+import { lupa } from './characters/2_4/露帕/index.ts';
+import { rates as lupaRates } from './characters/2_4/露帕/data.ts';
+import { cartethyia } from './characters/2_4/卡提希娅/index.ts';
+import { rates as cartethyiaRates } from './characters/2_4/卡提希娅/data.ts';
+import { ciaccona } from './characters/2_3/夏空/index.ts';
+import { rates as ciacconaRates } from './characters/2_3/夏空/data.ts';
+import { zani } from './characters/2_3/赞妮/index.ts';
+import { rates as zaniRates } from './characters/2_3/赞妮/data.ts';
+import { aeroRover, maleAeroRover } from './characters/2_2/漂泊者-气动/index.ts';
+import { rates as aeroRoverRates } from './characters/2_2/漂泊者-气动/data.ts';
+import { cantarella } from './characters/2_2/坎特蕾拉/index.ts';
+import { rates as cantarellaRates } from './characters/2_2/坎特蕾拉/data.ts';
 import { brant } from './characters/2_1/布兰特/index.ts';
 import { rates as brantRates } from './characters/2_1/布兰特/data.ts';
 import { phoebe } from './characters/2_1/菲比/index.ts';
@@ -66,6 +78,13 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: lupa, rates: lupaRates, element: 'fusion' },
+  { model: cartethyia, rates: cartethyiaRates, element: 'aero' },
+  { model: ciaccona, rates: ciacconaRates, element: 'aero' },
+  { model: zani, rates: zaniRates, element: 'spectro' },
+  { model: aeroRover, rates: aeroRoverRates, element: 'aero' },
+  { model: maleAeroRover, rates: aeroRoverRates, element: 'aero' },
+  { model: cantarella, rates: cantarellaRates, element: 'havoc' },
   { model: brant, rates: brantRates, element: 'fusion' },
   { model: phoebe, rates: phoebeRates, element: 'spectro' },
   { model: spectroRover, rates: spectroRoverRates, element: 'spectro' },

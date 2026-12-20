@@ -1,3 +1,9 @@
+import { lupaTemplate } from '../characters/2_4/露帕/template.ts';
+import { cartethyiaTemplate } from '../characters/2_4/卡提希娅/template.ts';
+import { ciacconaTemplate } from '../characters/2_3/夏空/template.ts';
+import { zaniTemplate } from '../characters/2_3/赞妮/template.ts';
+import { aeroRoverTemplate, maleAeroRoverTemplate } from '../characters/2_2/漂泊者-气动/template.ts';
+import { cantarellaTemplate } from '../characters/2_2/坎特蕾拉/template.ts';
 import { brantTemplate } from '../characters/2_1/布兰特/template.ts';
 import { phoebeTemplate } from '../characters/2_1/菲比/template.ts';
 import { spectroTemplate, maleSpectroTemplate } from '../characters/2_1/漂泊者-衍射/template.ts';
@@ -58,6 +64,13 @@ function defaultSlots(t: BuildTemplate, { damageBonus, leadMain }: DefaultSlots)
 }
 
 const templates = new Map<number, BuildTemplate>([
+  [lupaTemplate.id, lupaTemplate],
+  [cartethyiaTemplate.id, cartethyiaTemplate],
+  [ciacconaTemplate.id, ciacconaTemplate],
+  [zaniTemplate.id, zaniTemplate],
+  [aeroRoverTemplate.id, aeroRoverTemplate],
+  [maleAeroRoverTemplate.id, maleAeroRoverTemplate],
+  [cantarellaTemplate.id, cantarellaTemplate],
   [brantTemplate.id, brantTemplate],
   [phoebeTemplate.id, phoebeTemplate],
   [spectroTemplate.id, spectroTemplate],
@@ -141,6 +154,7 @@ export function battleTarget(id: number, options: Partial<Target> = {}): Target 
   switch (id) {
     case 1203:
     case 1205:
+    case 1207:
     case 1206:
       return { ...target, fusionResistance: 0.1 };
     case 1204:
@@ -150,6 +164,10 @@ export function battleTarget(id: number, options: Partial<Target> = {}): Target 
       return { ...target, electroResistance: 0.1 };
     case 1405:
       return { ...target, aeroResistance: 0.1, havocResistance: 0.1 };
+    case 1406:
+    case 1408:
+    case 1409:
+    case 1407:
     case 1404:
       return { ...target, aeroResistance: 0.1 };
     case 1107:
@@ -162,11 +180,13 @@ export function battleTarget(id: number, options: Partial<Target> = {}): Target 
     case 1304:
     case 1501:
     case 1502:
+    case 1507:
     case 1506:
     case 1505:
     case 1503:
       return { ...target, spectroResistance: 0.1 };
     case 1606:
+    case 1607:
     case 1603:
     case 1601:
     case 1604:
