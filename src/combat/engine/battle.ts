@@ -1,8 +1,12 @@
 import { startSupport, type Buff, type FollowUp, type Healing, type Support } from './support.ts';
-import { startEquipment } from './equipment.ts';
+import { startEquipment, type EchoHit } from './equipment.ts';
+import { createTarget } from './target.ts';
 import { createEstimates } from './estimates.ts';
 import {
+  FRAZZLE,
+  isSkillAction,
   isTargetCondition,
+  targetConditionMet,
   type CastCommand,
   type Assumption,
   type Command,
@@ -59,6 +63,7 @@ function resolveTiming(action: Action, command: CastCommand): HitTiming | null |
 }
 
 export interface TeamHooks {
+  enemy?: ReturnType<typeof createTarget>;
   activeDamage?: () => void;
   partyDamage?: (damage: PartyDamage) => void;
   advancePartyDamage?: (elapsedMs: number) => void;
@@ -87,10 +92,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   if (hp && (!Number.isFinite(hp.current) || !Number.isFinite(hp.max) || hp.current <= 0 || hp.current > hp.max))
     throw new RangeError('invalid_hp');
   const initial = structuredClone(options);
+  if (initial.level !== undefined && (!Number.isSafeInteger(initial.level) || initial.level < 1))
+    throw new RangeError('invalid_level');
+  if (initial.critRate !== undefined && !Number.isFinite(initial.critRate)) throw new RangeError('invalid_crit');
   if (initial.energyRegen !== undefined && (!Number.isFinite(initial.energyRegen) || initial.energyRegen <= 0))
     throw new RangeError('invalid_efficiency');
   const gear = startEquipment(initial.equipment ?? {}, {
     isActive: () => state.active,
+    energyRegen: () => state.energyRegen,
     hpRatio: () => (hp ? hp.current / hp.max : undefined),
     hasHp: () => hp !== undefined,
     fixed: (amount, source, events) => fixed(amount, events, `fixed:${source}`),
@@ -138,6 +147,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   if (stamina !== undefined && (!Number.isFinite(stamina) || stamina < 0)) throw new RangeError('invalid_stamina');
   const sequence = options.sequence ?? 0;
   if (!Number.isInteger(sequence) || sequence < 0 || sequence > 6) throw new RangeError('invalid_sequence');
+  const coordinatedOutro = sequence >= (model.coordinatedOutro?.sequenceMin ?? 0) ? model.coordinatedOutro : undefined;
   const limits = Object.fromEntries(
     Object.entries(model.resources).map(([name, max]) => [name, model.resourceMax?.(name, sequence) ?? max]),
   );
@@ -159,6 +169,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   const passives = new Set(options.passives);
   for (const name of passives) if (!model.passives.includes(name)) throw new RangeError('unknown_passive');
   const cooldowns = new Set<string>();
+  // No clock: reductions can prove a cooldown has ended, but cannot infer elapsed time.
+  const cooldownUpperMs = new Map<string, number>();
+  // Only these two kinds of interval can also advance with explicit hit spacing.
+  const coordinatedRemaining = new Map<string, number>();
+  const partyRemaining = new Map<string, number>();
+  const durations = [cooldownUpperMs, coordinatedRemaining, partyRemaining];
   const recharges = Object.entries(model.recharges ?? {});
   for (const group of options.cooldowns ?? []) {
     const equipmentCooldown = gear.knowsCooldownGroup(group);
@@ -173,8 +189,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (equipmentCooldown) gear.startCooldown(group);
     else cooldowns.add(group);
   }
-  for (const [name, { group }] of recharges) {
+  for (const [name, { group, amount = 1 }] of recharges) {
     const { value, max } = resources[name];
+    if (!Number.isSafeInteger(amount) || amount <= 0) throw new RangeError('invalid_charge');
     if (!Number.isInteger(value) || (value === max && cooldowns.has(group))) throw new RangeError('invalid_charge');
     if (value < max) cooldowns.add(group);
   }
@@ -184,12 +201,26 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   if (!Array.isArray(targetStates) || targetStates.some(name => typeof name !== 'string' || !isTargetCondition(name)))
     throw new RangeError('invalid_target_state');
   const states = new Set(options.states);
-  const debuffs = new Set<string>(targetStates);
+  let tool: CharacterModel['handoverTool'];
+  const enemy = team?.enemy ?? createTarget(target, targetStates);
+  const debuffs = new Set<string>();
   const { targetHpRatio } = options;
   if (targetHpRatio !== undefined && (!Number.isFinite(targetHpRatio) || targetHpRatio < 0 || targetHpRatio > 1))
     throw new RangeError('invalid_target_hp');
   const state = {
     targetHpRatio,
+    get critRate(): number {
+      const modifiers = [
+        ...(model.modifiers?.({}, state) ?? []),
+        ...support.modifiers(),
+        ...gear.modifiers(),
+        ...(team?.supportModifiers?.() ?? []),
+      ];
+      return modifiers.reduce(
+        (rate, modifier) => rate + (modifier.stat === 'critRate' ? modifier.value : 0),
+        initial.critRate ?? 0,
+      );
+    },
     get energyRegen() {
       return (team?.efficiency ?? initial.energyRegen ?? 1) + localEnergyRegen() + (team?.energyBuffs?.() ?? 0);
     },
@@ -197,7 +228,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       return hp ? hp.current / hp.max : undefined;
     },
     active: options.active ?? true,
-    debuffs,
+    get debuffs() {
+      return debuffs.size ? new Set([...enemy.conditions, ...debuffs]) : enemy.conditions;
+    },
+    get frazzleStacks() {
+      return enemy.stacks;
+    },
     resources,
     states,
     passives,
@@ -221,12 +257,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   );
   if (!model.validInitialState(state)) throw new RangeError('invalid_state');
   const echoPeriodic = echo?.skillHitPeriodic;
-  const periodicDamage: readonly PeriodicDamage[] = [
+  const field = echo?.castPeriodic;
+  type ScheduledDamage = PeriodicDamage | NonNullable<typeof field>;
+  const periodicDamage: readonly ScheduledDamage[] = [
+    ...(field ? [field] : []),
     ...(model.periodicDamage ?? []),
     ...(echoPeriodic ? [{ ...echoPeriodic, hit: () => echoPeriodic.hit }] : []),
   ];
   const ticks = new Map<string, number>();
-  const tickCount = (effect: PeriodicDamage) => (typeof effect.count === 'number' ? effect.count : effect.count(state));
+  const tickCount = (effect: ScheduledDamage) =>
+    typeof effect.count === 'number' ? effect.count : effect.count(state);
   const snapshots = new Map<string, DamageSnapshot>();
   interface DamageSnapshot {
     state: string;
@@ -247,7 +287,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (resource !== 'resonance' && value < amount)
         return { type: 'insufficient_resource', resource, current: value, required: amount };
     }
-    if (action.staminaCost && stamina !== undefined && stamina < action.staminaCost) {
+    if (
+      action.staminaCost &&
+      !action.staminaCostAllowExhaustion &&
+      stamina !== undefined &&
+      stamina < action.staminaCost
+    ) {
       return { type: 'insufficient_resource', resource: 'stamina', current: stamina, required: action.staminaCost };
     }
     return null;
@@ -272,6 +317,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       model.actions.map(action => [action.id, check(model.adjustAction?.(action, state) ?? action, inputs)]),
     );
     if (echo) actions[echo.source] = echoBlocked();
+    if (tool) actions[tool.action] = state.active ? null : { type: 'off_field' };
     for (const action of model.actions) {
       if (actions[action.id]) continue;
       const resource = estimatedSelection(model.adjustAction?.(action, state) ?? action);
@@ -292,7 +338,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           })),
       }),
       ...(support.periodic().length && { periodicHealing: support.periodic() }),
-      debuffs: [...debuffs],
+      debuffs: [...state.debuffs],
+      ...(enemy.stacks && { frazzle: enemy.frazzle }),
       passives: [...passives],
       ...(stamina === undefined ? {} : { stamina }),
       active: state.active,
@@ -353,9 +400,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     });
   }
 
+  type SupportTrigger = 'cast' | 'hit' | 'state' | 'damageTaken' | 'dodgeSuccess';
   function gain(
     id: string,
-    trigger: 'cast' | 'hit' | 'state' | 'damageTaken' | 'cooldownReady',
+    trigger: SupportTrigger | 'cooldownReady',
     effect: Gain | undefined,
     events: BattleEvent[],
     condition?: string,
@@ -388,7 +436,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       kind: trigger === 'state' ? 'state' : 'gain',
       ...(origin === undefined ? {} : { origin }),
       source:
-        trigger === 'state' ? `state:${id}` : trigger === 'damageTaken' ? 'gain:damageTaken' : `gain:${id}:${trigger}`,
+        trigger === 'state'
+          ? `state:${id}`
+          : trigger === 'damageTaken' || trigger === 'dodgeSuccess'
+            ? `gain:${trigger}`
+            : `gain:${id}:${trigger}`,
       overflow: Math.max(0, before.value + amount - before.max),
       before: { ...before },
       after: { ...after },
@@ -430,22 +482,54 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       confidence: estimated || (before.confidence === 'estimated' && paid < amount) ? 'estimated' : 'confirmed',
     });
     const recharge = model.recharges?.[resource];
-    if (recharge && paid > 0 && !cooldowns.has(recharge.group)) startRecharge(recharge, events);
+    if (recharge && paid > 0 && !cooldowns.has(recharge.group)) startCooldown(recharge.group, recharge.seconds, events);
   }
 
-  function startRecharge({ group, seconds }: { group: string; seconds: number }, events: BattleEvent[]) {
+  function startCooldown(
+    group: string,
+    seconds: number | undefined,
+    events: BattleEvent[],
+    source?: string,
+    timer = cooldownUpperMs,
+  ) {
     cooldowns.add(group);
-    events.push({ type: 'cooldown', group, seconds, active: true });
+    for (const current of durations) current.delete(group);
+    if (seconds !== undefined) timer.set(group, Math.round(seconds * 1000));
+    events.push({
+      type: 'cooldown',
+      group,
+      active: true,
+      ...(seconds !== undefined && { seconds }),
+      ...(source && { source }),
+    });
+  }
+
+  function finishCooldown(group: string, events: BattleEvent[], source?: string) {
+    cooldowns.delete(group);
+    for (const current of durations) current.delete(group);
+    events.push({ type: 'cooldown', group, active: false, ...(source && { source }) });
+    const recharge = recharges.find(([, spec]) => spec.group === group);
+    if (recharge) {
+      const [resource, spec] = recharge;
+      gain(group, 'cooldownReady', { resource, amount: spec.amount ?? 1 }, events);
+      if (resources[resource].value < resources[resource].max) startCooldown(group, spec.seconds, events);
+    }
   }
 
   function applySupport(
     effect: Support | undefined,
     source: string,
     events: BattleEvent[],
-    trigger: 'cast' | 'hit' | 'state' | 'damageTaken' = 'hit',
+    trigger: SupportTrigger = 'hit',
     origin?: number,
   ) {
     if (!effect) return;
+    if (effect.frazzle) {
+      enemy.addFrazzle(model.id, initial.level, source, effect.frazzle, events);
+      gear.cast('applyFrazzle', events);
+    }
+    for (const name of effect.removeTargetModifiers ?? []) enemy.removeModifiers(name, events);
+    if (effect.targetModifiers) enemy.applyModifiers(effect.targetModifiers, events);
     for (const reduction of effect.damageReduction ?? []) events.push({ type: 'damageReduction', ...reduction });
     for (const cost of effect.costs ?? []) spend(cost.resource, cost.amount, source, events);
     for (const credit of effect.gains ?? []) gain(source, trigger, credit, events, undefined, origin);
@@ -459,9 +543,12 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       states.add(name);
       events.push({ type: 'state', state: name, active: true, seconds });
     }
-    for (const { group, seconds } of effect.cooldowns ?? []) {
-      cooldowns.add(group);
-      events.push({ type: 'cooldown', group, active: true, seconds });
+    for (const { group, seconds } of effect.cooldowns ?? []) startCooldown(group, seconds, events);
+    for (const { group, seconds } of effect.cooldownReductions ?? []) {
+      if (!cooldowns.has(group) || !(seconds > 0)) continue;
+      events.push({ type: 'cooldownReduction', group, seconds, source });
+      const timer = durations.find(current => current.has(group));
+      if (timer) advanceCooldown(timer, group, Math.round(seconds * 1000), events, source);
     }
     if (effect.staminaGain && stamina !== undefined) {
       const before = stamina;
@@ -483,9 +570,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   function stateEndCooldown(name: string, events: BattleEvent[], natural = false) {
     const effect = model.stateEndCooldowns?.[name];
     if (!effect || cooldowns.has(effect.group)) return;
-    cooldowns.add(effect.group);
     const seconds = natural ? (effect.expiry?.seconds ?? effect.seconds) : effect.seconds;
-    events.push({ type: 'cooldown', group: effect.group, seconds, source: name, active: true });
+    startCooldown(effect.group, seconds, events, name);
   }
 
   function localEnergyRegen() {
@@ -531,24 +617,24 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   function recoverHit(damageId: number, events: BattleEvent[]) {
     shareEnergy(model.hitEnergy[damageId], events, `hit:${damageId}`);
   }
-  // Only intervals started by a known reaction can be advanced by hit spacing.
-  // Initial cooldowns have no known remaining duration and require cooldownReady.
-  const coordinatedRemaining = new Map<string, number>();
-  const partyRemaining = new Map<string, number>();
+  function advanceCooldown(
+    timer: Map<string, number>,
+    group: string,
+    elapsedMs: number,
+    events: BattleEvent[],
+    source: string,
+  ) {
+    const remaining = timer.get(group);
+    if (remaining === undefined) return;
+    if (elapsedMs < remaining) timer.set(group, remaining - elapsedMs);
+    else finishCooldown(group, events, source);
+  }
   function startInterval(group: string, seconds: number, events: BattleEvent[], intervals = coordinatedRemaining) {
-    cooldowns.add(group);
-    intervals.set(group, Math.round(seconds * 1000));
-    events.push({ type: 'cooldown', group, active: true, seconds });
+    startCooldown(group, seconds, events, undefined, intervals);
   }
   function advanceIntervals(elapsedMs: number, events: BattleEvent[], intervals = coordinatedRemaining) {
     if (!elapsedMs) return;
-    for (const [group, remaining] of intervals) {
-      if (elapsedMs < remaining) intervals.set(group, remaining - elapsedMs);
-      else {
-        intervals.delete(group);
-        if (cooldowns.delete(group)) events.push({ type: 'cooldown', group, active: false, source: 'hitTiming' });
-      }
-    }
+    for (const group of intervals.keys()) advanceCooldown(intervals, group, elapsedMs, events, 'hitTiming');
   }
   function advancePartyDamage(elapsedMs: number, events: BattleEvent[] = []) {
     advanceIntervals(elapsedMs, events, partyRemaining);
@@ -567,9 +653,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
     return events;
   }
-  function publishDamage(events: BattleEvent[], coordinated: boolean) {
-    if (!element) return;
-    const damage = { origin: model.id, element, coordinated };
+  function publishDamage(events: BattleEvent[], coordinated: boolean, damageElement = element) {
+    if (!damageElement) return;
+    const damage = { origin: model.id, element: damageElement, coordinated };
     receivePartyDamage(damage, events);
     team?.partyDamage?.(damage);
   }
@@ -577,11 +663,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     applySupport(model.onActiveDamage?.(state), 'activeDamage', events, 'hit', origin);
     return events;
   }
-  function afterDamage(type: DamageCategory, events: BattleEvent[], coordinated = false) {
-    gear.hit(type, events, debuffs);
+  function afterDamage(type: DamageCategory, events: BattleEvent[], coordinated = false, damageElement = element) {
+    gear.hit(type, events, state.debuffs, state.frazzleStacks);
     const effect = model.onDamage?.(type, state);
     if (effect) support.apply(effect, events);
-    if (type !== 'echo') publishDamage(events, coordinated);
+    if (type !== 'echo') publishDamage(events, coordinated, damageElement);
     if (state.active && !coordinated) {
       receiveActiveDamage(model.id, events);
       team?.activeDamage?.();
@@ -604,7 +690,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
 
   function outroHit(
     source: string,
-    node: number,
+    origin: { node: number } | { element: Element },
     attackMultiplier: number,
     events: BattleEvent[],
     modifiers: Modifier[],
@@ -616,26 +702,63 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       source: model.id,
       action: source,
       target,
-      node,
-      rateSource: 'description',
+      ...('node' in origin
+        ? { node: origin.node, rateSource: 'description' as const }
+        : { element: origin.element, rateSource: 'equipment' as const }),
       attackMultiplier,
       ...(damageId !== undefined && { damageId }),
       ...(snapshot && { snapshot }),
-      modifiers,
+      modifiers: [...modifiers, ...enemy.currentModifiers()],
     });
-    afterDamage('outro', events);
+    afterDamage('outro', events, false, 'element' in origin ? origin.element : element);
   }
 
-  function tickDamage(effect: PeriodicDamage, events: BattleEvent[]) {
+  function emitEchoHit(events: BattleEvent[], hit?: EchoHit) {
+    if (!echo) throw new RangeError('echo_unavailable');
+    hit ??= echo;
+    events.push({
+      type: 'echoHit',
+      attribute: echo.attribute,
+      element: echo.element,
+      skillLevel: echo.level,
+      source: model.id,
+      target,
+      action: echo.source,
+      damageId: hit.damageId,
+      attackMultiplier:
+        hit.multiplier *
+        (echo.targetMultiplier && targetConditionMet(echo.targetMultiplier.state, state.debuffs)
+          ? echo.targetMultiplier.multiplier
+          : 1),
+      modifiers: [
+        ...(model.modifiers?.({}, state) ?? []),
+        ...support.modifiers(),
+        ...gear.modifiers('echo'),
+        ...enemy.currentModifiers(),
+      ],
+    });
+    shareEnergy(hit.energy, events, `echo:${echo.source}`);
+  }
+
+  function tickDamage(effect: ScheduledDamage, events: BattleEvent[]) {
+    if (!('hit' in effect)) {
+      emitEchoHit(events);
+      afterDamage('echo', events);
+    } else {
+      tickCharacterDamage(effect, events);
+    }
+    ticks.set(effect.state, (ticks.get(effect.state) ?? 0) + 1);
+  }
+
+  function tickCharacterDamage(effect: PeriodicDamage, events: BattleEvent[]) {
     const hit = effect.hit(state);
     const snapshot = snapshots.get(effect.state);
     if ('outroMultiplier' in hit) {
       const modifiers = snapshot
         ? snapshot.modifiers.map(modifier => ({ ...modifier }))
         : [...(model.modifiers?.({}, state) ?? []), ...support.modifiers('outro'), ...gear.modifiers('outro')];
-      outroHit(hit.source, hit.node, hit.outroMultiplier, events, modifiers, snapshot?.state);
+      outroHit(hit.source, { node: hit.node }, hit.outroMultiplier, events, modifiers, snapshot?.state);
     } else followUps(events, [hit], undefined, snapshot);
-    ticks.set(effect.state, (ticks.get(effect.state) ?? 0) + 1);
   }
 
   function followUps(
@@ -673,12 +796,17 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         target,
         ...(snapshot && { snapshot: snapshot.state }),
         modifiers: snapshot
-          ? [...snapshot.modifiers.map(modifier => ({ ...modifier })), ...(follow.modifiers ?? [])]
+          ? [
+              ...snapshot.modifiers.map(modifier => ({ ...modifier })),
+              ...(follow.modifiers ?? []),
+              ...enemy.currentModifiers(),
+            ]
           : [
               ...(model.modifiers?.({ damageType, node }, state) ?? []),
               ...(follow.modifiers ?? []),
               ...support.modifiers(damageType, follow.coordinated),
               ...gear.modifiers(damageType, follow.coordinated),
+              ...enemy.currentModifiers(),
             ],
       });
       afterDamage(damageType, events, follow.coordinated);
@@ -725,8 +853,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       } else if (effect.type === 'additionalDamage') {
         events.push({ ...effect, target, damageIds: [...action.hits] });
       } else if (effect.type === 'energy') {
-        cooldowns.add(effect.cooldown);
-        events.push({ type: 'cooldown', group: effect.cooldown, active: true, source: effect.source });
+        startCooldown(effect.cooldown, undefined, events, effect.source);
         fixed(effect.amount, events, `fixed:${effect.source}`);
       }
     }
@@ -754,49 +881,74 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     return { type: 'unknown_action' };
   }
 
+  function receiveTool(grant: NonNullable<CharacterModel['handoverTool']>): BattleEvent[] {
+    tool = grant;
+    states.add(grant.action);
+    return [{ type: 'state', state: grant.action, active: true, seconds: grant.seconds }];
+  }
+
+  function removeTool(events: BattleEvent[]) {
+    if (!tool) return;
+    states.delete(tool.action);
+    events.push({ type: 'state', state: tool.action, active: false });
+    tool = undefined;
+  }
+
+  function onEchoCast(events: BattleEvent[]) {
+    gear.cast('echoCast', events);
+    const recovery = model.echoCastEnergy;
+    if (recovery && sequence >= recovery.sequence && !cooldowns.has(recovery.source)) {
+      fixed(recovery.amount, events, `fixed:${recovery.source}`);
+      startCooldown(recovery.source, recovery.seconds, events);
+    }
+  }
+
   function cast(command: CastCommand, recordStep = true) {
     const hold = command.type === 'execute' ? command.holdHits : undefined;
     const inputs = model.resolve(state);
     const id = command.type === 'input' ? inputs[command.input] : command.action;
     const holdReason = holdBlocked(id, hold);
     if (holdReason) return { ok: false as const, reason: holdReason };
+    if (tool && id === tool.action) {
+      if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
+      if (command.hitOffsetsMs !== undefined || command.coordinatedGapMs !== undefined)
+        return { ok: false as const, reason: { type: 'invalid_hit_timing' } as const };
+      const { damage, element } = tool;
+      const events: BattleEvent[] = [{ type: 'cast', action: id, echoCast: true }];
+      removeTool(events);
+      onEchoCast(events);
+      events.push({ type: 'toolDamage', source: model.id, target, action: id, element, amount: damage });
+      afterDamage('tool', events, false, element);
+      if (recordStep) steps.push({ ...command });
+      return { ok: true as const, action: id, events };
+    }
     if (echo && id === echo.source) {
       if (command.hitOffsetsMs !== undefined || command.coordinatedGapMs !== undefined)
         return { ok: false as const, reason: { type: 'invalid_hit_timing' } as const };
       const reason = echoBlocked();
       if (reason) return { ok: false as const, reason };
-      const events: BattleEvent[] = [{ type: 'cast', action: id }];
+      const events: BattleEvent[] = [{ type: 'cast', action: id, echoCast: true }];
       support.apply({ buffs: echo.buffsOnCast }, events);
-      const recovery = model.echoCastEnergy;
-      if (recovery && sequence >= recovery.sequence && !cooldowns.has(recovery.source)) {
-        fixed(recovery.amount, events, `fixed:${recovery.source}`);
-        cooldowns.add(recovery.source);
-        events.push({ type: 'cooldown', group: recovery.source, active: true, seconds: recovery.seconds });
-      }
+      onEchoCast(events);
       const held = echo.hold;
-      const hits =
-        hold !== undefined && held
+      const opening = gear.empoweredHit ?? echo;
+      if (field) {
+        ticks.delete(field.state);
+        states.add(field.state);
+        events.push({ type: 'state', state: field.state, active: true, seconds: field.seconds });
+      }
+      const hits = field
+        ? []
+        : hold !== undefined && held
           ? [
-              ...(held.replace ? [] : [echo]),
+              ...(held.replace ? [] : [opening]),
               ...Array.from({ length: hold }, () => held.repeat),
               ...(held.replace ? [] : [held.finish]),
             ]
-          : [echo, ...(echo.additionalHits ?? [])];
+          : [opening, ...(echo.additionalHits ?? [])];
       if (!hits.length) gear.echoHit(events);
       for (const [i, hit] of hits.entries()) {
-        events.push({
-          type: 'echoHit',
-          attribute: echo.attribute,
-          element: echo.element,
-          skillLevel: echo.level,
-          source: model.id,
-          target,
-          action: id,
-          damageId: hit.damageId,
-          attackMultiplier: hit.multiplier,
-          modifiers: [...(model.modifiers?.({}, state) ?? []), ...support.modifiers(), ...gear.modifiers('echo')],
-        });
-        shareEnergy(hit.energy, events, `echo:${echo.source}`);
+        emitEchoHit(events, hit);
         if (!i) {
           gear.echoHit(events);
           if (echo.firstHitResonance) fixed(echo.firstHitResonance, events, `fixed:${echo.source}`);
@@ -807,6 +959,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       }
       if (hold === undefined) support.apply({ buffs: echo.buffsAfterCombo }, events);
       applySupport({ removeStates: model.clearStatesOnEcho }, id, events);
+      if (opening.endsAirborne !== undefined)
+        applySupport(model.onEchoFinish?.(opening.endsAirborne, state), id, events);
       state.previous = undefined;
       if (recordStep) steps.push({ ...command });
       return { ok: true as const, action: id, events };
@@ -856,35 +1010,33 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (!action.continuation && !action.preparation && !action.circuitCast)
       gear.cast(action.input, events, { counter });
     if (action.consumesConcerto) gear.cast('concertoConsumed', events);
-    const scheduled = periodicDamage.find(effect => effect.snapshot && effect.state === action.enter);
+    const scheduled = model.periodicDamage?.find(effect => effect.snapshot && effect.state === action.enter);
     const beforeExit = scheduled && action.swap === 'out' ? snapshotDamage(scheduled) : undefined;
-    if (action.handover) gear.handover(events);
+    if (action.handover) {
+      gear.handover(events);
+      const effects = initial.equipment?.weapon?.onOutroTargetModifiers;
+      if (effects) enemy.applyModifiers(effects, events);
+    }
     if (action.swap) {
       state.active = action.swap === 'in';
       events.push({ type: 'swap', active: state.active });
-      if (action.swap === 'out') gear.exit(events);
+      if (action.swap === 'out') {
+        removeTool(events);
+        gear.exit(events);
+      }
     }
     if (action.staminaCost && stamina !== undefined) {
       const before = stamina;
-      stamina -= action.staminaCost;
+      stamina -= Math.min(stamina, action.staminaCost);
       events.push({ type: 'stamina', before, after: stamina });
     }
     for (const { resource, amount } of [...(action.cost ? [action.cost] : []), ...(action.additionalCosts ?? [])]) {
       spend(resource, amount, action.id, events, estimatedResource === resource);
     }
-    if (action.cooldown) {
-      cooldowns.add(action.cooldown);
-      events.push({
-        type: 'cooldown',
-        group: action.cooldown,
-        active: true,
-        ...(action.cooldownSeconds !== undefined && { seconds: action.cooldownSeconds }),
-      });
-    }
+    if (action.cooldown) startCooldown(action.cooldown, action.cooldownSeconds, events);
     if (action.extraCooldown) {
       const { group, seconds } = action.extraCooldown;
-      cooldowns.add(group);
-      events.push({ type: 'cooldown', group, seconds, active: true });
+      startCooldown(group, seconds, events);
     }
     gain(action.id, 'cast', action.gain, events);
     gain(action.id, 'cast', action.extraGain, events);
@@ -893,11 +1045,19 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       fixed(amount, events, `fixed:${source}`, estimatedResource !== undefined);
     }
     applySupport(model.onCast?.(action, state), action.id, events, 'cast');
-    if (action.handover && model.coordinatedOutro) {
-      const { source, seconds, cooldown, count, damageType = 'heavy' } = model.coordinatedOutro;
-      events.push({ type: 'coordinatedOutro', source, seconds, cooldown, count, damageType });
+    if (action.handover && coordinatedOutro) {
+      const { source, seconds, cooldown, count, damageType = 'heavy', trigger, hitDamageType } = coordinatedOutro;
+      events.push({
+        type: 'coordinatedOutro',
+        source,
+        seconds,
+        cooldown,
+        count,
+        ...(trigger ? { trigger } : { damageType }),
+        ...(hitDamageType && { hitDamageType }),
+      });
     }
-    if (action.input === 'resonanceSkill' && !action.continuation && !action.preparation && !action.circuitCast) {
+    if (isSkillAction(action) && !action.continuation) {
       const start = events.length;
       advanceDamageSpacing(gap, events);
       advanceIntervals(gap, events);
@@ -913,7 +1073,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       for (const hit of hits) {
         outroHit(
           action.id,
-          node,
+          { node },
           hit.attackMultiplier,
           events,
           [
@@ -926,6 +1086,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           hit.damageId,
         );
       }
+    }
+    const sonata = initial.equipment?.sonata;
+    if (action.handover && sonata?.outro) {
+      outroHit(sonata.source, { element: sonata.outro.element }, sonata.outro.attackMultiplier, events, [
+        ...(model.modifiers?.({}, state) ?? []),
+        ...support.modifiers('outro'),
+        ...gear.modifiers('outro'),
+      ]);
     }
     if (action.damageType)
       for (const [index, damageId] of action.hits.entries()) {
@@ -952,6 +1120,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
             ...(action.modifiers ?? []),
             ...support.modifiers(action.damageType),
             ...gear.modifiers(action.damageType, false, { counter }),
+            ...enemy.currentModifiers(),
           ],
         });
         const energyScale = model.hitEnergyScale?.(action, state);
@@ -998,7 +1167,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           }
         }
         applySupport(model.onHit?.(action, state, index, paid), action.id, events);
-        const trigger = { type: 'hit', damageType: action.damageType } as const;
+        const trigger = { type: 'hit', damageType: action.damageType, skillHit: isSkillAction(action) } as const;
         if (action.damageType === 'basic' || action.damageType === 'heavy')
           events.push(...reactToActiveAttack(trigger, command.coordinatedCrit));
         if (index === 0) {
@@ -1024,7 +1193,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         ...(action.seconds ? { seconds: action.seconds } : {}),
       });
       model.onEnter?.(action.enter, state, (group, source) => {
-        if (cooldowns.delete(group)) events.push({ type: 'cooldown', group, active: false, source });
+        if (cooldowns.has(group)) finishCooldown(group, events, source);
       });
     }
 
@@ -1065,20 +1234,25 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       hp.current = change.remainingHp;
       const attack = support.currentAttack();
       states.add(source);
-      cooldowns.add(source);
-      events.push(
-        { type: 'shield', source, seconds, ratio, amount: attack === undefined ? undefined : attack * ratio },
-        { type: 'cooldown', group: source, active: true, seconds: cooldown },
-      );
+      events.push({
+        type: 'shield',
+        source,
+        seconds,
+        ratio,
+        amount: attack === undefined ? undefined : attack * ratio,
+      });
+      startCooldown(source, cooldown, events);
     } else if (change.type === 'tuneBreak') {
       if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
       events.push({ type: 'tuneBreak', source: model.id });
       gear.teamTuneBreak(events);
+      applySupport(model.onTuneBreak?.(state), 'tuneBreak', events, 'state');
     } else if (change.type === 'dodgeSuccess') {
       if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
       state.previous = 'dodgeSuccess';
       events.push({ type: 'dodgeSuccess' });
       applySupport({ removeStates: model.clearStatesOnDodgeSuccess }, 'dodgeSuccess', events);
+      applySupport(model.onDodgeSuccess?.(state), 'dodgeSuccess', events, 'dodgeSuccess');
     } else if (change.type === 'sprint') {
       if (!state.active) return { ok: false as const, reason: { type: 'off_field' } as const };
       if (!gear.knowsSprint()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
@@ -1120,11 +1294,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         cooldowns.has(revival.source)
       )
         return { ok: false as const, reason: { type: 'not_applicable' } as const };
-      cooldowns.add(revival.source);
-      events.push(
-        { type: 'revival', source: revival.source, character: change.character, ratio: 1 },
-        { type: 'cooldown', group: revival.source, seconds: revival.cooldown, active: true },
-      );
+      events.push({ type: 'revival', source: revival.source, character: change.character, ratio: 1 });
+      startCooldown(revival.source, revival.cooldown, events);
+    } else if (change.type === 'periodicTick' && change.state === FRAZZLE) {
+      events.push(change);
+      if (!enemy.tick(events)) return { ok: false as const, reason: { type: 'not_applicable' } as const };
     } else if (
       change.type === 'periodicTick' &&
       change.state !== undefined &&
@@ -1154,7 +1328,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (scheduled[0]) {
         const effect = scheduled[0];
         tickDamage(effect, events);
-        if (effect.state === echoPeriodic?.state && ticks.get(effect.state) === tickCount(effect)) {
+        if (
+          (effect === field || effect.state === echoPeriodic?.state) &&
+          ticks.get(effect.state) === tickCount(effect)
+        ) {
           states.delete(effect.state);
           ticks.delete(effect.state);
           events.push({ type: 'state', state: effect.state, active: false });
@@ -1172,28 +1349,33 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (!gear.reset(events)) return { ok: false as const, reason: { type: 'not_applicable' } as const };
       events.unshift({ type: 'periodicReset' });
     } else if (change.type === 'cooldownReady') {
-      if (!gear.recharge(change.group) && !gear.ready(change.group) && !cooldowns.delete(change.group))
-        return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
-      coordinatedRemaining.delete(change.group);
-      partyRemaining.delete(change.group);
-      events.push({ type: 'cooldown', group: change.group, active: false });
-      const recharge = recharges.find(([, { group }]) => group === change.group);
-      if (recharge) {
+      const { group, count = 1 } = change;
+      if (!Number.isSafeInteger(count) || count < 1)
+        return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      if (count > 1) {
+        // Validate the entire batch before the first resource or cooldown mutation.
+        const recharge = recharges.find(([, spec]) => spec.group === group);
+        if (!recharge) return { ok: false as const, reason: { type: 'not_applicable' } as const };
         const [resource, spec] = recharge;
-        gain(change.group, 'cooldownReady', { resource, amount: 1 }, events);
-        if (resources[resource].value < resources[resource].max) startRecharge(spec, events);
+        const { value, max } = resources[resource];
+        if (count > Math.ceil((max - value) / (spec.amount ?? 1)))
+          return { ok: false as const, reason: { type: 'not_applicable' } as const };
       }
+      if (count === 1 && (gear.recharge(group) || gear.ready(group)))
+        events.push({ type: 'cooldown', group: change.group, active: false });
+      else if (cooldowns.has(group)) {
+        for (let i = 0; i < count; i++) finishCooldown(group, events);
+      } else return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
+    } else if (change.type === 'stateExpired' && tool?.action === change.state) {
+      removeTool(events);
+    } else if (change.type === 'stateExpired' && enemy.conditions.has(change.state)) {
+      enemy.expire(change.state, events);
     } else if (change.type === 'targetState') {
       if (!isTargetCondition(change.state))
         return { ok: false as const, reason: { type: 'unknown_target_state', state: change.state } as const };
-      if (change.active) {
-        const refresh = debuffs.has(change.state);
-        debuffs.add(change.state);
-        events.push({ type: 'debuff', source: change.state, target, refresh });
-      } else {
-        if (!debuffs.delete(change.state)) return { ok: false as const, reason: { type: 'inactive_state' } as const };
-        events.push({ type: 'state', state: change.state, active: false });
-      }
+      if (change.active) enemy.apply(change.state, events);
+      else if (!enemy.expire(change.state, events))
+        return { ok: false as const, reason: { type: 'inactive_state' } as const };
     } else {
       if (model.derivedStates?.includes(change.state))
         return { ok: false as const, reason: { type: 'not_applicable' } as const };
@@ -1207,7 +1389,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       }
       const scheduled = wasState && periodicDamage.find(effect => effect.state === change.state);
       if (scheduled) {
-        if (scheduled.state !== echoPeriodic?.state)
+        if (scheduled !== field && scheduled.state !== echoPeriodic?.state)
           for (let i = ticks.get(scheduled.state) ?? 0; i < tickCount(scheduled); ++i) tickDamage(scheduled, events);
         ticks.delete(scheduled.state);
       }
@@ -1292,6 +1474,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
 
   /** Blocked reason for a named action without casting it. Same rules as a cast. */
   function blocked(action: string): Blocked | null {
+    if (tool?.action === action) return state.active ? null : { type: 'off_field' };
     const base = model.actions.find(candidate => candidate.id === action);
     const resolved = base && (model.adjustAction?.(base, state) ?? base);
     if (!resolved) return { type: 'unknown_action' };
@@ -1299,8 +1482,22 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   }
 
   function coordinatedHit() {
-    const effect = model.coordinatedOutro;
+    const effect = coordinatedOutro;
     if (!effect || cooldowns.has(effect.source)) return [];
+    if (effect.hitDamageType) {
+      const events: BattleEvent[] = [];
+      followUps(events, [
+        {
+          source: effect.source,
+          node: effect.node,
+          damageType: effect.hitDamageType,
+          attackMultiplier: effect.multiplier(sequence),
+          cooldown: effect.cooldown,
+          coordinated: effect.coordinated,
+        },
+      ]);
+      return events;
+    }
     const events: BattleEvent[] = [
       {
         type: 'outroHit',
@@ -1311,11 +1508,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         node: effect.node,
         rateSource: 'description',
         attackMultiplier: effect.multiplier(sequence),
-        modifiers: [...(model.modifiers?.({}, state) ?? []), ...support.modifiers(), ...gear.modifiers()],
+        modifiers: [
+          ...(model.modifiers?.({}, state) ?? []),
+          ...support.modifiers(),
+          ...gear.modifiers(),
+          ...enemy.currentModifiers(),
+        ],
       },
     ];
     startInterval(effect.source, effect.cooldown, events);
-    gear.hit('outro', events, debuffs);
+    gear.hit('outro', events, state.debuffs, state.frazzleStacks);
     publishDamage(events, effect.coordinated);
     const action = model.actions.find(action => action.id === effect.source);
     if (action) support.apply(model.onHit?.(action, state, 0) ?? {}, events);
@@ -1334,6 +1536,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     advancePartyDamage,
     reactToActiveAttack,
     receiveTuneBreak,
+    receiveTool,
     receivePartyDamage,
     receiveActiveDamage,
     receiveFixed: (amount: number, source: string) => {
@@ -1367,7 +1570,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     assumePeriodicTick: () => assume({ type: 'periodicTick' }),
     assumePeriodicReset: () => assume({ type: 'periodicReset' }),
     assumeStateExpired: (state: string) => assume({ type: 'stateExpired', state }),
-    assumeCooldownReady: (group: string) => assume({ type: 'cooldownReady', group }),
+    assumeCooldownReady: (group: string, count?: number) =>
+      assume({ type: 'cooldownReady', group, ...(count !== undefined && { count }) }),
     assumeTargetState: (state: string, active = true) => assume({ type: 'targetState', state, active }),
   };
 }

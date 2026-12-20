@@ -1,10 +1,11 @@
-import type { Buff, FollowUp } from './support.ts';
+import type { Buff, FollowUp, Support } from './support.ts';
 import {
   modifierApplies,
   targetConditionMet,
   type Action,
   type BattleEvent,
   type DamageCategory,
+  type Element,
   type Input,
   type Modifier,
   type Transfer,
@@ -14,7 +15,7 @@ export interface EffectStat {
   stat: Modifier['stat'];
   value: number;
 }
-export type Trigger = Input | 'sprint' | 'concertoConsumed';
+export type Trigger = Input | 'sprint' | 'concertoConsumed' | 'echoCast' | 'applyFrazzle';
 export interface PeriodicSpec {
   kind: 'add' | 'remove' | 'window';
   amount: number;
@@ -30,12 +31,15 @@ export interface EffectSpec {
   hitTypes?: readonly NonNullable<Action['damageType']>[];
   onDamage?: boolean;
   targetState?: string;
+  minFrazzleStacks?: number;
   teamTuneBreak?: boolean;
   /** Only while the equipped character is on field. */
   activeOnly?: boolean;
   /** Current HP must be strictly above/below this fraction of max HP. */
   hpAbove?: number;
   hpBelow?: number;
+  /** Inclusive threshold on effective Energy Regen, expressed as a ratio. */
+  energyRegenAtLeast?: number;
   /** Always-on conditional stats, e.g. a passive gated by current HP. */
   passive?: boolean;
   /** Trigger on a dodge counter cast. */
@@ -95,10 +99,13 @@ interface HitStackEffect extends EquipmentModel {
   max: number;
   seconds: number;
 }
-interface EchoHit {
+export interface EchoHit {
   damageId: number;
   energy: number;
   multiplier: number;
+}
+interface EchoAttack extends EchoHit {
+  endsAirborne?: boolean;
 }
 type NormalizedEffect = EffectSpec & {
   key: string;
@@ -109,17 +116,21 @@ type NormalizedEffect = EffectSpec & {
 };
 interface SonataModel extends EquipmentModel {
   pieces: number;
+  outro?: { element: Element; attackMultiplier: number };
   onHeal?: Buff;
   coordinatedBonus?: number;
   coordinatedCritBuff?: Buff;
 }
 export interface Equipment {
   echo?: EquipmentModel &
-    EchoHit & {
+    EchoAttack & {
       level: number;
       attribute?: 'maxHp';
-      element?: 'havoc' | 'electro' | 'fusion' | 'spectro';
+      element?: Element;
       airborne?: boolean;
+      targetMultiplier?: { state: string; multiplier: number };
+      /** Each matching cast adds one stack. At max restore one use and replace the next opening hit. */
+      empowerment?: { key: string; trigger: Input; max: number; hit: EchoAttack };
       firstHitResonance?: number;
       coordinatedBonus?: number;
       additionalHits?: readonly EchoHit[];
@@ -128,6 +139,8 @@ export interface Equipment {
         | { repeat: EchoHit; replace: true; min?: number; max?: number };
       buffs?: readonly Buff[];
       buffsOnCast?: readonly Buff[];
+      /** The opening damage and energy are dealt once per explicit tick, never on cast. */
+      castPeriodic?: { state: string; count: number; interval: number; seconds: number };
       skillHitPeriodic?: {
         window: string;
         state: string;
@@ -143,11 +156,16 @@ export interface Equipment {
       bonus?: number;
       seconds?: number;
     };
-  weapon?: (EquipmentModel | HitStackEffect) & { rank: number; onSkillHeal?: Buff };
+  weapon?: (EquipmentModel | HitStackEffect) & {
+    rank: number;
+    onSkillHeal?: Buff;
+    onOutroTargetModifiers?: Support['targetModifiers'];
+  };
   sonata?: SonataModel;
 }
 interface EquipmentHooks {
   isActive: () => boolean;
+  energyRegen: () => number;
   hpRatio: () => number | undefined;
   hasHp: () => boolean;
   fixed: (amount: number, source: string, events: BattleEvent[]) => void;
@@ -213,6 +231,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   const fixed = hooks?.fixed ?? (() => {});
   const heal = hooks?.heal ?? (() => {});
   const { echo } = loadout;
+  const empowerment = echo?.empowerment;
   let charges = echo?.charges ?? 0;
   function recharge(group: string) {
     if (!echo || group !== echo.source || charges >= echo.max) return false;
@@ -222,6 +241,10 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   function echoHit(events: BattleEvent[]) {
     if (!echo || !charges) throw new RangeError('echo_unavailable');
     charges--;
+    if (empowerment && stacks.get(empowerment.key) === empowerment.max) {
+      stacks.delete(empowerment.key);
+      events.push({ type: 'equipment', source: echo.source, key: empowerment.key, stacks: 0 });
+    }
     if (!echo.seconds) return;
     stacks.set(echo.source, 1);
     events.push({ type: 'equipment', source: echo.source, stacks: 1, seconds: echo.seconds });
@@ -257,6 +280,8 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
   }
   function conditionMet(effect: NormalizedEffect) {
     if (effect.activeOnly && !isActive()) return false;
+    if (effect.energyRegenAtLeast !== undefined && (hooks?.energyRegen?.() ?? 1) < effect.energyRegenAtLeast)
+      return false;
     const ratio = currentHpRatio();
     if (effect.hpAbove !== undefined && !(ratio !== undefined && ratio > effect.hpAbove)) return false;
     if (effect.hpBelow !== undefined && !(ratio !== undefined && ratio < effect.hpBelow)) return false;
@@ -320,6 +345,16 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     return true;
   }
   function cast(input: Trigger, events: BattleEvent[], context: CastContext = {}) {
+    if (echo && empowerment?.trigger === input) {
+      const { key, max } = empowerment;
+      const count = stacks.get(key) ?? 0;
+      if (count < max) {
+        stacks.set(key, count + 1);
+        events.push({ type: 'equipment', source: echo.source, key, stacks: count + 1 });
+        if (count + 1 === max && recharge(echo.source))
+          events.push({ type: 'cooldown', group: echo.source, active: false, source: key });
+      }
+    }
     withHpSnapshot(() => {
       for (const effect of effects) {
         const matched =
@@ -349,7 +384,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
       for (const effect of effects) if (effect.trigger?.includes('sprint')) trigger(effect, events);
     });
   }
-  function hit(type: DamageCategory, events: BattleEvent[], debuffs?: ReadonlySet<string>) {
+  function hit(type: DamageCategory, events: BattleEvent[], debuffs?: ReadonlySet<string>, frazzleStacks = 0) {
     withHpSnapshot(() => {
       for (const hitStack of hitStacks)
         if (type === hitStack.hitType) {
@@ -358,6 +393,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
           events.push({ type: 'equipment', source: hitStack.source, stacks: count, seconds: hitStack.seconds });
         }
       for (const effect of effects) {
+        if (effect.minFrazzleStacks !== undefined && frazzleStacks < effect.minFrazzleStacks) continue;
         const typed = effect.hitTypes?.includes(type as NonNullable<Action['damageType']>) ?? false;
         const damaged =
           effect.onDamage === true &&
@@ -529,6 +565,9 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     modifiers,
     recharge,
     echoHit,
+    get empoweredHit() {
+      return empowerment && stacks.get(empowerment.key) === empowerment.max ? empowerment.hit : undefined;
+    },
     knowsCooldownGroup,
     knowsSprint: () => effects.some(effect => effect.trigger?.includes('sprint')),
     knowsDamageTaken: () =>

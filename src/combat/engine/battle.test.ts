@@ -2,10 +2,220 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
 import { createBattle, settleCharacterDamage, 无常凶鹭, 相位涟漪, type BattleEvent } from '../index.ts';
+import { startBattle } from './battle.ts';
+import type { Equipment } from './equipment.ts';
+import type { CharacterModel } from './model.ts';
 
 type Change = Extract<BattleEvent, { type: 'resource' }>;
 const changes = (events: readonly BattleEvent[], kind: string) =>
   events.filter((event): event is Change => event.type === 'resource' && event.kind === kind);
+
+const reactionModel: CharacterModel = {
+  id: 1,
+  version: '1',
+  dataVersion: '1',
+  passives: [],
+  passiveCooldowns: [],
+  modeledSequences: [],
+  hitEnergy: {},
+  resources: { gauge: 5 },
+  validInitialState: () => true,
+  actions: [
+    { id: 'skill', input: 'resonanceSkill', hits: [], cooldown: 'skill', cooldownSeconds: 4 },
+    { id: 'attack', input: 'basicAttack', hits: [] },
+  ],
+  resolve: () => ({
+    basicAttack: 'attack',
+    resonanceSkill: 'skill',
+    heavyAttack: '',
+    liberation: '',
+    dodge: '',
+    jump: '',
+    swapIn: '',
+    swapOut: '',
+    intro: '',
+  }),
+  clearStatesOnDodgeSuccess: ['air'],
+  onDodgeSuccess: ({ states }) => (states.has('air') ? undefined : { gains: [{ resource: 'gauge', amount: 3 }] }),
+  onCast: action => (action.id === 'attack' ? { cooldownReductions: [{ group: 'skill', seconds: 2 }] } : {}),
+};
+
+test('成功闪避先清除状态再立即入账，后台拒绝且无副作用', () => {
+  const battle = startBattle(reactionModel, { character: 1, states: ['air'], resources: { gauge: 4 } });
+  const result = battle.assumeDodgeSuccess();
+  assert.ok(result.ok);
+  assert.deepEqual(
+    result.events.map(e => e.type),
+    ['dodgeSuccess', 'state', 'resource'],
+  );
+  const [credit] = changes(result.events, 'gain');
+  assert.equal(credit.source, 'gain:dodgeSuccess');
+  assert.equal(credit.overflow, 2);
+  assert.equal(battle.observe().resources.gauge.value, 5);
+  const inactive = startBattle(reactionModel, { character: 1, active: false });
+  const before = inactive.observe();
+  assert.equal(inactive.assumeDodgeSuccess().ok, false);
+  assert.deepEqual(inactive.observe(), before);
+  assert.deepEqual(inactive.record().steps, []);
+});
+
+test('允许耗尽耐力的准备段只扣剩余量，后续正式出招仍校验耐力', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    actions: [
+      {
+        id: 'skill',
+        input: 'resonanceSkill',
+        hits: [],
+        preparation: true,
+        staminaCost: 15,
+        staminaCostAllowExhaustion: true,
+        gain: { resource: 'gauge', amount: 1 },
+      },
+      { id: 'attack', input: 'basicAttack', hits: [], staminaCost: 10 },
+    ],
+  };
+  const battle = startBattle(model, { character: 1, stamina: 20 });
+  for (const remaining of [5, 0, 0]) {
+    assert.ok(battle.execute('skill').ok);
+    assert.equal(battle.observe().stamina, remaining);
+  }
+  const before = battle.observe();
+  assert.equal(before.resources.gauge.value, 3);
+  assert.equal(battle.execute('attack').ok, false);
+  assert.deepEqual(battle.observe(), before);
+});
+
+test('冷却缩减只作用于当前一轮，累计覆盖已知时长才自动解除', () => {
+  const battle = startBattle(reactionModel, { character: 1 });
+  const attack = () => battle.run([{ type: 'input', input: 'basicAttack' }]).events[0].slice(1);
+  const reduction = { type: 'cooldownReduction', group: 'skill', seconds: 2, source: 'attack' };
+  assert.deepEqual(attack(), []);
+  for (let cycle = 0; cycle < 2; cycle++) {
+    assert.ok(battle.execute('skill').ok);
+    assert.deepEqual(attack(), [reduction]);
+    assert.equal(battle.execute('skill').ok, false);
+    assert.deepEqual(attack(), [reduction, { type: 'cooldown', group: 'skill', active: false, source: 'attack' }]);
+  }
+  assert.deepEqual(battle.record().assumptions, []);
+});
+
+test('初始冷却没有已知剩余时间，缩减保留来源，显式就绪后重新计算', () => {
+  const battle = startBattle(reactionModel, { character: 1, cooldowns: ['skill'] });
+  const result = battle.run([
+    { type: 'execute', action: 'attack' },
+    { type: 'execute', action: 'attack' },
+  ]);
+  assert.ok(result.ok);
+  assert.equal(result.events.flat().filter(e => e.type === 'cooldownReduction').length, 2);
+  assert.deepEqual(battle.blocked('skill'), { type: 'cooldown', group: 'skill' });
+  assert.ok(battle.assumeCooldownReady('skill').ok);
+  assert.ok(battle.execute('skill').ok);
+  assert.ok(battle.execute('attack').ok);
+  assert.deepEqual(battle.observe().cooldowns, ['skill']);
+});
+
+test('声骸蓄力只计有效施放，满层恢复一次充能，强化首击切换倍率、回能和落点', () => {
+  const echo: NonNullable<Equipment['echo']> = {
+    id: 2,
+    version: '1',
+    dataVersion: '1',
+    source: 'echo',
+    level: 5,
+    lead: [],
+    max: 1,
+    charges: 1,
+    recharge: 20,
+    damageId: 11,
+    multiplier: 2,
+    energy: 100,
+    endsAirborne: true,
+    empowerment: {
+      key: 'power',
+      trigger: 'resonanceSkill',
+      max: 2,
+      hit: { damageId: 12, multiplier: 3, energy: 200, endsAirborne: false },
+    },
+  };
+  const create = () =>
+    startBattle(
+      {
+        ...reactionModel,
+        resources: { resonance: 100 },
+        onEchoFinish: airborne => (airborne ? { states: [{ name: 'air' }] } : { removeStates: ['air'] }),
+      },
+      { character: 1, equipment: { echo } },
+    );
+  const battle = create();
+  const normal = battle.execute('echo');
+  assert.ok(normal.ok);
+  assert.deepEqual(battle.observe().states, ['air']);
+  assert.equal(battle.observe().equipment?.charges, 0);
+  assert.ok(battle.execute('skill').ok);
+  assert.equal(battle.execute('skill').ok, false);
+  assert.equal(battle.execute('echo').ok, false);
+  assert.deepEqual(battle.observe().equipment?.stacks, { power: 1 });
+  assert.ok(battle.assumeCooldownReady('skill').ok);
+  const full = battle.execute('skill');
+  assert.ok(full.ok);
+  assert.deepEqual(
+    full.events.find(e => e.type === 'cooldown' && e.group === 'echo'),
+    { type: 'cooldown', group: 'echo', active: false, source: 'power' },
+  );
+  assert.equal(battle.observe().equipment?.charges, 1);
+  assert.deepEqual(battle.observe().equipment?.stacks, { power: 2 });
+  const dive = battle.execute('echo');
+  assert.ok(dive.ok);
+  assert.deepEqual(
+    [...normal.events, ...dive.events].filter(e => e.type === 'echoHit').map(e => [e.damageId, e.attackMultiplier]),
+    [
+      [11, 2],
+      [12, 3],
+    ],
+  );
+  assert.equal(battle.observe().resources.resonance.value, 3);
+  assert.deepEqual(battle.observe().states, []);
+  assert.deepEqual(battle.observe().equipment, { charges: 0, stacks: {} });
+  const fresh = create();
+  assert.deepEqual(fresh.observe().equipment, { charges: 1, stacks: {} });
+  assert.ok(fresh.execute('skill').ok);
+  assert.ok(fresh.execute('echo').ok);
+  assert.ok(fresh.assumeCooldownReady('echo').ok);
+  assert.deepEqual(fresh.observe().equipment?.stacks, { power: 1 });
+});
+
+test('资源按声明的恢复量逐次入账，超出补满次数时整批拒绝，最后一跳保留溢出', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { gauge: 12 },
+    actions: [{ id: 'attack', input: 'basicAttack', hits: [], cost: { resource: 'gauge', amount: 12 } }],
+    recharges: { gauge: { group: 'restore', amount: 5, seconds: 1 } },
+  };
+  const battle = startBattle(model, { character: 1 });
+  assert.equal(battle.observe().resources.gauge.value, 12);
+  assert.ok(battle.execute('attack').ok);
+  const before = battle.observe();
+  for (const count of [0, -1, 1.5, 4]) {
+    assert.equal(battle.assumeCooldownReady('restore', count).ok, false);
+    assert.deepEqual(battle.observe(), before);
+  }
+  const first = battle.assumeCooldownReady('restore', 2);
+  assert.ok(first.ok);
+  assert.deepEqual(
+    changes(first.events, 'gain').map(e => e.after.value),
+    [5, 10],
+  );
+  assert.deepEqual(battle.observe().cooldowns, ['restore']);
+  assert.deepEqual(battle.record().assumptions, [{ type: 'cooldownReady', group: 'restore', count: 2, step: 2 }]);
+  const last = battle.assumeCooldownReady('restore');
+  assert.ok(last.ok);
+  assert.equal(changes(last.events, 'gain')[0].overflow, 3);
+  assert.deepEqual(battle.observe().cooldowns, []);
+  assert.equal(battle.assumeCooldownReady('restore').ok, false);
+  const ordinary = startBattle(reactionModel, { character: 1, cooldowns: ['skill'] });
+  assert.equal(ordinary.assumeCooldownReady('skill', 2).ok, false);
+  assert.deepEqual(ordinary.observe().cooldowns, ['skill']);
+});
 
 test('单人接口：零共鸣照常解放，可用性查询不再报共鸣不足', () => {
   const b = createBattle({ character: 1604 });
@@ -170,6 +380,19 @@ test('声明谐度破坏保留五名角色的连招和空中状态，仅记录�
       assert.deepEqual(result.state, { ...before, equipment: { stacks: { 相位涟漪: 1 } } });
       assert.deepEqual(battle.record().assumptions, [{ type: 'tuneBreak', step: 2 }]);
     }
+  }
+});
+
+test('显式谐度破坏仅调用前台角色的状态变化', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    onTuneBreak: () => ({ removeStates: ['ground'], states: [{ name: 'air' }] }),
+  };
+  for (const active of [true, false]) {
+    const b = startBattle(model, { character: 1, active, states: ['ground'] });
+    const result = b.run([{ type: 'tuneBreak' }]);
+    assert.equal(result.ok, active);
+    assert.deepEqual(result.state.states, [active ? 'air' : 'ground']);
   }
 });
 

@@ -49,6 +49,14 @@ type SettledHit = {
   damage: ReturnType<typeof calculateDirectDamage>;
 };
 
+// Empirical breakpoints only. See dev-docs/combat/direct-damage.md for the estimate.
+const frazzleLevel = new Map([
+  [10, 16],
+  [50, 229],
+  [80, 2005],
+  [90, 3674],
+]);
+
 export function settleDamage(
   source: number,
   rates: Record<number, Record<number, readonly number[]>>,
@@ -84,13 +92,65 @@ export function settleDamage(
         subtotalExpected += expected;
         continue;
       }
-      if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
+      if (
+        event.type !== 'hit' &&
+        event.type !== 'outroHit' &&
+        event.type !== 'echoHit' &&
+        event.type !== 'toolDamage' &&
+        event.type !== 'frazzleDamage'
+      )
+        continue;
       if (event.target !== setup.enemy.id || event.source !== source) {
         unresolved.push({
           step: index + 1,
           event,
           reason: event.source !== source ? 'source_mismatch' : 'target_mismatch',
         });
+        continue;
+      }
+      if (event.type === 'toolDamage') {
+        additional.push({ step: index + 1, event, expected: event.amount });
+        subtotalExpected += event.amount;
+        continue;
+      }
+      if (event.type === 'frazzleDamage') {
+        const level = event.level ?? setup.level;
+        const scale = frazzleLevel.get(level);
+        const resistance = setup.enemy.spectroResistance;
+        if (scale === undefined || resistance === undefined) {
+          unresolved.push({
+            step: index + 1,
+            event,
+            reason: scale === undefined ? 'missing_frazzle_level' : 'missing_resistance',
+          });
+          continue;
+        }
+        const base = (208 + 896 * event.stacks) * (scale / 3674);
+        const damage = calculateDirectDamage({
+          level,
+          enemyLevel: setup.enemy.level,
+          attribute: base,
+          multiplier: 1,
+          critRate: 0,
+          critDamage: 1,
+          amplification: event.modifiers.reduce(
+            (sum, m) => (m.stat === 'frazzleAmplification' ? sum + m.value : sum),
+            0,
+          ),
+          defenseReduction: setup.defenseReduction,
+          resistance: event.modifiers.reduce(
+            (value, m) => (m.stat === 'spectroResistance' ? value + m.value : value),
+            resistance,
+          ),
+        });
+        additional.push({
+          step: index + 1,
+          event,
+          expected: damage.expected,
+          confidence: 'estimated' as const,
+          damage,
+        });
+        subtotalExpected += damage.expected;
         continue;
       }
       let skillLevel: number | undefined;
@@ -114,7 +174,7 @@ export function settleDamage(
           skillLevel = event.skillLevel;
         multiplier = event.attackMultiplier;
       }
-      const element = event.type === 'echoHit' ? (event.element ?? characterElement) : characterElement;
+      const element = event.type === 'hit' ? characterElement : (event.element ?? characterElement);
       const resistance = setup.enemy[`${element}Resistance`];
       if (resistance === undefined) {
         unresolved.push({ step: index + 1, event, reason: 'missing_resistance' });
@@ -149,6 +209,9 @@ function prepareHit(
   let defenseIgnore = setup.defenseIgnore;
   for (const modifier of event.modifiers) {
     switch (modifier.stat) {
+      case 'attackFlat':
+        if (!maxHpScale && !defenseScale) attribute += modifier.value;
+        break;
       case 'attackPercent':
         if (maxHpScale || defenseScale) break;
         if (setup.baseAttack === undefined) throw new RangeError('missing_base_attack');
@@ -158,13 +221,10 @@ function prepareHit(
         amplification = (amplification ?? 0) + modifier.value;
         break;
       case 'electroAmplification':
-        if (element === 'electro') amplification = (amplification ?? 0) + modifier.value;
-        break;
       case 'glacioAmplification':
-        if (element === 'glacio') amplification = (amplification ?? 0) + modifier.value;
-        break;
       case 'fusionAmplification':
-        if (element === 'fusion') amplification = (amplification ?? 0) + modifier.value;
+      case 'havocAmplification':
+        if (modifier.stat === `${element}Amplification`) amplification = (amplification ?? 0) + modifier.value;
         break;
       case 'defenseIgnore':
         defenseIgnore = (defenseIgnore ?? 0) + modifier.value;
@@ -221,6 +281,9 @@ function prepareHit(
         break;
       case 'havocResistance':
         if (element === 'havoc') resistance += modifier.value;
+        break;
+      case 'spectroResistance':
+        if (element === 'spectro') resistance += modifier.value;
         break;
       default:
         throw new RangeError('unsupported_modifier');

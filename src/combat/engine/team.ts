@@ -1,6 +1,9 @@
 import { startBattle, type TeamHooks } from './battle.ts';
+import { createTarget } from './target.ts';
 import type { Buff } from './support.ts';
 import {
+  FRAZZLE,
+  isSkillAction,
   isTargetCondition,
   modifierApplies,
   type BattleOptions,
@@ -93,12 +96,14 @@ export function startTeam(
   }
   const targetStates = [...new Set(members.flatMap(member => member.targetStates ?? []))];
   if (targetStates.some(name => !isTargetCondition(name))) throw new RangeError('invalid_target_state');
+  const enemy = createTarget('enemy', targetStates);
   const party = new Map(
     members.map(({ energyRegen = 1, ...options }) => {
       const id = options.character;
       const { model, element } = lookup(id);
       if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
       const energy: TeamHooks = {
+        enemy,
         efficiency: energyRegen,
         uniqueBuffs: () => teamBuffs(id).filter(buff => buff.uniqueTeam),
         energyBuffs: () => teamBuffs(id).reduce((sum, buff) => sum + (buff.stat === 'energyRegen' ? buff.value : 0), 0),
@@ -117,7 +122,7 @@ export function startTeam(
           return recipients.map(character => ({ character, restored: get(character).battle.receiveHealing(amount) }));
         },
         supportModifiers: () => [
-          ...teamBuffs(id).filter(buff => buff.stat !== 'energyRegen' && !buff.uniqueTeam),
+          ...teamBuffs(id).filter(buff => buff.stat !== 'energyRegen' && !buff.uniqueTeam && !buff.coordinatedOnly),
           ...[...get(id).received.values()].filter(effect => !effect.damageType),
         ],
         hitModifiers: type => hitModifiers(id, type),
@@ -183,16 +188,20 @@ export function startTeam(
     if (!unit) throw new RangeError('unknown_member');
     return unit;
   }
-  const observe = (id: number) => ({
-    ...get(id).battle.observe(),
-    received: structuredClone([...get(id).received.values()]),
-    ...(coordinated.get(id) ? { coordinatedOutro: structuredClone(coordinated.get(id)) } : {}),
-  });
-  const trace: TeamStep[] = [];
-  const coordinated = new Map<number, { owner: number; source: string; remaining: number; seconds: number }>();
-  function hasTargetState(state: string) {
-    return [...party.values()].every(unit => unit.battle.observe().debuffs.includes(state));
+  // The same recipient can retain separate effects from different owners across swaps.
+  const coordinated = new Map<number, { recipient: number; source: string; remaining: number; seconds: number }>();
+  function observe(id: number) {
+    const effects = [...coordinated].flatMap(([owner, { recipient, ...effect }]) =>
+      recipient === id ? [{ owner, ...effect }] : [],
+    );
+    return {
+      ...get(id).battle.observe(),
+      received: structuredClone([...get(id).received.values()]),
+      ...(effects.length > 0 && { coordinatedOutro: effects[0] }),
+      ...(effects.length > 1 && { coordinatedOutros: effects }),
+    };
   }
+  const trace: TeamStep[] = [];
   function record(id: number, events: BattleEvent[], offset?: number) {
     addModifiers(id, events);
     if (offset !== undefined) for (const entry of shared) for (const event of entry.events) event.offsetMs = offset;
@@ -208,14 +217,13 @@ export function startTeam(
       if (id === active && unit.model.coordinatedAttack)
         follow.push(...unit.battle.reactToActiveAttack(trigger, critical));
       if (trigger.type === 'hit') {
-        const effect = coordinated.get(id);
-        if (
-          trigger.damageType === (unit.model.coordinatedOutro?.damageType ?? 'heavy') &&
-          effect?.owner === owner &&
-          id === active
-        ) {
+        const effect = coordinated.get(owner);
+        const rule = unit.model.coordinatedOutro;
+        const matches =
+          rule?.trigger === 'skillHit' ? trigger.skillHit : trigger.damageType === (rule?.damageType ?? 'heavy');
+        if (matches && effect?.recipient === id && id === active) {
           const extra = unit.battle.coordinatedHit();
-          if (extra.length && --effect.remaining === 0) coordinated.delete(id);
+          if (extra.length && --effect.remaining === 0) coordinated.delete(owner);
           follow.push(...extra);
         }
         follow.push(...(unit.energy.allyHit?.(critical) ?? []));
@@ -227,6 +235,7 @@ export function startTeam(
     }
   }
   function perform(id: number, command: Command) {
+    if (command.type === 'periodicTick' && command.state === FRAZZLE && enemy.owner !== undefined) id = enemy.owner;
     const unit = get(id);
     const result = unit.battle.run([command]);
     if (!result.ok) return { ok: false as const, reason: result.reason };
@@ -259,18 +268,24 @@ export function startTeam(
     if (!cast?.hitTiming) {
       record(id, events);
       const critical = 'coordinatedCrit' in command ? command.coordinatedCrit : undefined;
-      if (
+      const skill =
         cast &&
-        !cast.continuation &&
         !cast.preparation &&
-        unit.model.actions.some(
-          action => action.id === cast.action && action.input === 'resonanceSkill' && !action.circuitCast,
-        )
-      )
-        react(id, { type: 'skillCast' }, critical);
-      const first = events.find(e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit');
+        unit.model.actions.some(action => action.id === cast.action && isSkillAction(action));
+      if (skill && !cast.continuation) react(id, { type: 'skillCast' }, critical);
+      const first = events.find(
+        e => e.type === 'hit' || e.type === 'echoHit' || e.type === 'outroHit' || e.type === 'toolDamage',
+      );
       if (first && !(first.type === 'hit' && first.coordinated))
-        react(id, { type: 'hit', damageType: first.type === 'hit' ? first.damageType : undefined }, critical);
+        react(
+          id,
+          {
+            type: 'hit',
+            damageType: first.type === 'hit' ? first.damageType : undefined,
+            skillHit: skill && events.some(e => e.type === 'hit' && e.action === cast.action),
+          },
+          critical,
+        );
     }
     if (events.some(e => e.type === 'tuneBreak')) {
       for (const [owner, unit] of party)
@@ -351,13 +366,19 @@ export function startTeam(
     if (!exitResult.ok) return exitResult;
     for (const [key, effect] of from.received) if (effect.untilSwap) from.received.delete(key);
     if (mode === 'intro') {
+      const tool = from.model.handoverTool;
+      if (tool && observe(active).passives.includes(tool.passive)) record(to, get(to).battle.receiveTool(tool));
       const energy = from.model.handoverEnergy;
       if (energy && observe(active).passives.includes(energy.passive))
         record(to, get(to).battle.receiveFixed(energy.amount, `fixed:${energy.passive}`));
-      const follow = from.model.coordinatedOutro;
+      const follow = exitResult.events.find(event => event.type === 'coordinatedOutro');
       if (follow) {
-        for (const [recipient, current] of coordinated) if (current.owner === active) coordinated.delete(recipient);
-        coordinated.set(to, { owner: active, source: follow.source, remaining: follow.count, seconds: follow.seconds });
+        coordinated.set(active, {
+          recipient: to,
+          source: follow.source,
+          remaining: follow.count,
+          seconds: follow.seconds,
+        });
       }
       const echo = from.equipment?.echo;
       const echoReady = echo && observe(active).equipment?.stacks[echo.source];
@@ -380,6 +401,16 @@ export function startTeam(
   }
   function act(command: Command) {
     if (command.type === 'partyIntro') return { ok: false as const, reason: { type: 'use_swap' } as const };
+    if ((command.type === 'periodicTick' || command.type === 'stateExpired') && command.state !== undefined) {
+      const state = command.state;
+      const fields = [...party].filter(
+        ([, unit]) =>
+          unit.equipment?.echo?.castPeriodic?.state === state && unit.battle.observe().states.includes(state),
+      );
+      // With two identical fields the caller must explicitly select the owner via tick or expire.
+      if (fields.length > 1) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      if (fields.length) return perform(fields[0][0], command);
+    }
     if (command.type === 'stateExpired') return expire(active, command.state);
     if (command.type === 'pickup') {
       const owner = [...party].find(
@@ -392,19 +423,6 @@ export function startTeam(
       const owner = [...party].find(([id, unit]) => id !== command.character && unit.model.allyRevival);
       return owner ? perform(owner[0], command) : { ok: false as const, reason: { type: 'not_applicable' } as const };
     }
-    if (command.type === 'targetState') {
-      if (!isTargetCondition(command.state))
-        return { ok: false as const, reason: { type: 'unknown_target_state', state: command.state } as const };
-      if (!command.active && !hasTargetState(command.state))
-        return { ok: false as const, reason: { type: 'inactive_state' } as const };
-      const events: BattleEvent[] = [];
-      for (const id of party.keys()) {
-        const result = perform(id, command);
-        if (!result.ok) return { ok: false as const, reason: result.reason };
-        events.push(...result.events);
-      }
-      return { ok: true as const, events };
-    }
     const input =
       command.type === 'input'
         ? command.input
@@ -416,19 +434,10 @@ export function startTeam(
     return perform(active, command);
   }
   function expire(id: number, state: string) {
-    if (isTargetCondition(state)) {
-      if (!hasTargetState(state)) return { ok: false as const, reason: { type: 'inactive_state' } as const };
-      const events: BattleEvent[] = [];
-      for (const owner of party.keys()) {
-        const result = perform(owner, { type: 'stateExpired', state });
-        if (!result.ok) return { ok: false as const, reason: result.reason };
-        events.push(...result.events);
-      }
-      return { ok: true as const, events };
-    }
-    const follow = coordinated.get(id);
-    if (follow?.source === state) {
-      coordinated.delete(id);
+    if (enemy.conditions.has(state)) return perform(id, { type: 'stateExpired', state });
+    for (const [owner, follow] of coordinated) {
+      if (follow.recipient !== id || follow.source !== state) continue;
+      coordinated.delete(owner);
       const events: BattleEvent[] = [{ type: 'state', state, active: false }];
       trace.push({ character: id, events });
       return { ok: true as const, events };
@@ -443,8 +452,8 @@ export function startTeam(
     }
     return perform(id, { type: 'stateExpired', state });
   }
-  function ready(id: number, group: string) {
-    return perform(id, { type: 'cooldownReady', group });
+  function ready(id: number, group: string, count?: number) {
+    return perform(id, { type: 'cooldownReady', group, ...(count !== undefined && { count }) });
   }
   return {
     observe,

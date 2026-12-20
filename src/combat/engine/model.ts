@@ -1,7 +1,8 @@
 import type { Buff, Healing, HealingStats, Support, FollowUp, CoordinatedAttack } from './support.ts';
 import type { Equipment } from './equipment.ts';
 /** Target-side conditions the equipment layer can reference explicitly. */
-export const TARGET_CONDITIONS = ['集谐·干涉', '异常效应', '光噪效应'] as const;
+export const FRAZZLE = '光噪效应';
+export const TARGET_CONDITIONS = ['集谐·干涉', '异常效应', FRAZZLE] as const;
 export function isTargetCondition(state: string) {
   return (TARGET_CONDITIONS as readonly string[]).includes(state);
 }
@@ -27,8 +28,12 @@ export type Input =
   | 'intro';
 export interface BattleOptions {
   character: number;
+  /** Used when more than one character contributes to a target's Spectro Frazzle. */
+  level?: number;
   equipment?: Equipment;
   healingStats?: HealingStats;
+  /** Static panel critical rate as a ratio, before temporary modifiers. */
+  critRate?: number;
   /** Static resonance efficiency as a ratio, before temporary combat buffs. */
   energyRegen?: number;
   active?: boolean;
@@ -100,6 +105,8 @@ export type Blocked =
   | { type: 'insufficient_resource'; resource: string; current: number; required: number };
 
 export interface State {
+  readonly frazzleStacks: number;
+  readonly critRate: number;
   readonly hpRatio?: number;
   readonly energyRegen?: number;
   targetHpRatio?: number;
@@ -147,6 +154,8 @@ export interface ActionBase {
   cooldown?: string;
   cooldownSeconds?: number;
   staminaCost?: number;
+  /** Charging may continue after spending the remaining stamina. */
+  staminaCostAllowExhaustion?: boolean;
   staminaPerExtraHit?: number;
   cost?: { resource: string; amount: number };
   extraCooldown?: { group: string; seconds: number };
@@ -200,6 +209,7 @@ export interface Modifier {
     | 'electroAmplification'
     | 'fusionAmplification'
     | 'glacioAmplification'
+    | 'havocAmplification'
     | 'defenseIgnore'
     | 'energyRegen'
     | 'amplification'
@@ -209,18 +219,25 @@ export interface Modifier {
     | 'basicBonus'
     | 'damageBonus'
     | 'attackPercent'
+    | 'attackFlat'
     | 'resonanceSkillBonus'
     | 'liberationBonus'
     | 'havocBonus'
     | 'critDamage'
     | 'critRate'
     | 'havocResistance'
+    | 'spectroResistance'
     | 'defPercent'
     | 'hpPercent'
     | 'healingBonus'
     | 'counterBonus';
   value: number;
 }
+
+/** The interval change applies to the next tick and never advances a clock. */
+export type TargetModifier =
+  | (Modifier & { stat: 'spectroResistance' | 'havocResistance' })
+  | { source: string; stat: 'frazzleAmplification'; value: number; nextIntervalMultiplier?: number };
 
 export type HitEffect =
   | { type: 'debuff'; seconds?: number; source: string; replaces?: string }
@@ -233,7 +250,14 @@ export interface Transfer extends Modifier {
   damageType?: Action['damageType'];
   untilSwap?: boolean;
 }
-export type CoordinatedTrigger = { type: 'skillCast' } | { type: 'hit'; damageType: Action['damageType'] };
+export type CoordinatedTrigger =
+  | { type: 'skillCast' }
+  | { type: 'hit'; damageType: Action['damageType']; skillHit?: boolean };
+
+/** A skill landing is distinct from an attack merely classified as skill damage. */
+export function isSkillAction(action: Action) {
+  return action.input === 'resonanceSkill' && !action.preparation && !action.circuitCast;
+}
 export interface PeriodicDamage {
   state: string;
   count: number | ((state: State) => number);
@@ -242,6 +266,8 @@ export interface PeriodicDamage {
   hit(state: State): FollowUp | { source: string; node: number; outroMultiplier: number };
 }
 export interface CharacterModel {
+  /** A one-use exploration tool granted to the next Intro recipient until expiry or exit. */
+  handoverTool?: { passive: string; action: string; seconds: number; element: Element; damage: number };
   /** Observes a successful Intro by another party member. */
   onPartyIntro?(state: State): Support | undefined;
   onPartyDamage?(damage: PartyDamage, state: State): { group: string; seconds: number; gain: Gain }[];
@@ -261,7 +287,12 @@ export interface CharacterModel {
   coordinatedOutro?: {
     /** Whether the outgoing hit qualifies for coordinated attack effects. */
     coordinated: boolean;
+    sequenceMin?: number;
+    trigger?: 'skillHit';
+    /** The recipient's triggering damage category when no explicit trigger is supplied. */
     damageType?: 'heavy' | 'basic';
+    /** An outgoing attack with its own category uses the regular follow-up hit path. */
+    hitDamageType?: NonNullable<Action['damageType']>;
     source: string;
     seconds: number;
     cooldown: number;
@@ -271,10 +302,13 @@ export interface CharacterModel {
     damageId?: (sequence: number) => number;
   };
   cooldownGroups?: readonly string[];
-  /** Charge gauges start full and recover one use at a time through cooldownReady. */
-  recharges?: Record<string, { group: string; seconds: number }>;
+  /** Start full. Each declared cooldown interval restores the specified amount (one by default). */
+  recharges?: Record<string, { group: string; seconds: number; amount?: number }>;
   clearStatesOnEcho?: readonly string[];
+  onEchoFinish?(airborne: boolean, state: State): Support | undefined;
   clearStatesOnDodgeSuccess?: readonly string[];
+  onDodgeSuccess?(state: State): Support | undefined;
+  onTuneBreak?(state: State): Support | undefined;
   onDamageTaken?(state: State): Support | undefined;
   damageTakenAction?(state: State): string | undefined;
   expiryAction?(name: string, state: State): string | undefined;
@@ -319,7 +353,7 @@ export interface CharacterModel {
   check?(action: string, state: State): Blocked | undefined;
 }
 
-export type DamageCategory = NonNullable<Action['damageType']> | 'echo' | 'outro';
+export type DamageCategory = NonNullable<Action['damageType']> | 'echo' | 'outro' | 'tool';
 
 /** Type-specific damage bonuses only apply to their declared damage category. */
 export function modifierApplies(stat: Modifier['stat'], type?: DamageCategory) {
@@ -350,7 +384,7 @@ export type Assumption =
   | { type: 'periodicTick'; state?: string; coordinatedCrit?: boolean }
   | { type: 'periodicReset' }
   | { type: 'stateExpired'; state: string }
-  | { type: 'cooldownReady'; group: string }
+  | { type: 'cooldownReady'; group: string; count?: number }
   | { type: 'targetState'; state: string; active: boolean };
 export type CastCommand = ({ type: 'execute'; action: string; holdHits?: number } | { type: 'input'; input: Input }) & {
   coordinatedCrit?: boolean;
@@ -387,7 +421,7 @@ type EventDetails =
   | {
       type: 'echoHit';
       attribute?: 'maxHp' | 'defense';
-      element?: 'havoc' | 'electro' | 'fusion' | 'spectro';
+      element?: Element;
       skillLevel: number;
       source: number;
       target: string;
@@ -397,30 +431,44 @@ type EventDetails =
       modifiers: Modifier[];
     }
   | { type: 'equipment'; source: string; stacks: number; seconds?: number; extensionSeconds?: number; key?: string }
-  | {
+  | ({
       type: 'outroHit';
       damageId?: number;
       source: number;
       action: string;
       target: string;
-      node: number;
-      rateSource: 'description';
       attackMultiplier: number;
       modifiers: Modifier[];
       snapshot?: string;
-    }
+    } & (
+      | { rateSource: 'description'; node: number; element?: never }
+      | { rateSource: 'equipment'; node?: never; element: Element }
+    ))
   | {
       type: 'coordinatedOutro';
       source: string;
       seconds: number;
       cooldown: number;
       count: number;
-      damageType: 'heavy' | 'basic';
+      damageType?: 'heavy' | 'basic';
+      trigger?: 'skillHit';
+      hitDamageType?: NonNullable<Action['damageType']>;
     }
   | { type: 'swap'; active: boolean }
   | { type: 'debuff'; seconds?: number; source: string; target: string; refresh: boolean }
+  | { type: 'frazzle'; source: number; target: string; before: number; after: number; action: string }
+  | {
+      type: 'frazzleDamage';
+      source: number;
+      target: string;
+      stacks: number;
+      level?: number;
+      modifiers: TargetModifier[];
+      nextIntervalSeconds?: number;
+    }
   | { type: 'heal'; source: string; missingHpRatio: number; amount?: number }
   | { type: 'additionalDamage'; source: string; ratio: number; target: string; damageIds: readonly number[] }
+  | { type: 'toolDamage'; source: number; action: string; target: string; element: Element; amount: number }
   | { type: 'dodgeSuccess' }
   | { type: 'sprint' }
   | { type: 'damageTaken' }
@@ -435,12 +483,14 @@ type EventDetails =
   | {
       type: 'cast';
       action: string;
+      echoCast?: true;
       estimatedResource?: string;
       hitTiming?: HitTiming;
       continuation?: boolean;
       preparation?: boolean;
     }
   | { type: 'cooldown'; group: string; active: boolean; seconds?: number; source?: string }
+  | { type: 'cooldownReduction'; group: string; seconds: number; source: string }
   | { type: 'state'; state: string; active: boolean; seconds?: number }
   | {
       type: 'resource';
@@ -451,7 +501,7 @@ type EventDetails =
       /** Credit before the cap for gains, actual deduction for costs. */
       amount: number;
       kind: ResourceKind;
-      /** `hit:<damageId>`, `echo:<name>`, `fixed:<name>`, `gain:<action>:<trigger>`, `gain:damageTaken`, `cost:<action>` or `state:<name>`. */
+      /** `hit:<damageId>`, `echo:<name>`, `fixed:<name>`, `gain:<action>:<trigger>`, `gain:damageTaken`, `gain:dodgeSuccess`, `cost:<action>` or `state:<name>`. */
       source: string;
       /** Raw amount credited to this gauge before efficiency. */
       base?: number;

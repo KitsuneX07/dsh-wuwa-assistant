@@ -7,6 +7,7 @@ import {
   type Gain,
   type Modifier,
   type State,
+  type TargetModifier,
 } from './model.ts';
 
 export interface Buff extends Modifier {
@@ -43,6 +44,9 @@ export interface Shield {
   bonus?: number;
 }
 export interface Support {
+  frazzle?: { stacks: number; preventDecay?: { source: string; seconds: number } };
+  targetModifiers?: readonly (TargetModifier & { seconds: number })[];
+  removeTargetModifiers?: readonly string[];
   hits?: FollowUp[];
   shields?: readonly Shield[];
   states?: { name: string; seconds?: number }[];
@@ -52,6 +56,8 @@ export interface Support {
   costs?: readonly { resource: string; amount: number }[];
   removeStates?: readonly string[];
   cooldowns?: readonly { group: string; seconds: number }[];
+  /** Reduce an active character cooldown. Unknown durations still require cooldownReady. */
+  cooldownReductions?: readonly { group: string; seconds: number }[];
   staminaGain?: number;
   damageReduction?: readonly { source: string; ratio: number }[];
   buffs?: readonly Buff[];
@@ -129,11 +135,13 @@ export function startSupport(
       .map(({ source, stat, value }) => ({ source, stat, value }));
   }
   function currentAttack() {
-    const extra = [...modifiers(), ...externalModifiers()].reduce(
-      (s, m) => (m.stat === 'attackPercent' ? s + m.value : s),
-      0,
-    );
-    return stats && stats.attack + extra * stats.baseAttack;
+    if (!stats) return;
+    let attack = stats.attack;
+    for (const modifier of [...modifiers(), ...externalModifiers()]) {
+      if (modifier.stat === 'attackPercent') attack += stats.baseAttack * modifier.value;
+      if (modifier.stat === 'attackFlat') attack += modifier.value;
+    }
+    return attack;
   }
   function currentDefense() {
     const percent = [...modifiers(), ...externalModifiers()].reduce(
