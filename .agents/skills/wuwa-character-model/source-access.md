@@ -1,42 +1,54 @@
-# 原始数据与视频取证
+# 默认资料来源与取证方法
 
-当 Nanoka 网页无法直接读取技能数据、攻略视频缺少章节或字幕，或需要补查可能改变关键结果的机制时使用本参考。优先取得开发者指定版本与来源的资料，将实际使用的版本、URL 和片段时间戳记录在角色记录中。
+开发者未另行指定时，默认从本地 [Nanoka 数据表](#nanoka-数据表)取技能文本、倍率与回能，用[鱼头角色页](#鱼头角色页)核对回路、连招及切人机制。开发者提供视频时，再按[视频取证步骤](#b-站视频)核对实战。没有视频也可直接适配，无需索要链接。角色记录写明实际使用的版本、出处和视频时间戳。资料缺失或冲突时按[资料采信与数值可信度](../../../dev-docs/combat/combat-simulator-plan.md#资料采信与数值可信度)决定是否补查。
 
 ## Nanoka 数据表
 
-角色网页路径为 `https://ww.nanoka.cc/character/<角色ID>`。对应的版本化原始 JSON 可直接读取。先按开发者指定版本或现有模型的 `dataVersion` 确定版本，避免混用版本。
+从仓库根目录用 [`tools/nanoka-source.mjs`](../../../tools/nanoka-source.mjs) 读取并校验本地文件。`readSource()` 读取 [`vendor/nanoka/source.json`](../../../vendor/nanoka/source.json) 的版本、来源与文件锁。用索引的 `zh` 和属性核对数字 ID，同名多 ID 时再对照已有模型。首次实装版本只决定角色目录，数据版本取 `source.version`，开发者指定其他版本时单独核对。
 
-| 数据 | 原始 JSON 路径（相对于 `https://static.nanoka.cc/ww/<版本>/`） |
-| --- | --- |
-| 角色 | `zh/character/<角色ID>.json` |
-| 武器 | `zh/weapon/<武器ID>.json` |
-| 声骸 | `zh/echo/<声骸ID>.json` |
-| 合鸣效果 | `zh/sonata.json` |
+| 读取函数 | 本地根目录 | 相对路径 |
+| --- | --- | --- |
+| `readCommitted` | `vendor/nanoka/` | `character.json`、`weapon.json`、`echo.json`、`zh/echo/<ID>.json`、`zh/sonata.json` |
+| `readCached` | `.cache/nanoka/<版本>/` | `zh/character/<ID>.json`、`zh/weapon/<ID>.json` |
 
-角色详情中优先读取 `skill_trees` 的技能节点及其中的 `skill.desc`、`param`、`level`、`damage`，再读取 `chains`。每个 `damage` 条目的 `rate_lv` 除以 10000 得倍率，`energy` 除以 100 得基础共鸣回复。用技能等级表的总命中描述核对各伤害 ID 的使用次数；多个 ID 的倍率相同仍需要确认各自顺序和重复次数。
+新 worktree 可能缺少未纳入 Git 的缓存。用 `git worktree list` 找到已有缓存的工作树，核对版本后只复制所需的缓存文件到当前树同一相对位置，再用当前树的 `readCached` 校验。没有可用副本时，从 `source.url/<相对路径>` 按需补取并核对锁定的 SHA-256。校验失败时停止使用该副本，记录缺口。更新整份快照另按 [vendor 约定](../../../vendor/README.md)处理。
 
-例如，忌炎的 3.8 数据可直接下载到临时文件，并通过 Python 提取精简的倍率、回能与类型对照，避免把完整技能树、剧情和素材路径全部读入上下文。
+例如，提取忌炎的伤害 ID、一级倍率、基础共鸣回复与伤害类型，同时输出可记入角色记录的来源 URL。
 
 ```bash
-character_data=$(mktemp)
-curl -fLSs --max-time 30 \
-  https://static.nanoka.cc/ww/3.8/zh/character/1404.json \
-  -o "$character_data"
-python - "$character_data" <<'PY'
-import json, sys
-
-data = json.load(open(sys.argv[1]))
-for node, entry in data['skill_trees'].items():
-    skill = entry['skill']
-    if not skill.get('damage'):
-        continue
-    print(node, skill['name'])
-    for damage_id, hit in skill['damage'].items():
-        print(damage_id, hit['rate_lv'][0], hit['energy'], hit['type'])
-PY
+node --input-type=module -e '
+import { readSource, readCommitted, readCached } from "./tools/nanoka-source.mjs";
+const source = readSource();
+const id = 1404;
+const path = `zh/character/${id}.json`;
+const data = readCached(source, path);
+console.log(readCommitted(source, "character.json")[id].zh, source.version, `${source.url}/${path}`);
+for (const [node, { skill }] of Object.entries(data.skill_trees))
+  for (const [key, hit] of Object.entries(skill?.damage ?? {}))
+    console.log(node, skill.name, key, hit.rate_lv[0] / 10000, hit.energy / 100, hit.type);
+'
 ```
 
-上例只显示 1 级倍率供关联伤害 ID，录入模型时从同一数据源取得完整 `rate_lv` 数组。静态面板已有的版本数据见 `src/combat/builds/stats.generated.json`，生成入口见 `tools/gen-combat-stats.mjs`。
+录入模型时保留完整 `rate_lv` 数组。对照 `skill.desc`、`param`、`level`、`damage` 与 `chains` 核对总命中数和重复次数。同倍率、同回能且不改变触发的 ID 顺序可估测并记录。静态面板数据见 `src/combat/builds/stats.generated.json`。
+
+## 鱼头角色页
+
+从[鱼头的泰缇斯数据库公开接口](https://xytgfm.wiki/api/get-data)的 `data.characters` 找到对应条目。角色页为 `https://xytgfm.wiki/character/` 加上 `encodeURIComponent(条目.id)`。通常可直接用中文全名，例如[今汐](https://xytgfm.wiki/character/今汐)。只编码路径最后一段，保留站内标点。
+
+- [漂泊者（湮灭）](https://xytgfm.wiki/character/漂泊者（湮灭）)使用全角括号，和 Nanoka 的 `漂泊者·湮灭`、仓库目录 `漂泊者-湮灭` 写法不同。
+- 菲比分为[菲比（蓝）](https://xytgfm.wiki/character/菲比（蓝）)和[菲比（黄）](https://xytgfm.wiki/character/菲比（黄）)，按形态分别核对。`秧秧·玄翎`、`陆·赫斯` 等保留间隔号。
+
+页面依赖脚本渲染时可直接读同一接口。先按名字找候选，再按完整 `id` 确认。下面以漂泊者为例。
+
+```bash
+curl -fLsS --max-time 30 https://xytgfm.wiki/api/get-data | node -e '
+const { data } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+for (const c of data.characters.filter(c => c.name.includes("漂泊者")))
+  console.log(c.id, c.element, "https://xytgfm.wiki/character/" + encodeURIComponent(c.id));
+'
+```
+
+按问题选读 `circuitAnalysis`（回路）、`skillAnalysis`（技能）、`combos`（连招）、`swapPoints`（切人点）和 `advanced`（进阶）。核对实际内容，注明未标明的版本或缺失的条目。
 
 ## B 站视频
 
