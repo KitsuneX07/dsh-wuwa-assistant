@@ -158,6 +158,9 @@ function prepareHit(
       case 'electroAmplification':
         if (element === 'electro') amplification = (amplification ?? 0) + modifier.value;
         break;
+      case 'glacioAmplification':
+        if (element === 'glacio') amplification = (amplification ?? 0) + modifier.value;
+        break;
       case 'fusionAmplification':
         if (element === 'fusion') amplification = (amplification ?? 0) + modifier.value;
         break;

@@ -59,6 +59,10 @@ export interface EffectSpec {
   atMax?: readonly EffectStat[];
   /** Clear all stacks when the character leaves the field. */
   clearOnExit?: boolean;
+  /** Stacks persist but their modifiers only apply in this field position. */
+  field?: 'active' | 'inactive';
+  /** On an explicit Outro, consume a full stack gauge and activate this effect. */
+  handoverFrom?: string;
   /** Fixed resonance energy credited on trigger; never scaled by Energy Regen. */
   resonance?: number;
   /** Healing credited on trigger as a fraction of max HP. */
@@ -386,6 +390,15 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
       }
     });
   }
+  function handover(events: BattleEvent[]) {
+    for (const effect of effects) {
+      if (!effect.handoverFrom) continue;
+      const from = effects.find(candidate => candidate.key === effect.handoverFrom);
+      if (!from || (stacks.get(from.key) ?? 0) < from.max) continue;
+      setStacks(from, 0, events);
+      setStacks(effect, 1, events);
+    }
+  }
   function exit(events: BattleEvent[]) {
     for (const effect of effects) {
       if (!effect.clearOnExit) continue;
@@ -407,6 +420,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
         continue;
       }
       if (!stateful(effect)) continue;
+      if (effect.field && (effect.field === 'active') !== isActive()) continue;
       const count = stacks.get(effect.key);
       if (!count) continue;
       for (const { stat, value } of effect.stats)
@@ -460,6 +474,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     tick,
     reset,
     exit,
+    handover,
     teamTuneBreak,
     coordinatedCritBuff: loadout.sonata?.coordinatedCritBuff,
     onHeal: loadout.sonata?.onHeal,

@@ -81,7 +81,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('damageTaken') }),
   z.strictObject({ type: z.literal('defeat') }),
   z.strictObject({ type: z.literal('pickup'), state: name }),
-  z.strictObject({ type: z.literal('periodicTick'), state: name.optional() }),
+  z.strictObject({ type: z.literal('periodicTick'), state: name.optional(), coordinatedCrit: z.boolean().optional() }),
   z.strictObject({ type: z.literal('periodicReset') }),
   z.strictObject({ type: z.literal('tuneBreak') }),
   z.strictObject({ type: z.literal('cooldownReady'), group: name }),
@@ -102,6 +102,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
   const args = z.strictObject({
     character: z.union([
       z.literal(1102),
+      z.literal(1105),
       z.literal(1103),
       z.literal(1604),
       z.literal(1601),
@@ -117,7 +118,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
     compareEcho: z
       .strictObject({
         slot: z.int().min(1).max(5),
-        mainStat: z.enum(['攻击', '热熔伤害加成', '湮灭伤害加成', '衍射伤害加成']).optional(),
+        mainStat: z.enum(['攻击', '热熔伤害加成', '湮灭伤害加成', '衍射伤害加成', '冷凝伤害加成']).optional(),
         sonataId: z.int().positive().optional(),
       })
       .optional()
@@ -155,6 +156,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '咩咩加油歌',
           '潜谋',
           '散势',
+          '挥毫',
+          '点睛',
         ]),
       )
       .max(2)
@@ -163,6 +166,10 @@ export function combatTool(text: Text, credentials?: Credentials) {
     sequence: z.int().min(0).max(6).optional(),
     resources: z
       .strictObject({
+        灵韵: z.int().min(0).max(90).optional(),
+        极意: z.int().min(0).max(2).optional(),
+        墨鹤次数: z.int().min(0).max(27).optional(),
+        墨鹤待召: z.int().min(0).max(3).optional(),
         resonance: z.number().min(0).max(175).optional(),
         透视: z.int().min(0).max(2).optional(),
         念意: z.int().min(0).max(4).optional(),
@@ -208,9 +215,24 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '心眼',
           '焰羽',
           '空中',
+          '空中闪避已用',
+          '构形·短按可用',
+          '构形·长按可用',
+          '极意',
+          '虚实境趣',
+          '墨鹤·召唤窗口',
+          '鹤影·左',
+          '鹤影·中',
+          '鹤影·右',
+          '鹤影·左·空中',
+          '鹤影·中·空中',
+          '鹤影·右·空中',
+          '普攻进度1',
+          '普攻进度2',
+          '普攻进度3',
         ]),
       )
-      .max(4)
+      .max(12)
       .optional(),
     cooldowns: z
       .array(
@@ -230,6 +252,10 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '脉冲协臂',
           '漪澜浮录',
           '灼羽',
+          '以形写神',
+          '虚实境趣',
+          '墨鹤·触发间隔',
+          '墨鹤·召唤间隔',
           '纹秋',
           '容赦的沉思录',
           '风流的寓言诗',
@@ -293,6 +319,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const taoqi = options.character === 1601;
       const baizhi = options.character === 1103;
       const encore = options.character === 1203;
+      const zhezhi = options.character === 1105;
       const changli = options.character === 1205;
       const mortefi = options.character === 1204;
       const yinlin = options.character === 1302;
@@ -314,9 +341,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const conditions = battleTarget(options.character, saved ?? enemy);
       if (compareEcho) {
         const { mainStat, sonataId } = compareEcho;
-        const element = changli ? '热熔伤害加成' : jinhsi ? '衍射伤害加成' : '湮灭伤害加成';
+        const element = zhezhi ? '冷凝伤害加成' : changli ? '热熔伤害加成' : jinhsi ? '衍射伤害加成' : '湮灭伤害加成';
         if (
-          (!changli && !jinhsi && options.character !== 1604) ||
+          (!zhezhi && !changli && !jinhsi && options.character !== 1604) ||
           (!mainStat && !sonataId) ||
           (mainStat && mainStat !== '攻击' && mainStat !== element)
         )
@@ -330,7 +357,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         if (
           row?.character?.id !== options.character ||
           row.character.element.id !==
-            (fusion ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi ? 1 : spectro ? 5 : 6)
+            (fusion ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi || zhezhi ? 1 : spectro ? 5 : 6)
         )
           throw new Error(
             taoqi
@@ -355,7 +382,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
                                 ? text.changliMissing
                                 : jinhsi
                                   ? text.jinhsiMissing
-                                  : text.combatMissing,
+                                  : zhezhi
+                                    ? text.zhezhiMissing
+                                    : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -402,6 +431,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (changli) notices.push(text.changliScope);
       if (baizhi) notices.push(text.baizhiScope);
       if (taoqi) notices.push(text.taoqiScope);
+      if (zhezhi) notices.push(text.zhezhiScope);
       if (jinhsi) notices.push(text.jinhsiScope);
       if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
       if (prepared && options.hp === undefined && equipmentNeedsHp(prepared.equipment))
@@ -450,7 +480,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
                                 ? '离火'
                                 : jinhsi
                                   ? '韶光'
-                                  : '暗流'),
+                                  : zhezhi
+                                    ? '灵韵'
+                                    : '暗流'),
         );
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         // 逐条资源台账：来源、原始量、效率、标称消耗与溢出都可追溯，便于按相邻两次解放的区间取数。

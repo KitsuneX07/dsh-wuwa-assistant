@@ -177,6 +177,7 @@ export interface Modifier {
     | 'glacioBonus'
     | 'electroAmplification'
     | 'fusionAmplification'
+    | 'glacioAmplification'
     | 'defenseIgnore'
     | 'energyRegen'
     | 'amplification'
@@ -220,6 +221,12 @@ export interface PeriodicDamage {
 }
 export interface CharacterModel {
   onPartyDamage?(damage: PartyDamage, state: State): { group: string; seconds: number; gain: Gain }[];
+  /** A direct hit by the active party member may arm delayed coordinated damage. */
+  onActiveDamage?(state: State): Support | undefined;
+  /** A named explicit tick may emit delayed damage after a qualifying active hit. */
+  delayedAttack?: { state: string; tick(state: State): { hits: FollowUp[]; effect: Support } | undefined };
+  /** Fixed energy credited to the next Intro recipient when this passive is unlocked. */
+  handoverEnergy?: { passive: string; amount: number };
   coordinatedAttack?(trigger: CoordinatedTrigger, state: State): CoordinatedAttack | undefined;
   echoCastEnergy?: { source: string; sequence: number; amount: number; seconds: number };
   transfer?: Transfer | readonly Transfer[];
@@ -268,6 +275,8 @@ export interface CharacterModel {
   hitEnergy: Record<number, number>;
   modeledSequences: readonly number[];
   resources: Record<string, number>;
+  /** Sequence-dependent gauge limits override the default maximum. */
+  resourceMax?(resource: string, sequence: number): number | undefined;
   actions: readonly Action[];
   validInitialState(state: State): boolean;
   modifiers?(action: Pick<Action, 'damageType' | 'node'>, state: State): Modifier[];
@@ -306,7 +315,7 @@ export type Assumption =
   | { type: 'defeat' }
   | { type: 'pickup'; state: string }
   | { type: 'allyDefeated'; character: number }
-  | { type: 'periodicTick'; state?: string }
+  | { type: 'periodicTick'; state?: string; coordinatedCrit?: boolean }
   | { type: 'periodicReset' }
   | { type: 'stateExpired'; state: string }
   | { type: 'cooldownReady'; group: string }
@@ -422,6 +431,7 @@ type EventDetails =
       action: string;
       node: number;
       critical?: true;
+      coordinated?: true;
       attribute?: 'maxHp' | 'defense';
       rateBonus?: number;
       rateBonusByLevel?: readonly number[];
