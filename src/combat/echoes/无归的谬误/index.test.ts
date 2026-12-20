@@ -13,6 +13,7 @@ test('玻色星仪的攻击加成不加入无归的谬误生命上限计伤', ()
   const echoHit = cast.events.find(e => e.type === 'echoHit');
   assert.ok(echoHit);
   assert.equal(echoHit.attribute, 'maxHp');
+  assert.equal(echoHit.element, 'spectro');
   assert.ok(echoHit.modifiers.some(m => m.source === '玻色星仪' && m.stat === 'attackPercent' && m.value === 0.12));
   const setup = {
     level: 90,
@@ -22,7 +23,7 @@ test('玻色星仪的攻击加成不加入无归的谬误生命上限计伤', ()
     critDamage: 1.5,
     maxHp: 12000,
     skillLevels: {},
-    enemy: { id: 'enemy', level: 100, havocResistance: 0.1 },
+    enemy: { id: 'enemy', level: 100, havocResistance: 0.4, spectroResistance: 0.1 },
   };
   const damage = settleCharacterDamage(1604, [cast.events], setup);
   assert.deepEqual(damage.unresolved, []);

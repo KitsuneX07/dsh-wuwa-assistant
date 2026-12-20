@@ -46,6 +46,7 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
 };
 const passivesByCharacter: Record<number, string[]> = {
   1102: ['凝冰', '瀑雪'],
+  1103: ['泛音区间', '激策回馈'],
   1203: ['生气的黑咩', '咩咩加油歌'],
   1204: ['密接和应', '节奏自由'],
   1302: ['浸渍痛楚', '目标专注'],
@@ -110,7 +111,7 @@ export function prepareCombatant(
               ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
               : (c.id === 1102 || c.id === 1405) && heron
                 ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
-                : c.element.id === 5 && fallacy
+                : (c.element.id === 5 || c.id === 1103) && fallacy
                   ? 无归的谬误(enemy.echoSkillLevel ?? 5)
                   : c.element.id === 6 && lead?.id === 6000090
                     ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
@@ -140,10 +141,10 @@ export function prepareCombatant(
     ...(c.element.id === 2 && { fusionBonus: percent('热熔伤害加成') }),
     ...(c.id === 1302 && { electroBonus: percent('导电伤害加成') }),
     ...(c.element.id === 4 && { aeroBonus: percent('气动伤害加成') }),
-    ...(c.id === 1102 && { glacioBonus: percent('冷凝伤害加成') }),
+    ...(c.element.id === 1 && { glacioBonus: percent('冷凝伤害加成') }),
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
-    ...(c.id === 1503 && { spectroBonus: percent('衍射伤害加成') }),
+    ...((c.element.id === 5 || fallacy) && { spectroBonus: percent('衍射伤害加成') }),
     ...((c.id === 1102 || c.id === 1604 || c.id === 1204) && { havocBonus: percent('湮灭伤害加成') }),
     skillLevels,
     typeBonus: {
@@ -167,6 +168,8 @@ export function prepareCombatant(
   const healingStats = {
     attack: stats.攻击,
     baseAttack: panel.baseAttack,
+    maxHp: stats.生命,
+    baseHp: panel.breakdown.生命?.base,
     skillLevels,
     healingBonus: percent('治疗效果加成'),
   };

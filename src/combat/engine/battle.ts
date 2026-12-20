@@ -1,4 +1,4 @@
-import { startSupport, type FollowUp } from './support.ts';
+import { startSupport, type FollowUp, type Healing } from './support.ts';
 import { startEquipment } from './equipment.ts';
 import { createEstimates } from './estimates.ts';
 import {
@@ -65,6 +65,7 @@ export interface TeamHooks {
   ) => void;
   allyHit?: (coordinatedCrit?: boolean) => BattleEvent[];
   efficiency: number;
+  healRecipients?: (heal: Healing, amount: number) => { character: number; restored?: number }[];
   supportModifiers?: () => Modifier[];
   hitModifiers?: (type: DamageCategory) => Modifier[];
   share: (hundredths: number, source: string) => void;
@@ -141,6 +142,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     resources[name] = { value: options.resources?.[name] ?? 0, max, confidence: 'confirmed' };
   // Count known gains separately. An estimated full gauge is certain only once these alone reach the cap.
   const guaranteed = Object.fromEntries(Object.entries(resources).map(([name, gauge]) => [name, gauge.value]));
+  const uncertainUpper = new Set<string>();
   const passives = new Set(options.passives);
   for (const name of passives) if (!model.passives.includes(name)) throw new RangeError('unknown_passive');
   const cooldowns = new Set<string>();
@@ -180,13 +182,19 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     sequence,
     previous: undefined as string | undefined,
   };
-  const support = startSupport(state, hp, initial.healingStats, model.lowHpHealing, gear.onHeal, () => [
-    ...gear.modifiers(),
-    ...(team?.supportModifiers?.() ?? []),
-  ]);
+  const support = startSupport(
+    state,
+    hp,
+    initial.healingStats,
+    model.lowHpHealing,
+    gear.onHeal,
+    () => [...gear.modifiers(), ...(team?.supportModifiers?.() ?? [])],
+    team?.healRecipients,
+  );
   if (!model.validInitialState(state)) throw new RangeError('invalid_state');
   const periodicDamage = model.periodicDamage ?? [];
   const ticks = new Map<string, number>();
+  const tickCount = (effect: PeriodicDamage) => (typeof effect.count === 'number' ? effect.count : effect.count(state));
   const snapshots = new Map<string, DamageSnapshot>();
   interface DamageSnapshot {
     state: string;
@@ -245,8 +253,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       ...(periodicDamage.length && {
         periodicDamage: periodicDamage
           .filter(effect => states.has(effect.state))
-          .map(({ state, count, interval }) => ({ state, remaining: count - (ticks.get(state) ?? 0), interval })),
+          .map(effect => ({
+            state: effect.state,
+            remaining: tickCount(effect) - (ticks.get(effect.state) ?? 0),
+            interval: effect.interval,
+          })),
       }),
+      ...(support.periodic().length && { periodicHealing: support.periodic() }),
       debuffs: [...debuffs],
       passives: [...passives],
       ...(stamina === undefined ? {} : { stamina }),
@@ -272,21 +285,30 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     base?: number;
     efficiency?: number;
     origin?: number;
+    confidence?: 'confirmed' | 'estimated';
   }
   function recover(resource: string, hundredths: number, events: BattleEvent[], credit: Credit) {
-    if (!hundredths) return;
+    if (!hundredths && credit.confidence !== 'estimated') return;
     const before = resources[resource];
     energyGain[resource] = (energyGain[resource] ?? 0) + hundredths;
     const total = energyBase[resource] * 100 + energyGain[resource];
     const value = Math.min(before.max, total / 100);
-    const after = { ...before, value };
-    guaranteed[resource] = value;
+    const confidence = credit.confidence ?? 'confirmed';
+    if (confidence === 'estimated') uncertainUpper.add(resource);
+    else if (before.confidence === 'confirmed') guaranteed[resource] = value;
+    else guaranteed[resource] = Math.min(before.max, guaranteed[resource] + hundredths / 100);
+    if (guaranteed[resource] === before.max) uncertainUpper.delete(resource);
+    const after: Resource = {
+      ...before,
+      value,
+      confidence: guaranteed[resource] === value && !uncertainUpper.has(resource) ? 'confirmed' : 'estimated',
+    };
     resources[resource] = after;
     events.push({
       type: 'resource',
       resource,
       amount: hundredths / 100,
-      confidence: 'confirmed',
+      confidence,
       kind: credit.kind,
       source: credit.source,
       ...(credit.base === undefined ? {} : { base: credit.base }),
@@ -311,13 +333,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     const amount = effect.amount;
     const before = resources[resource];
     const confidence = estimate ? 'estimated' : 'confirmed';
-    if (estimate) estimates.apply(id, trigger, steps.length + 1, amount, condition);
-    else guaranteed[resource] = Math.min(before.max, guaranteed[resource] + amount);
+    if (estimate) {
+      estimates.apply(id, trigger, steps.length + 1, amount, condition);
+      if (estimate.mayBeHigher) uncertainUpper.add(resource);
+    } else guaranteed[resource] = Math.min(before.max, guaranteed[resource] + amount);
     const value = Math.min(before.max, before.value + amount);
+    if (guaranteed[resource] === before.max) uncertainUpper.delete(resource);
     const after: Resource = {
       max: before.max,
       value,
-      confidence: guaranteed[resource] === value ? 'confirmed' : 'estimated',
+      confidence: guaranteed[resource] === value && !uncertainUpper.has(resource) ? 'confirmed' : 'estimated',
     };
     resources[resource] = after;
     events.push({
@@ -333,7 +358,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     });
   }
 
-  function spend(resource: string, amount: number, id: string, events: BattleEvent[]) {
+  function spend(resource: string, amount: number, id: string, events: BattleEvent[], estimated = false) {
     const before = resources[resource];
     // The gauge pays what it holds. Nothing is granted first and it never goes below zero; the declared
     // cost stays on the event so an interval between two casts can be reconstructed.
@@ -344,6 +369,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       confidence: paid === before.value ? 'confirmed' : before.confidence,
     };
     resources[resource] = after;
+    if (after.value === 0) uncertainUpper.delete(resource);
     guaranteed[resource] = Math.max(0, guaranteed[resource] - paid);
     energyBase[resource] = after.value;
     energyGain[resource] = 0;
@@ -356,7 +382,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       nominal: amount,
       kind: 'cost',
       source: `cost:${id}`,
-      confidence: 'confirmed',
+      confidence: estimated || (before.confidence === 'estimated' && paid < amount) ? 'estimated' : 'confirmed',
     });
   }
 
@@ -379,8 +405,13 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     const rate = efficiency();
     recover('resonance', amount * rate, events, { kind: 'hit', source, base: amount / 100, efficiency: rate, origin });
   }
-  function fixed(amount: number, events: BattleEvent[], source: string) {
-    recover('resonance', amount * 100, events, { kind: 'fixed', source, base: amount });
+  function fixed(amount: number, events: BattleEvent[], source: string, estimated = false) {
+    recover('resonance', amount * 100, events, {
+      kind: 'fixed',
+      source,
+      base: amount,
+      ...(estimated && { confidence: 'estimated' }),
+    });
   }
   if (team)
     team.receive = (amount, source, origin) => {
@@ -485,6 +516,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         action: source,
         node,
         damageType,
+        ...(follow.attribute && { attribute: follow.attribute }),
+        ...(follow.rateBonus && { rateBonus: follow.rateBonus }),
         ...(damageId === undefined
           ? { attackMultiplier: follow.attackMultiplier, rateSource: 'description' as const }
           : { damageId }),
@@ -633,7 +666,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (action?.damageType && action.hold && hold !== undefined) {
       const extra = Array<number>(hold - action.hold.min).fill(action.hold.damageId);
       const end = action.hits.length - (action.hold.finisherHits ?? 1);
-      action = { ...action, hits: [...action.hits.slice(0, end), ...extra, ...action.hits.slice(end)] };
+      action = {
+        ...action,
+        hits: [...action.hits.slice(0, end), ...extra, ...action.hits.slice(end)],
+        staminaCost: (action.staminaCost ?? 0) + extra.length * (action.staminaPerExtraHit ?? 0),
+      };
     }
     if (!action) return { ok: false as const, reason: { type: 'unknown_action' } as const };
     const counter = action.counter === true || (state.previous === 'dodgeSuccess' && action.input === 'basicAttack');
@@ -649,6 +686,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         action: action.id,
         ...dependency,
         ...(action.continuation ? { continuation: true } : {}),
+        ...(action.preparation ? { preparation: true } : {}),
         ...(hitTiming ? { hitTiming } : {}),
       },
     ];
@@ -663,7 +701,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (action.swap === 'out')
       for (const name of model.clearDebuffsOnExit ?? [])
         if (debuffs.delete(name)) events.push({ type: 'state', state: name, active: false });
-    if (!action.continuation) gear.cast(action.input, events, { counter });
+    if (!action.continuation && !action.preparation) gear.cast(action.input, events, { counter });
     const scheduled = periodicDamage.find(effect => effect.snapshot && effect.state === action.enter);
     const beforeExit = scheduled && action.swap === 'out' ? snapshotDamage(scheduled) : undefined;
     if (action.swap) {
@@ -677,7 +715,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       events.push({ type: 'stamina', before, after: stamina });
     }
     for (const { resource, amount } of [...(action.cost ? [action.cost] : []), ...(action.additionalCosts ?? [])]) {
-      spend(resource, amount, action.id, events);
+      spend(resource, amount, action.id, events, estimatedResource === resource);
     }
     if (action.cooldown) {
       cooldowns.add(action.cooldown);
@@ -692,7 +730,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     gain(action.id, 'cast', action.extraGain, events);
     if (action.castEnergy) {
       const { amount, source } = action.castEnergy;
-      fixed(amount, events, `fixed:${source}`);
+      fixed(amount, events, `fixed:${source}`, estimatedResource !== undefined);
     }
     const effect = model.onCast?.(action, state);
     if (effect) {
@@ -707,7 +745,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       const { source, seconds, cooldown, count } = model.coordinatedOutro;
       events.push({ type: 'coordinatedOutro', source, seconds, cooldown, count, damageType: 'heavy' });
     }
-    if (action.input === 'resonanceSkill' && !action.continuation) {
+    if (action.input === 'resonanceSkill' && !action.continuation && !action.preparation) {
       const start = events.length;
       advanceIntervals(gap, events);
       const trigger = { type: 'skillCast' } as const;
@@ -739,6 +777,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           action: action.id,
           node: action.node,
           damageId,
+          ...(action.attribute && { attribute: action.attribute }),
           damageType: action.damageType,
           modifiers: [
             ...(model.modifiers?.(action, state) ?? []),
@@ -845,22 +884,46 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (!gear.knowsDefeat()) return { ok: false as const, reason: { type: 'not_applicable' } as const };
       events.push({ type: 'defeat' });
       gear.defeat(events);
+    } else if (change.type === 'pickup') {
+      const effect = model.pickup?.(change.state, state);
+      if (!effect || (!state.active && !team))
+        return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      states.delete(change.state);
+      events.push(change, { type: 'state', state: change.state, active: false });
+      support.apply(effect, events);
+    } else if (change.type === 'allyDefeated') {
+      const revival = model.allyRevival;
+      if (
+        !team ||
+        !revival ||
+        sequence < revival.sequence ||
+        change.character === model.id ||
+        cooldowns.has(revival.source)
+      )
+        return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      cooldowns.add(revival.source);
+      events.push(
+        { type: 'revival', source: revival.source, character: change.character, ratio: 1 },
+        { type: 'cooldown', group: revival.source, seconds: revival.cooldown, active: true },
+      );
     } else if (change.type === 'periodicTick') {
       const scheduled = periodicDamage.filter(
         effect =>
           (change.state === undefined || change.state === effect.state) &&
           states.has(effect.state) &&
-          (ticks.get(effect.state) ?? 0) < effect.count,
+          (ticks.get(effect.state) ?? 0) < tickCount(effect),
       );
-      if (scheduled.length > 1 || (change.state !== undefined && !scheduled.length))
+      const healing = support.periodic().filter(effect => change.state === undefined || change.state === effect.state);
+      if (scheduled.length + healing.length > 1 || (change.state !== undefined && !scheduled.length && !healing.length))
         return { ok: false as const, reason: { type: 'not_applicable' } as const };
       const periodic = model.onPeriodicTick?.(state);
-      if (!scheduled.length && !periodic && !state.active)
+      if (!scheduled.length && !healing.length && !periodic && !state.active)
         return { ok: false as const, reason: { type: 'off_field' } as const };
-      if (!scheduled.length && !periodic && !gear.knowsPeriodic())
+      if (!scheduled.length && !healing.length && !periodic && !gear.knowsPeriodic())
         return { ok: false as const, reason: { type: 'not_applicable' } as const };
       events.push(change);
       if (scheduled[0]) tickDamage(scheduled[0], events);
+      if (healing[0]) support.tick(healing[0].state, events);
       // A named tick advances just that damage effect.
       if (change.state === undefined) {
         if (state.active) gear.tick(events);
@@ -891,13 +954,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       const wasState = states.has(change.state);
       const scheduled = wasState && periodicDamage.find(effect => effect.state === change.state);
       if (scheduled) {
-        for (let i = ticks.get(scheduled.state) ?? 0; i < scheduled.count; ++i) tickDamage(scheduled, events);
+        for (let i = ticks.get(scheduled.state) ?? 0; i < tickCount(scheduled); ++i) tickDamage(scheduled, events);
         ticks.delete(scheduled.state);
       }
       if (model.expiringResources?.includes(change.state) && resources[change.state].value > 0) {
         const before = resources[change.state];
         const after = { ...before, value: Math.max(0, before.value - 1) };
-        if (after.value === 0) after.confidence = 'confirmed';
+        if (after.value === 0) {
+          after.confidence = 'confirmed';
+          uncertainUpper.delete(change.state);
+        }
         resources[change.state] = after;
         guaranteed[change.state] = Math.max(0, guaranteed[change.state] - 1);
         events.push({
@@ -933,6 +999,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         const before = resources[resource];
         const after: Resource = { value: 0, max: before.max, confidence: 'confirmed' };
         guaranteed[resource] = 0;
+        uncertainUpper.delete(resource);
         resources[resource] = after;
         events.push({
           type: 'resource',

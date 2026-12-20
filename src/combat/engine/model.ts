@@ -65,6 +65,8 @@ export interface Gain {
   amount: number;
   estimate?: {
     source: string;
+    /** This estimate may be lower than the actual gain, including a provisional zero. */
+    mayBeHigher?: boolean;
     method:
       | 'subtract_followups'
       | 'split_combo_total'
@@ -73,7 +75,8 @@ export interface Gain {
       | 'provisional_circuit'
       | 'yinlin_counter'
       | 'gauge_reading'
-      | 'encore_gauge';
+      | 'encore_gauge'
+      | 'baizhi_nonbasic';
   };
 }
 
@@ -120,6 +123,7 @@ export interface ActionBase {
   swap?: 'in' | 'out';
   cooldown?: string;
   staminaCost?: number;
+  staminaPerExtraHit?: number;
   cost?: { resource: string; amount: number };
   extraCooldown?: { group: string; seconds: number };
   castEnergy?: { source: string; amount: number };
@@ -128,6 +132,8 @@ export interface ActionBase {
   explicitVariant?: boolean;
   /** A continuation of a held skill whose cast effects have already fired. */
   continuation?: boolean;
+  /** Input prepares a skill without casting it. */
+  preparation?: boolean;
   selectionResource?: string;
   enter?: string;
   seconds?: number;
@@ -142,6 +148,7 @@ export type Action = ActionBase &
   (
     | {
         node: number;
+        attribute?: 'maxHp';
         damageType: 'resonanceSkill' | 'heavy' | 'basic' | 'liberation' | 'intro';
         hits: readonly number[];
         hitTiming?: HitTiming;
@@ -156,6 +163,7 @@ export interface Modifier {
   stat:
     | 'electroBonus'
     | 'fusionBonus'
+    | 'glacioBonus'
     | 'electroAmplification'
     | 'energyRegen'
     | 'amplification'
@@ -192,7 +200,7 @@ export interface Transfer extends Modifier {
 export type CoordinatedTrigger = { type: 'skillCast' } | { type: 'hit'; damageType: Action['damageType'] };
 export interface PeriodicDamage {
   state: string;
-  count: number;
+  count: number | ((state: State) => number);
   interval?: number;
   snapshot?: boolean;
   hit(state: State): FollowUp | { source: string; node: number; outroMultiplier: number };
@@ -223,6 +231,8 @@ export interface CharacterModel {
   onCast?(action: Action, state: State): Support;
   expiringResources?: readonly string[];
   onExpiry?(name: string, state: State): FollowUp[];
+  pickup?(name: string, state: State): Support | undefined;
+  allyRevival?: { source: string; sequence: number; cooldown: number };
   onPeriodicTick?(state: State): Support | undefined;
   periodicDamage?: readonly PeriodicDamage[];
   onFinish?(action: Action, state: State): Support;
@@ -272,6 +282,8 @@ export type Assumption =
   | { type: 'sprint' }
   | { type: 'damageTaken' }
   | { type: 'defeat' }
+  | { type: 'pickup'; state: string }
+  | { type: 'allyDefeated'; character: number }
   | { type: 'periodicTick'; state?: string }
   | { type: 'periodicReset' }
   | { type: 'stateExpired'; state: string }
@@ -289,19 +301,20 @@ export type Command = Assumption | CastCommand;
 export type BattleEvent = EventDetails & { offsetMs?: number };
 type EventDetails =
   | { type: 'shield'; source: string; amount?: number; ratio?: number; flat?: number; level?: number; seconds: number }
-  | (Buff & { type: 'buff'; refresh: boolean })
+  | (Buff & { type: 'buff'; refresh: boolean; recipient?: number })
   | (Omit<Healing, 'rates'> & {
       type: 'healing';
       level?: number;
       amount?: number;
       restored?: number;
       recipient?: number;
+      recipients?: { character: number; restored?: number }[];
       lowBonus: number;
     })
   | {
       type: 'echoHit';
       attribute?: 'maxHp';
-      element?: 'havoc' | 'electro' | 'fusion';
+      element?: 'havoc' | 'electro' | 'fusion' | 'spectro';
       skillLevel: number;
       source: number;
       target: string;
@@ -332,11 +345,20 @@ type EventDetails =
   | { type: 'sprint' }
   | { type: 'damageTaken' }
   | { type: 'defeat' }
+  | { type: 'pickup'; state: string }
+  | { type: 'revival'; source: string; character: number; ratio: number }
   | { type: 'periodicTick' }
   | { type: 'periodicReset' }
   | { type: 'tuneBreak'; source: number }
   | { type: 'stamina'; before: number; after: number }
-  | { type: 'cast'; action: string; estimatedResource?: string; hitTiming?: HitTiming; continuation?: boolean }
+  | {
+      type: 'cast';
+      action: string;
+      estimatedResource?: string;
+      hitTiming?: HitTiming;
+      continuation?: boolean;
+      preparation?: boolean;
+    }
   | { type: 'cooldown'; group: string; active: boolean; seconds?: number; source?: string }
   | { type: 'state'; state: string; active: boolean; seconds?: number }
   | {
@@ -368,6 +390,8 @@ type EventDetails =
       action: string;
       node: number;
       critical?: true;
+      attribute?: 'maxHp';
+      rateBonus?: number;
       damageType: NonNullable<Action['damageType']>;
       modifiers: Modifier[];
       snapshot?: string;

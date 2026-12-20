@@ -80,6 +80,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('sprint') }),
   z.strictObject({ type: z.literal('damageTaken') }),
   z.strictObject({ type: z.literal('defeat') }),
+  z.strictObject({ type: z.literal('pickup'), state: name }),
   z.strictObject({ type: z.literal('periodicTick'), state: name.optional() }),
   z.strictObject({ type: z.literal('periodicReset') }),
   z.strictObject({ type: z.literal('tuneBreak') }),
@@ -101,6 +102,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
   const args = z.strictObject({
     character: z.union([
       z.literal(1102),
+      z.literal(1103),
       z.literal(1604),
       z.literal(1503),
       z.literal(1404),
@@ -128,6 +130,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
     passives: z
       .array(
         z.enum([
+          '泛音区间',
+          '激策回馈',
           '凝冰',
           '瀑雪',
           '变格',
@@ -154,6 +158,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       .strictObject({
         resonance: z.number().min(0).max(175).optional(),
         透视: z.int().min(0).max(2).optional(),
+        念意: z.int().min(0).max(4).optional(),
         光合能量: z.int().min(0).max(4).optional(),
         气: z.number().min(0).max(120).optional(),
         破阵值: z.number().min(0).max(60).optional(),
@@ -169,6 +174,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
     states: z
       .array(
         z.enum([
+          '忧昙',
+          '天籁',
+          '频隙回响',
           '架势姿态',
           '特殊行气反击',
           '林间青枝',
@@ -190,6 +198,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         z.enum([
           'resonanceSkill',
           'liberation',
+          '被回应的祈愿',
           '加强音',
           '虚伪的赞美诗',
           '拢音',
@@ -260,6 +269,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
       const { steps = [], saved, enemy, compareEcho, ...options } = parsed.data;
+      const baizhi = options.character === 1103;
       const encore = options.character === 1203;
       const mortefi = options.character === 1204;
       const yinlin = options.character === 1302;
@@ -286,24 +296,26 @@ export function combatTool(text: Text, credentials?: Credentials) {
         if (
           row?.character?.id !== options.character ||
           row.character.element.id !==
-            (encore || mortefi ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua ? 1 : verina ? 5 : 6)
+            (encore || mortefi ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi ? 1 : verina ? 5 : 6)
         )
           throw new Error(
-            encore
-              ? text.encoreMissing
-              : mortefi
-                ? text.mortefiMissing
-                : yinlin
-                  ? text.yinlinMissing
-                  : jiyan
-                    ? text.jiyanMissing
-                    : jianxin
-                      ? text.jianxinMissing
-                      : sanhua
-                        ? text.sanhuaMissing
-                        : verina
-                          ? text.verinaMissing
-                          : text.combatMissing,
+            baizhi
+              ? text.baizhiMissing
+              : encore
+                ? text.encoreMissing
+                : mortefi
+                  ? text.mortefiMissing
+                  : yinlin
+                    ? text.yinlinMissing
+                    : jiyan
+                      ? text.jiyanMissing
+                      : jianxin
+                        ? text.jianxinMissing
+                        : sanhua
+                          ? text.sanhuaMissing
+                          : verina
+                            ? text.verinaMissing
+                            : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -347,6 +359,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
       if (encore) notices.push(text.encoreScope);
+      if (baizhi) notices.push(text.baizhiScope);
       if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
       if (prepared && options.hp === undefined && equipmentNeedsHp(prepared.equipment))
         notices.push(text.combatHpMissing);
@@ -357,6 +370,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const cast = events.find(event => event.type === 'cast');
         const shield = events.find(event => event.type === 'shield');
         const traceAssumption =
+          source.type === 'pickup' ||
           source.type === 'targetState' ||
           source.type === 'tuneBreak' ||
           source.type === 'stateExpired' ||
@@ -370,21 +384,23 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const change = changes.find(
           event =>
             event.resource ===
-            (encore
-              ? '失序值'
-              : mortefi
-                ? '怒气值'
-                : yinlin
-                  ? '审判值'
-                  : jianxin
-                    ? '气'
-                    : jiyan
-                      ? '破阵值'
-                      : sanhua
-                        ? '透视'
-                        : verina
-                          ? '光合能量'
-                          : '暗流'),
+            (baizhi
+              ? '念意'
+              : encore
+                ? '失序值'
+                : mortefi
+                  ? '怒气值'
+                  : yinlin
+                    ? '审判值'
+                    : jianxin
+                      ? '气'
+                      : jiyan
+                        ? '破阵值'
+                        : sanhua
+                          ? '透视'
+                          : verina
+                            ? '光合能量'
+                            : '暗流'),
         );
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         // 逐条资源台账：来源、原始量、效率、标称消耗与溢出都可追溯，便于按相邻两次解放的区间取数。
@@ -424,7 +440,15 @@ export function combatTool(text: Text, credentials?: Credentials) {
             ledger,
             effects,
             damageIds: hits.map(hit => hit.damageId ?? null),
-            ...(cast?.hitTiming || hits.some(hit => hit.damageId === undefined || 'snapshot' in hit) ? { hits } : {}),
+            ...(cast?.hitTiming ||
+            hits.some(
+              hit =>
+                hit.damageId === undefined ||
+                'snapshot' in hit ||
+                (hit.type === 'hit' && (hit.attribute || hit.rateBonus)),
+            )
+              ? { hits }
+              : {}),
             ...(hits.some(h => h.action !== cast?.action) ? { hitSources: hits.map(h => h.action) } : {}),
             modifiers: hits[0]?.modifiers ?? [],
           },

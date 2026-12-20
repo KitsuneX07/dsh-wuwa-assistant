@@ -105,7 +105,7 @@ export function settleDamage(
           unresolved.push({ step: index + 1, event, skillLevel, reason: 'missing_rate' });
           continue;
         }
-        multiplier = rate / 10000;
+        multiplier = rate / 10000 + (event.rateBonus ?? 0);
       } else {
         if (event.type === 'echoHit') skillLevel = event.skillLevel;
         multiplier = event.attackMultiplier;
@@ -134,7 +134,7 @@ function prepareHit(
 ): DirectDamageInput {
   const type = event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
   let bonus = (setup[`${element}Bonus`] ?? 0) + (setup.typeBonus?.[type] ?? 0);
-  const maxHpScale = event.type === 'echoHit' && event.attribute === 'maxHp';
+  const maxHpScale = event.type !== 'outroHit' && event.attribute === 'maxHp';
   let attribute = maxHpScale ? setup.maxHp : setup.attack;
   if (attribute === undefined) throw new RangeError('missing_max_hp');
   let critRate = event.type === 'hit' && event.critical ? 1 : setup.critRate;
@@ -156,6 +156,9 @@ function prepareHit(
         break;
       case 'electroBonus':
         if (element === 'electro') bonus += modifier.value;
+        break;
+      case 'glacioBonus':
+        if (element === 'glacio') bonus += modifier.value;
         break;
       case 'fusionBonus':
         if (element === 'fusion') bonus += modifier.value;

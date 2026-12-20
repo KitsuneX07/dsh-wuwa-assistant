@@ -13,13 +13,14 @@ export interface Buff extends Modifier {
   maxStacks?: number;
   stacks?: number;
   seconds: number;
-  scope: 'team' | 'self' | 'active';
+  scope: 'team' | 'self' | 'active' | 'recipient';
   coordinatedOnly?: boolean;
   untilState?: string;
 }
 export interface Healing {
   source: string;
-  target: 'team' | 'active' | 'next';
+  target: 'team' | 'active' | 'next' | 'lowest';
+  attribute?: 'maxHp';
   node?: number;
   rates?: readonly (readonly [number, number])[];
   ratio?: number;
@@ -38,12 +39,22 @@ export interface Shield {
 }
 export interface Support {
   shields?: readonly Shield[];
-  states?: { name: string; seconds: number }[];
+  states?: { name: string; seconds?: number }[];
   resonance?: number;
   buffs?: readonly Buff[];
   heals?: Healing[];
+  periodicHealing?: readonly PeriodicHealing[];
+}
+export interface PeriodicHealing {
+  state: string;
+  count: number;
+  interval: number;
+  heal: Healing;
+  buff?: Buff;
 }
 interface FollowUpBase {
+  attribute?: 'maxHp';
+  rateBonus?: number;
   source: string;
   node: number;
   damageType: NonNullable<Action['damageType']>;
@@ -71,6 +82,8 @@ export interface CoordinatedAttack {
 export interface HealingStats {
   attack: number;
   baseAttack: number;
+  maxHp?: number;
+  baseHp?: number;
   healingBonus: number;
   skillLevels: Partial<Record<number, number>>;
 }
@@ -82,8 +95,10 @@ export function startSupport(
   low?: CharacterModel['lowHpHealing'],
   onHeal?: Buff,
   externalModifiers: () => Modifier[] = () => [],
+  healRecipients?: (heal: Healing, amount: number) => { character: number; restored?: number }[],
 ) {
   const buffs = new Map<string, Buff>();
+  const periodic = new Map<string, PeriodicHealing>();
   function modifiers(type?: DamageCategory, coordinated = false): Modifier[] {
     return [...buffs.values()]
       .filter(
@@ -102,6 +117,13 @@ export function startSupport(
     );
     return stats && stats.attack + extra * stats.baseAttack;
   }
+  function currentMaxHp() {
+    const percent = [...modifiers(), ...externalModifiers()].reduce(
+      (sum, modifier) => sum + (modifier.stat === 'hpPercent' ? modifier.value : 0),
+      0,
+    );
+    return stats?.maxHp === undefined ? hp?.max : stats.maxHp + (stats.baseHp ?? 0) * percent;
+  }
   function receiveHealing(amount: number) {
     if (!hp) return;
     const restored = Math.min(amount, hp.max - hp.current);
@@ -109,13 +131,18 @@ export function startSupport(
     return restored;
   }
   function apply(effect: Support, events: BattleEvent[]) {
+    for (const schedule of effect.periodicHealing ?? []) {
+      if (!schedule.count) continue;
+      periodic.set(schedule.state, { ...schedule });
+      events.push({ type: 'state', state: schedule.state, active: true, seconds: schedule.count * schedule.interval });
+    }
     for (const buff of effect.buffs ?? []) {
       const key = `${buff.source}/${buff.stat}`;
       const value = buff.maxStacks
         ? Math.min(buff.value * buff.maxStacks, (buffs.get(key)?.value ?? 0) + buff.value * (buff.stacks ?? 1))
         : buff.value;
       events.push({ ...buff, value, type: 'buff', refresh: buffs.has(key) });
-      buffs.set(key, { ...buff, value });
+      if (buff.scope !== 'recipient' || state.active) buffs.set(key, { ...buff, value });
     }
     for (const shield of effect.shields ?? []) {
       const level = stats?.skillLevels[shield.node];
@@ -138,7 +165,7 @@ export function startSupport(
       const level = heal.node && stats?.skillLevels[heal.node];
       const rate = level && heal.rates?.[level - 1];
       const { rates, ...details } = heal;
-      const attack = currentAttack();
+      const attribute = heal.attribute === 'maxHp' ? currentMaxHp() : currentAttack();
       const ratio = rate ? rate[1] / 100 : heal.ratio;
       const lowBonus =
         low &&
@@ -155,14 +182,26 @@ export function startSupport(
       const amount =
         heal.maxHpRatio !== undefined
           ? hp && hp.max * heal.maxHpRatio * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
-          : stats && attack !== undefined && ratio !== undefined
-            ? (attack * ratio + (rate ? rate[0] : 0)) * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
+          : attribute !== undefined && ratio !== undefined
+            ? (attribute * ratio + (rate ? rate[0] : 0)) * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
             : undefined;
       let restored: number | undefined;
-      if (amount !== undefined && hp && state.active && !heal.interval && heal.target !== 'next') {
+      const recipients =
+        amount !== undefined && !heal.interval && heal.attribute === 'maxHp'
+          ? healRecipients?.(heal, amount)
+          : undefined;
+      if (!recipients && amount !== undefined && hp && state.active && !heal.interval && heal.target !== 'next') {
         restored = receiveHealing(amount);
       }
-      events.push({ type: 'healing', ...details, level, amount, restored, lowBonus });
+      events.push({
+        type: 'healing',
+        ...details,
+        level,
+        amount,
+        restored,
+        lowBonus,
+        ...(recipients && { recipients }),
+      });
       if (onHeal && !heal.interval) apply({ buffs: [onHeal] }, events);
     }
   }
@@ -170,9 +209,20 @@ export function startSupport(
     apply,
     receiveHealing,
     currentAttack,
+    periodic: () => [...periodic.values()].map(({ state, count, interval }) => ({ state, remaining: count, interval })),
+    tick: (name: string, events: BattleEvent[]) => {
+      const schedule = periodic.get(name);
+      if (!schedule) return;
+      apply({ heals: [schedule.heal] }, events);
+      if (schedule.buff) apply({ buffs: [schedule.buff] }, events);
+      if (--schedule.count === 0) {
+        periodic.delete(name);
+        events.push({ type: 'state', state: name, active: false });
+      }
+    },
     modifiers,
     expire: (id: string) => {
-      let removed = false;
+      let removed = periodic.delete(id);
       for (const [key, buff] of buffs)
         if (buff.source === id || buff.untilState === id) {
           buffs.delete(key);

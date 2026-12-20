@@ -95,6 +95,20 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
       const energy: TeamHooks = {
         efficiency: energyRegen,
+        healRecipients: (heal, amount) => {
+          let recipients: number[] = [];
+          if (heal.target === 'team') recipients = [...party.keys()];
+          if (heal.target === 'active') recipients = [active];
+          if (heal.target === 'lowest') {
+            const knownHp = [...party].flatMap(([character, unit]) => {
+              const hp = unit.battle.observe().hp;
+              return hp ? [{ character, ratio: hp.current / hp.max }] : [];
+            });
+            knownHp.sort((a, b) => a.ratio - b.ratio);
+            recipients = knownHp.slice(0, 1).map(member => member.character);
+          }
+          return recipients.map(character => ({ character, restored: get(character).battle.receiveHealing(amount) }));
+        },
         supportModifiers: () => [
           ...teamBuffs(id),
           ...[...get(id).received.values()].filter(effect => !effect.damageType),
@@ -171,11 +185,27 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     const result = unit.battle.run([command]);
     if (!result.ok) return { ok: false as const, reason: result.reason };
     const events = result.events[0];
+    for (const event of events) {
+      if (event.type === 'buff' && event.scope === 'recipient') {
+        event.recipient = active;
+        if (id !== active) {
+          const received = get(active).received;
+          const key = `${event.source}/${event.stat}`;
+          event.refresh = received.has(key);
+          received.set(key, event);
+        }
+      }
+      if (event.type === 'revival') {
+        const recipient = get(event.character);
+        const hp = recipient.battle.observe().hp;
+        if (hp) recipient.battle.receiveHealing(hp.max);
+      }
+    }
     if (command.type === 'periodicTick') {
       for (const event of events) {
         if (event.type !== 'healing' || event.target !== 'active' || event.interval) continue;
         event.recipient = active;
-        if (id !== active && event.amount !== undefined)
+        if (id !== active && event.amount !== undefined && event.attribute !== 'maxHp')
           event.restored = get(active).battle.receiveHealing(event.amount);
       }
     }
@@ -186,6 +216,7 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
       if (
         cast &&
         !cast.continuation &&
+        !cast.preparation &&
         unit.model.actions.some(action => action.id === cast.action && action.input === 'resonanceSkill')
       )
         react(id, { type: 'skillCast' }, critical);
@@ -273,6 +304,17 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
   }
   function act(command: Command) {
     if (command.type === 'stateExpired') return expire(active, command.state);
+    if (command.type === 'pickup') {
+      const owner = [...party].find(
+        ([, unit]) => unit.model.pickup && unit.battle.observe().states.includes(command.state),
+      );
+      return owner ? perform(owner[0], command) : { ok: false as const, reason: { type: 'not_applicable' } as const };
+    }
+    if (command.type === 'allyDefeated') {
+      if (!party.has(command.character)) return { ok: false as const, reason: { type: 'not_applicable' } as const };
+      const owner = [...party].find(([id, unit]) => id !== command.character && unit.model.allyRevival);
+      return owner ? perform(owner[0], command) : { ok: false as const, reason: { type: 'not_applicable' } as const };
+    }
     if (command.type === 'targetState') {
       if (!isTargetCondition(command.state))
         return { ok: false as const, reason: { type: 'unknown_target_state', state: command.state } as const };

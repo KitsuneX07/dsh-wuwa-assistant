@@ -1,3 +1,5 @@
+import { baizhi } from './characters/1_0/白芷/index.ts';
+import { rates as baizhiRates } from './characters/1_0/白芷/data.ts';
 import { jianxin } from './characters/1_0/鉴心/index.ts';
 import { encore } from './characters/1_0/安可/index.ts';
 import { rates as encoreRates } from './characters/1_0/安可/data.ts';
@@ -39,6 +41,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: baizhi, rates: baizhiRates, element: 'glacio' },
   { model: encore, rates: encoreRates, element: 'fusion' },
   { model: jianxin, rates: jianxinRates, element: 'aero' },
   { model: mortefi, rates: mortefiRates, element: 'fusion' },
@@ -54,14 +57,15 @@ function lookup(character: number) {
   return entry;
 }
 // Sanhua and Mortefi can land Havoc hits with their lead Echo. Resolve missing Echo resistance per hit.
-export function validResistances(character: number, enemy: Partial<DamageSetup['enemy']>) {
+export function validResistances(character: number, enemy: Partial<DamageSetup['enemy']>, spectroEcho = false) {
   const { element } = lookup(character);
   if (enemy[`${element}Resistance`] === undefined) return false;
   if (element !== 'fusion' && enemy.fusionResistance !== undefined) return false;
   if (element !== 'electro' && enemy.electroResistance !== undefined) return false;
   if (element !== 'aero' && enemy.aeroResistance !== undefined) return false;
   if (element !== 'glacio' && enemy.glacioResistance !== undefined) return false;
-  if (element !== 'spectro' && enemy.spectroResistance !== undefined) return false;
+  if (element !== 'spectro' && character !== 1103 && !spectroEcho && enemy.spectroResistance !== undefined)
+    return false;
   return (
     character === 1405 ||
     element === 'havoc' ||
@@ -77,7 +81,14 @@ export function settleCharacterDamage(
 ) {
   const { rates, element } = lookup(character);
   if (!setup) throw new RangeError('missing_build');
-  if (!validResistances(character, setup.enemy)) throw new RangeError('invalid_resistance');
+  if (
+    !validResistances(
+      character,
+      setup.enemy,
+      events.some(step => step.some(event => event.type === 'echoHit' && event.element === 'spectro')),
+    )
+  )
+    throw new RangeError('invalid_resistance');
   return settleDamage(character, rates, events, setup, element);
 }
 

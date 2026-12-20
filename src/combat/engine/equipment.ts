@@ -106,7 +106,7 @@ export interface Equipment {
     EchoHit & {
       level: number;
       attribute?: 'maxHp';
-      element?: 'havoc' | 'electro' | 'fusion';
+      element?: 'havoc' | 'electro' | 'fusion' | 'spectro';
       firstHitResonance?: number;
       coordinatedBonus?: number;
       additionalHits?: readonly EchoHit[];
