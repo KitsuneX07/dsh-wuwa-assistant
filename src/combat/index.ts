@@ -2,6 +2,8 @@ import { taoqi } from './characters/1_0/桃祈/index.ts';
 import { changli } from './characters/1_1/长离/index.ts';
 import { rates as changliRates } from './characters/1_1/长离/data.ts';
 import { rates as taoqiRates } from './characters/1_0/桃祈/data.ts';
+import { jinhsi } from './characters/1_1/今汐/index.ts';
+import { rates as jinhsiRates } from './characters/1_1/今汐/data.ts';
 import { baizhi } from './characters/1_0/白芷/index.ts';
 import { rates as baizhiRates } from './characters/1_0/白芷/data.ts';
 import { jianxin } from './characters/1_0/鉴心/index.ts';
@@ -46,6 +48,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 export type { DamageSetup };
 const models = [
   { model: changli, rates: changliRates, element: 'fusion' },
+  { model: jinhsi, rates: jinhsiRates, element: 'spectro' },
   { model: taoqi, rates: taoqiRates, element: 'havoc' },
   { model: baizhi, rates: baizhiRates, element: 'glacio' },
   { model: encore, rates: encoreRates, element: 'fusion' },
@@ -115,7 +118,8 @@ function withBuild(options: BattleOptions, build: ReturnType<typeof prepareTempl
   return { ...options, sequence, passives, equipment, healingStats };
 }
 export function createBattle(options: BattleOptions) {
-  return startBattle(lookup(options.character).model, withBuild(options, defaultBuild(options)));
+  const { model, element } = lookup(options.character);
+  return startBattle(model, withBuild(options, defaultBuild(options)), undefined, element);
 }
 export { 千古洑流 } from './weapons/迅刀/千古洑流/index.ts';
 export { 源能机锋 } from './weapons/长刃/源能机锋/index.ts';

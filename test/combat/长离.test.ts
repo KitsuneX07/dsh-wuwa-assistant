@@ -7,6 +7,7 @@ import {
   createBattle,
   createTeam,
   prepareTemplate,
+  readLedger,
   settleCharacterDamage,
   type Input,
 } from '../../src/combat/index.ts';
@@ -284,6 +285,45 @@ test('保存练度走相同 1205 模型及技能等级、共鸣链和实际装�
   assert.equal(replay.damage?.hits[0].input.resistance, 0.2);
   assert.equal(replay.damage?.hits[1].event.damageId, 1205007101);
   assert.equal(replay.damage?.hits.at(-1)?.input.multiplier, 3.15);
+});
+
+test('长离交接今汐，热熔与衍射分别积攒韶光，只有解放享受长离加深', () => {
+  const jinhsi = 1304;
+  const team = createTeam([{ character: id }, { character: jinhsi }, { character: 1503 }]);
+  assert.ok(team.act(skill).ok);
+  assert.ok(team.act(basic).ok);
+  assert.ok(team.swap(jinhsi, 'intro').ok);
+  for (const action of [burst, skill, basic, basic, basic, basic, skill]) assert.ok(team.act(action).ok);
+  // 未声明间隔恢复，每种属性只能贡献一次直伤韶光。
+  assert.deepEqual(
+    readLedger(team.trace)
+      .filter(entry => entry.character === jinhsi && entry.resource === '韶光')
+      .map(entry => [entry.origin, entry.amount]),
+    [
+      [id, 1],
+      [jinhsi, 1],
+      [undefined, -2],
+    ],
+  );
+  const { hits, unresolved } = settleCharacterDamage(
+    jinhsi,
+    team.trace.filter(step => step.character === jinhsi).map(step => step.events),
+  );
+  assert.deepEqual(unresolved, []);
+  assert.deepEqual(
+    hits.filter(hit => hit.input.amplification).map(hit => hit.input.amplification),
+    [0.25, 0.25],
+  );
+  for (const hit of hits)
+    assert.equal(
+      hit.input.amplification,
+      hit.event.type === 'hit' && hit.event.damageType === 'liberation' ? 0.25 : undefined,
+    );
+  assert.ok(team.observe(jinhsi).states.includes('同奏'));
+  assert.ok(team.swap(id, 'intro').ok);
+  assert.ok(team.observe(jinhsi).states.includes('驭时'));
+  assert.deepEqual(team.observe(jinhsi).received, []);
+  assert.equal(team.observe(id).resources.赫羽三相次数.value, 1);
 });
 
 test('三人联动区分延奏属性与类型、下一位、到期、切出，以及莫特斐一链战技协同', () => {

@@ -125,7 +125,7 @@ export const verina: CharacterModel = {
         bonus: state.sequence >= 3 ? 0.12 : 0,
       },
     };
-    if (state.debuffs.has('光合标记')) follow.push({ ...mark, cooldown: 1 });
+    if (state.debuffs.has('光合标记')) follow.push({ ...mark, cooldown: 1, coordinated: true });
     if (action?.node === 7 && state.sequence >= 6)
       follow.push({ ...mark, source: '丰收的喜悦', heal: { ...mark.heal, source: '丰收的喜悦', target: 'team' } });
     return follow;

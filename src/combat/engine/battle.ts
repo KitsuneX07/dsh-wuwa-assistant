@@ -13,12 +13,14 @@ import {
   type CharacterModel,
   type CoordinatedTrigger,
   type DamageCategory,
+  type Element,
   type HitEffect,
   type HitTiming,
   type Gain,
   type Input,
   type Inputs,
   type Modifier,
+  type PartyDamage,
   type PeriodicDamage,
   type Resource,
   type ResourceKind,
@@ -56,6 +58,8 @@ function resolveTiming(action: Action, command: CastCommand): HitTiming | null |
 }
 
 export interface TeamHooks {
+  partyDamage?: (damage: PartyDamage) => void;
+  advancePartyDamage?: (elapsedMs: number) => void;
   timedEvents: (
     events: BattleEvent[],
     offsetMs: number,
@@ -72,7 +76,7 @@ export interface TeamHooks {
   share: (hundredths: number, source: string) => void;
   receive?: (hundredths: number, source: string, origin: number) => BattleEvent[];
 }
-export function startBattle(model: CharacterModel, options: BattleOptions, team?: TeamHooks) {
+export function startBattle(model: CharacterModel, options: BattleOptions, team?: TeamHooks, element?: Element) {
   const estimates = createEstimates(model.actions);
 
   const hp = options.hp && { ...options.hp };
@@ -208,7 +212,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     team?.healRecipients,
   );
   if (!model.validInitialState(state)) throw new RangeError('invalid_state');
-  const periodicDamage = model.periodicDamage ?? [];
+  const echoPeriodic = echo?.skillHitPeriodic;
+  const periodicDamage: readonly PeriodicDamage[] = [
+    ...(model.periodicDamage ?? []),
+    ...(echoPeriodic ? [{ ...echoPeriodic, hit: () => echoPeriodic.hit }] : []),
+  ];
   const ticks = new Map<string, number>();
   const tickCount = (effect: PeriodicDamage) => (typeof effect.count === 'number' ? effect.count : effect.count(state));
   const snapshots = new Map<string, DamageSnapshot>();
@@ -343,6 +351,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     effect: Gain | undefined,
     events: BattleEvent[],
     condition?: string,
+    origin?: number,
   ) {
     if (!effect) return;
     const { resource, estimate } = effect;
@@ -367,6 +376,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       confidence,
       amount,
       kind: trigger === 'state' ? 'state' : 'gain',
+      ...(origin === undefined ? {} : { origin }),
       source:
         trigger === 'state' ? `state:${id}` : trigger === 'damageTaken' ? 'gain:damageTaken' : `gain:${id}:${trigger}`,
       overflow: Math.max(0, before.value + amount - before.max),
@@ -486,25 +496,50 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   // Only intervals started by a known reaction can be advanced by hit spacing.
   // Initial cooldowns have no known remaining duration and require cooldownReady.
   const coordinatedRemaining = new Map<string, number>();
-  function startInterval(group: string, seconds: number, events: BattleEvent[]) {
+  const partyRemaining = new Map<string, number>();
+  function startInterval(group: string, seconds: number, events: BattleEvent[], intervals = coordinatedRemaining) {
     cooldowns.add(group);
-    coordinatedRemaining.set(group, Math.round(seconds * 1000));
+    intervals.set(group, Math.round(seconds * 1000));
     events.push({ type: 'cooldown', group, active: true, seconds });
   }
-  function advanceIntervals(elapsedMs: number, events: BattleEvent[]) {
+  function advanceIntervals(elapsedMs: number, events: BattleEvent[], intervals = coordinatedRemaining) {
     if (!elapsedMs) return;
-    for (const [group, remaining] of coordinatedRemaining) {
-      if (elapsedMs < remaining) coordinatedRemaining.set(group, remaining - elapsedMs);
+    for (const [group, remaining] of intervals) {
+      if (elapsedMs < remaining) intervals.set(group, remaining - elapsedMs);
       else {
-        coordinatedRemaining.delete(group);
+        intervals.delete(group);
         if (cooldowns.delete(group)) events.push({ type: 'cooldown', group, active: false, source: 'hitTiming' });
       }
     }
   }
-  function afterDamage(type: DamageCategory, events: BattleEvent[]) {
+  function advancePartyDamage(elapsedMs: number, events: BattleEvent[] = []) {
+    advanceIntervals(elapsedMs, events, partyRemaining);
+    return events;
+  }
+  function advanceDamageSpacing(elapsedMs: number, events: BattleEvent[]) {
+    if (!elapsedMs) return;
+    advancePartyDamage(elapsedMs, events);
+    team?.advancePartyDamage?.(elapsedMs);
+  }
+  function receivePartyDamage(damage: PartyDamage, events: BattleEvent[] = []) {
+    for (const { group, seconds, gain: credit } of model.onPartyDamage?.(damage, state) ?? []) {
+      if (cooldowns.has(group)) continue;
+      gain(group, 'hit', credit, events, undefined, damage.origin);
+      startInterval(group, seconds, events, partyRemaining);
+    }
+    return events;
+  }
+  function publishDamage(events: BattleEvent[], coordinated: boolean) {
+    if (!element) return;
+    const damage = { origin: model.id, element, coordinated };
+    receivePartyDamage(damage, events);
+    team?.partyDamage?.(damage);
+  }
+  function afterDamage(type: DamageCategory, events: BattleEvent[], coordinated = false) {
     gear.hit(type, events, debuffs);
     const effect = model.onDamage?.(type, state);
     if (effect) support.apply(effect, events);
+    if (type !== 'echo') publishDamage(events, coordinated);
   }
 
   function snapshotDamage(effect: PeriodicDamage): DamageSnapshot {
@@ -575,9 +610,16 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         damageType,
         ...(follow.attribute && { attribute: follow.attribute }),
         ...(follow.rateBonus && { rateBonus: follow.rateBonus }),
-        ...(damageId === undefined
-          ? { attackMultiplier: follow.attackMultiplier, rateSource: 'description' as const }
-          : { damageId }),
+        ...(follow.echoLevel !== undefined
+          ? {
+              damageId: follow.damageId,
+              attackMultiplier: follow.attackMultiplier,
+              rateSource: 'echo' as const,
+              skillLevel: follow.echoLevel,
+            }
+          : damageId === undefined
+            ? { attackMultiplier: follow.attackMultiplier, rateSource: 'description' as const }
+            : { damageId }),
         ...(critical ? { critical: true as const } : {}),
         target,
         ...(snapshot && { snapshot: snapshot.state }),
@@ -590,7 +632,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
               ...gear.modifiers(damageType, follow.coordinated),
             ],
       });
-      afterDamage(damageType, events);
+      afterDamage(damageType, events, follow.coordinated);
       gain(source, 'hit', follow.gain, events);
       gain(source, 'hit', follow.extraGain, events);
       if (follow.cost) spend(follow.cost.resource, follow.cost.amount, source, events);
@@ -675,6 +717,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       const reason = echoBlocked();
       if (reason) return { ok: false as const, reason };
       const events: BattleEvent[] = [{ type: 'cast', action: id }];
+      support.apply({ buffs: echo.buffsOnCast }, events);
       const recovery = model.echoCastEnergy;
       if (recovery && sequence >= recovery.sequence && !cooldowns.has(recovery.source)) {
         fixed(recovery.amount, events, `fixed:${recovery.source}`);
@@ -802,6 +845,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     }
     if (action.input === 'resonanceSkill' && !action.continuation && !action.preparation) {
       const start = events.length;
+      advanceDamageSpacing(gap, events);
       advanceIntervals(gap, events);
       const trigger = { type: 'skillCast' } as const;
       events.push(...reactToActiveAttack(trigger, command.coordinatedCrit));
@@ -824,6 +868,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         const start = events.length;
         const offset = hitTiming?.offsetsMs[index] ?? 0;
         const elapsed = index ? offset - (hitTiming?.offsetsMs[index - 1] ?? 0) : gap + offset;
+        advanceDamageSpacing(elapsed, events);
         advanceIntervals(elapsed, events);
         events.push({
           type: 'hit',
@@ -832,6 +877,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           action: action.id,
           node: action.node,
           damageId,
+          ...(action.hitRateBonus?.[damageId] && { rateBonusByLevel: action.hitRateBonus[damageId] }),
           ...(action.attribute && { attribute: action.attribute }),
           damageType: action.damageType,
           modifiers: [
@@ -844,6 +890,23 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         recoverHit(damageId, events);
         gain(action.id, 'hit', action.gainPerHit, events);
         afterDamage(action.damageType, events);
+        if (
+          index === 0 &&
+          action.damageType === 'resonanceSkill' &&
+          echoPeriodic &&
+          support.observe().some(buff => buff.source === echoPeriodic.window)
+        ) {
+          ticks.delete(echoPeriodic.state);
+          const refresh = states.has(echoPeriodic.state);
+          states.add(echoPeriodic.state);
+          events.push({
+            type: 'debuff',
+            source: echoPeriodic.state,
+            target,
+            refresh,
+            seconds: echoPeriodic.count * echoPeriodic.interval,
+          });
+        }
         if (index === 0 && action.incomingHit) {
           events.push({ type: 'damageTaken' });
           gear.damageTaken(events);
@@ -988,7 +1051,15 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (!scheduled.length && !healing.length && !periodic && !gear.knowsPeriodic())
         return { ok: false as const, reason: { type: 'not_applicable' } as const };
       events.push(change);
-      if (scheduled[0]) tickDamage(scheduled[0], events);
+      if (scheduled[0]) {
+        const effect = scheduled[0];
+        tickDamage(effect, events);
+        if (effect.state === echoPeriodic?.state && ticks.get(effect.state) === tickCount(effect)) {
+          states.delete(effect.state);
+          ticks.delete(effect.state);
+          events.push({ type: 'state', state: effect.state, active: false });
+        }
+      }
       if (healing[0]) support.tick(healing[0].state, events);
       // A named tick advances just that damage effect.
       if (change.state === undefined) {
@@ -1004,6 +1075,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (!gear.recharge(change.group) && !gear.ready(change.group) && !cooldowns.delete(change.group))
         return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
       coordinatedRemaining.delete(change.group);
+      partyRemaining.delete(change.group);
       events.push({ type: 'cooldown', group: change.group, active: false });
       const recharge = recharges.find(([, { group }]) => group === change.group);
       if (recharge) {
@@ -1033,7 +1105,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       }
       const scheduled = wasState && periodicDamage.find(effect => effect.state === change.state);
       if (scheduled) {
-        for (let i = ticks.get(scheduled.state) ?? 0; i < tickCount(scheduled); ++i) tickDamage(scheduled, events);
+        if (scheduled.state !== echoPeriodic?.state)
+          for (let i = ticks.get(scheduled.state) ?? 0; i < tickCount(scheduled); ++i) tickDamage(scheduled, events);
         ticks.delete(scheduled.state);
       }
       if (model.expiringResources?.includes(change.state) && resources[change.state].value > 0) {
@@ -1141,6 +1214,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     ];
     startInterval(effect.source, effect.cooldown, events);
     gear.hit('outro', events, debuffs);
+    publishDamage(events, true);
     const action = model.actions.find(action => action.id === effect.source);
     if (action) support.apply(model.onHit?.(action, state, 0) ?? {}, events);
     return events;
@@ -1155,8 +1229,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   return {
     coordinatedHit,
     advanceIntervals,
+    advancePartyDamage,
     reactToActiveAttack,
     receiveTuneBreak,
+    receivePartyDamage,
     receiveAllyDamageTaken: () => {
       const effect = model.onDamageTaken?.(state);
       const events: BattleEvent[] = [];

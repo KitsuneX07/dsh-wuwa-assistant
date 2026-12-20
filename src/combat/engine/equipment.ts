@@ -1,4 +1,4 @@
-import type { Buff } from './support.ts';
+import type { Buff, FollowUp } from './support.ts';
 import {
   modifierApplies,
   targetConditionMet,
@@ -119,6 +119,14 @@ export interface Equipment {
         | { repeat: EchoHit; finish: EchoHit; replace?: false }
         | { repeat: EchoHit; replace: true; min?: number; max?: number };
       buffs?: readonly Buff[];
+      buffsOnCast?: readonly Buff[];
+      skillHitPeriodic?: {
+        window: string;
+        state: string;
+        count: number;
+        interval: number;
+        hit: FollowUp;
+      };
       buffsAfterCombo?: readonly Buff[];
       lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
       charges: number;
