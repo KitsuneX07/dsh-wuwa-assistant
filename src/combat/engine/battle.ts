@@ -498,12 +498,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         0,
       );
   }
-  function efficiency() {
-    return team ? state.energyRegen : 1;
-  }
   // Only hit energy scales with energy regen. Fixed recoveries stay untouched by it.
   function energy(amount: number, events: BattleEvent[], source: string, origin?: number, confidence?: Confidence) {
-    const rate = efficiency();
+    const rate = state.energyRegen;
     recover('resonance', amount * rate, events, {
       kind: 'hit',
       source,

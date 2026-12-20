@@ -83,7 +83,8 @@ test('公开工具模板、逐击倍率回能、拒绝和换装', async () => {
   assert.equal(replay.state.resources.灵韵.value, 10);
   const energy = replay.trace[0].ledger.find(e => e.source === 'hit:110500101');
   assert.equal(energy?.base, 0.75);
-  assert.equal(energy?.efficiency, 1);
+  assert.equal(energy?.efficiency, 1.1);
+  assert.equal(energy?.amount, 0.825);
   const hit = replay.damage?.hits.find(h => h.event.type === 'hit' && h.event.damageId === 110511002);
   assert.equal(hit?.input.multiplier, 2.9822);
   assert.equal(replay.damage?.hits.filter(h => h.event.action === '极意·神来之笔').length, 3);

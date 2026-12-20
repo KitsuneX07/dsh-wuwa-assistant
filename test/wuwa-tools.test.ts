@@ -313,16 +313,16 @@ test('wuwa_combat casts a liberation at zero resonance and exposes a traceable e
   assert.equal(cost?.source, 'cost:临渊死寂');
   const hit = result.trace[1].ledger.find(entry => entry.kind === 'hit');
   assert.equal(hit?.base, 0.6);
-  assert.equal(hit?.efficiency, 1);
+  assert.equal(hit?.efficiency, 1.128);
   assert.equal(hit?.source, 'hit:1604001001');
-  assert.equal(result.state.resources.resonance.value, 0.6);
+  assert.equal(result.state.resources.resonance.value, 0.6768);
   const full = await tool.execute({
     character: 1604,
     resources: { resonance: 125 },
     steps: [{ type: 'input', input: 'basicAttack' }],
   });
   assert.ok(full.ok);
-  assert.equal(full.trace[0].ledger.find(entry => entry.kind === 'hit')?.overflow, 0.6);
+  assert.equal(full.trace[0].ledger.find(entry => entry.kind === 'hit')?.overflow, 0.6768);
 });
 
 test('wuwa_combat 通过角色 ID 使用吟霖模板并查询审判值估测', async () => {

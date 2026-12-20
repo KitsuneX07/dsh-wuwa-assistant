@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
 import { createBattle, settleCharacterDamage, 无常凶鹭, 相位涟漪, type BattleEvent } from '../index.ts';
 
 type Change = Extract<BattleEvent, { type: 'resource' }>;
@@ -50,17 +51,38 @@ test('单人接口：满能溢出仍记录原始量、入账量与溢出量', ()
   const [hit] = changes(result.events, 'hit');
   assert.equal(hit.source, 'hit:1604001001');
   assert.equal(hit.base, 0.6);
-  assert.equal(hit.efficiency, 1);
-  assert.equal(hit.amount, 0.6);
-  assert.equal(hit.overflow, 0.6);
+  assert.equal(hit.efficiency, 1.128);
+  assert.equal(hit.amount, 0.6768);
+  assert.equal(hit.overflow, 0.6768);
   assert.equal(b.observe().resources.resonance.value, 125);
 });
 
+test('单人命中按当时的效率回能，声骸首击不吃命中后增益，到期恢复面板效率', () => {
+  const b = createBattle({ character: 1604, energyRegen: 1.2, equipment: { echo: 无归的谬误(5) } });
+  const result = b.run([
+    { type: 'execute', action: '无归的谬误' },
+    { type: 'input', input: 'basicAttack' },
+    { type: 'stateExpired', state: '无归的谬误' },
+    { type: 'input', input: 'basicAttack' },
+  ]);
+  assert.ok(result.ok);
+  assert.deepEqual(
+    result.events.map(events => changes(events, 'hit')[0]?.efficiency),
+    [1.2, 1.3, undefined, 1.2],
+  );
+  for (const hit of changes(result.events.flat(), 'hit')) {
+    assert.ok(hit.base && hit.efficiency && Math.abs(hit.amount - hit.base * hit.efficiency) < 1e-10);
+  }
+});
+
 test('单人接口：固定回复不乘效率，来源可追溯', () => {
-  const b = createBattle({ character: 1102, equipment: { echo: 无常凶鹭(5) } });
+  const b = createBattle({ character: 1102, energyRegen: 2, equipment: { echo: 无常凶鹭(5) } });
   const result = b.execute('无常凶鹭');
   assert.ok(result.ok);
   const [fixed] = changes(result.events, 'fixed');
+  const [hit] = changes(result.events, 'hit');
+  assert.equal(hit.amount, 9.7);
+  assert.equal(hit.efficiency, 2);
   assert.equal(fixed.source, 'fixed:无常凶鹭');
   assert.equal(fixed.base, 10);
   assert.equal(fixed.amount, 10);

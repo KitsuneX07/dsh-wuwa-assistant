@@ -669,7 +669,8 @@ test('已保存散华按冷凝结算，五链到期冰绽可追溯。无常凶�
     [0.1, 0.1, 0.3],
   );
   assert.equal(r.damage.hits[2].input.multiplier, 3.1056);
-  assert.equal(r.state.resources.resonance.value, 31.85);
+  assert.equal(r.build.panel.stats.共鸣效率, 122.8);
+  assert.equal(r.state.resources.resonance.value, 36.8318); // 21.85 × 1.228 + 10
   assert.equal(r.build.equipment.sonata?.id, 8);
   assert.deepEqual(r.build.panel.excluded, []);
   const held = await tool.execute({ character: 1102, saved, steps: [{ ...cast, holdHits: 2 }] });
@@ -677,7 +678,7 @@ test('已保存散华按冷凝结算，五链到期冰绽可追溯。无常凶�
     held.damage?.hits.map(h => h.input.multiplier),
     [0.5572, 0.5572],
   );
-  assert.equal(held.state.resources.resonance.value, 11.74);
+  assert.equal(held.state.resources.resonance.value, 12.13672); // 2 × 0.87 × 1.228 + 10
   const missing = await tool.execute({ character: 1102, saved: { enemyLevel: 90, glacioResistance: 0.1 }, steps });
   assert.equal(missing.damage?.totalExpected, null);
   assert.equal(missing.damage?.unresolved[0].reason, 'missing_resistance');
