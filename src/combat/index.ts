@@ -78,7 +78,12 @@ function lookup(character: number) {
   return entry;
 }
 // Sanhua and Mortefi can land Havoc hits with their lead Echo. Resolve missing Echo resistance per hit.
-export function validResistances(character: number, enemy: Partial<DamageSetup['enemy']>, spectroEcho = false) {
+export function validResistances(
+  character: number,
+  enemy: Partial<DamageSetup['enemy']>,
+  spectroEcho = false,
+  havocEquipment = false,
+) {
   const { element } = lookup(character);
   if (enemy[`${element}Resistance`] === undefined) return false;
   if (element !== 'fusion' && enemy.fusionResistance !== undefined) return false;
@@ -88,6 +93,7 @@ export function validResistances(character: number, enemy: Partial<DamageSetup['
   if (element !== 'spectro' && character !== 1103 && !spectroEcho && enemy.spectroResistance !== undefined)
     return false;
   return (
+    havocEquipment ||
     character === 1405 ||
     element === 'havoc' ||
     element === 'glacio' ||
@@ -99,6 +105,7 @@ export function settleCharacterDamage(
   character: number,
   events: readonly (readonly BattleEvent[])[],
   setup: DamageSetup | undefined = prepareTemplate(character)?.setup,
+  havocEquipment = false,
 ) {
   const { rates, element } = lookup(character);
   if (!setup) throw new RangeError('missing_build');
@@ -107,6 +114,10 @@ export function settleCharacterDamage(
       character,
       setup.enemy,
       events.some(step => step.some(event => event.type === 'echoHit' && event.element === 'spectro')),
+      havocEquipment ||
+        events.some(step =>
+          step.some(event => (event.type === 'echoHit' || event.type === 'outroHit') && event.element === 'havoc'),
+        ),
     )
   )
     throw new RangeError('invalid_resistance');
@@ -225,3 +236,20 @@ export { 轻云出月 } from './sonatas/轻云出月/index.ts';
 export { 星序协响 } from './weapons/音感仪/星序协响/index.ts';
 
 export { 裁春 } from './weapons/迅刀/裁春/index.ts';
+
+export { 死与舞 } from './weapons/佩枪/死与舞/index.ts';
+export { 异构武装 } from './echoes/异构武装/index.ts';
+export { 凌冽决断之心 } from './sonatas/凌冽决断之心/index.ts';
+
+export { 悲喜剧 } from './weapons/臂铠/悲喜剧/index.ts';
+export { 梦魇无常凶鹭 } from './echoes/梦魇·无常凶鹭/index.ts';
+export { 幽夜隐匿之帷 } from './sonatas/幽夜隐匿之帷/index.ts';
+
+export { 梦魇哀声鸷 } from './echoes/梦魇·哀声鸷/index.ts';
+export { 此间永驻之光 } from './sonatas/此间永驻之光/index.ts';
+
+export { 和光回唱 } from './weapons/音感仪/和光回唱/index.ts';
+
+export { 不灭航路 } from './weapons/迅刀/不灭航路/index.ts';
+export { 叹息古龙 } from './echoes/叹息古龙/index.ts';
+export { 无惧浪涛之勇 } from './sonatas/无惧浪涛之勇/index.ts';

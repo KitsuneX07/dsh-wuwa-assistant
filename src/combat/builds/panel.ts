@@ -112,8 +112,10 @@ export function preparePanel(c: Character) {
   for (const [id] of sets) {
     const items = c.echoes.items.filter(e => e.sonata?.id === id);
     // The saved sheet excludes combat conditions, even for a character with a zero energy cap.
-    for (const bonus of permanentSonataBonuses(items, c.element.name))
-      add(`sonata:${id}`, bonusNames[bonus.key], bonus.amount);
+    // Midnight Veil can deal Havoc damage even when its wearer has another element.
+    const element = id === 12 ? '湮灭' : c.element.name;
+    for (const bonus of permanentSonataBonuses(items, element))
+      add(`sonata:${id}`, bonus.key === 'elementDmg' ? `${element}伤害加成` : bonusNames[bonus.key], bonus.amount);
   }
   for (const { set, tier } of activeSonataTiers(c.echoes.items))
     if (tier.pieces > 2) excluded.push(`sonata:${set.id}:${tier.pieces}`);

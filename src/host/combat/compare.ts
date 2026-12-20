@@ -58,9 +58,13 @@ export function compareEchoBuild(
   original: ReturnType<typeof prepareCombatant>,
   damage: Damage,
   originalOk: boolean,
+  defaultResistances = false,
 ) {
   const { character, ...swap } = change;
-  const candidate = prepareCombatant(character, saved);
+  let candidate = prepareCombatant(character, saved);
+  const candidateHavoc = candidate.equipment.sonata?.id === 12 || candidate.equipment.echo?.id === 6000087;
+  if (candidateHavoc && defaultResistances && saved.havocResistance === undefined)
+    candidate = prepareCombatant(character, { ...saved, havocResistance: 0.1 });
   const before = original.panel.stats,
     after = candidate.panel.stats;
   const panel = Object.fromEntries(
@@ -76,47 +80,71 @@ export function compareEchoBuild(
     equipment: candidate.equipment,
     healingStats: candidate.healingStats,
     energyRegen: candidate.panel.stats.共鸣效率 / 100,
+    critRate: candidate.setup.critRate,
+    level: candidate.setup.level,
   }).run(commands);
-  const next = settleCharacterDamage(character.id, replay.events, candidate.setup);
-  const aligned =
-    damage.hits.length === next.hits.length &&
-    damage.hits.every(({ step, event }, i) => {
-      const other = next.hits[i];
-      return (
-        other.step === step &&
-        other.event.action === event.action &&
-        other.event.type === event.type &&
-        (event.type === 'outroHit' || (other.event.type !== 'outroHit' && other.event.damageId === event.damageId))
-      );
-    });
+  const next = settleCharacterDamage(
+    character.id,
+    replay.events,
+    candidate.setup,
+    candidateHavoc || original.equipment.sonata?.id === 12 || original.equipment.echo?.id === 6000087,
+  );
+  // Set-triggered Outro hits may legitimately appear or disappear when the five-piece threshold changes.
+  const regularHits = (result: Damage) =>
+    result.hits.filter(hit => hit.event.type !== 'outroHit' || hit.event.rateSource !== 'equipment');
+  function align(beforeHits: Damage['hits'], afterHits: Damage['hits']) {
+    return (
+      beforeHits.length === afterHits.length &&
+      beforeHits.every(({ step, event }, i) => {
+        const other = afterHits[i];
+        return (
+          other.step === step &&
+          other.event.action === event.action &&
+          other.event.type === event.type &&
+          (event.type === 'outroHit' || (other.event.type !== 'outroHit' && other.event.damageId === event.damageId))
+        );
+      })
+    );
+  }
+  const identical = align(damage.hits, next.hits);
+  const beforeHits = identical ? damage.hits : regularHits(damage);
+  const afterHits = identical ? next.hits : regularHits(next);
+  const aligned = identical || align(beforeHits, afterHits);
   const complete =
-    damage.hits.length > 0 &&
+    (damage.hits.length > 0 || next.hits.length > 0 || damage.additional.length > 0 || next.additional.length > 0) &&
     aligned &&
     originalOk &&
     replay.ok &&
     damage.totalExpected !== null &&
     next.totalExpected !== null;
   const steps = complete
-    ? [...new Set(damage.hits.map(h => h.step))].map(step => {
-        const hits = damage.hits.flatMap((hit, i) => {
-          if (hit.step !== step) return [];
-          const other = next.hits[i];
-          return [
-            {
-              damageId: 'damageId' in hit.event ? hit.event.damageId : undefined,
-              afterAttribute: other.input.attribute,
-              afterBonus: other.input.bonus ?? 0,
-              expected: difference(hit.damage.expected, other.damage.expected),
-            },
-          ];
-        });
-        return {
-          step,
-          action: damage.hits.find(h => h.step === step)?.event.action,
-          hits,
-          expected: difference(stepExpected(damage, step), stepExpected(next, step)),
-        };
-      })
+    ? [...new Set([...damage.hits, ...next.hits, ...damage.additional, ...next.additional].map(h => h.step))]
+        .sort((a, b) => a - b)
+        .map(step => {
+          const hits = beforeHits.flatMap((hit, i) => {
+            if (hit.step !== step) return [];
+            const other = afterHits[i];
+            return [
+              {
+                damageId: 'damageId' in hit.event ? hit.event.damageId : undefined,
+                afterAttribute: other.input.attribute,
+                afterBonus: other.input.bonus ?? 0,
+                expected: difference(hit.damage.expected, other.damage.expected),
+              },
+            ];
+          });
+          const command = commands[step - 1];
+          const periodicAction = command?.type === 'periodicTick' ? command.state : undefined;
+          return {
+            step,
+            action:
+              damage.hits.find(h => h.step === step)?.event.action ??
+              next.hits.find(h => h.step === step)?.event.action ??
+              periodicAction,
+            hits,
+            expected: difference(stepExpected(damage, step), stepExpected(next, step)),
+          };
+        })
     : [];
   return {
     swap,

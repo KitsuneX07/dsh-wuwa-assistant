@@ -1,3 +1,15 @@
+import { 不灭航路 } from '../weapons/迅刀/不灭航路/index.ts';
+import { 叹息古龙 } from '../echoes/叹息古龙/index.ts';
+import { 无惧浪涛之勇 } from '../sonatas/无惧浪涛之勇/index.ts';
+import { 和光回唱 } from '../weapons/音感仪/和光回唱/index.ts';
+import { 梦魇哀声鸷 } from '../echoes/梦魇·哀声鸷/index.ts';
+import { 此间永驻之光 } from '../sonatas/此间永驻之光/index.ts';
+import { 悲喜剧 } from '../weapons/臂铠/悲喜剧/index.ts';
+import { 梦魇无常凶鹭 } from '../echoes/梦魇·无常凶鹭/index.ts';
+import { 幽夜隐匿之帷 } from '../sonatas/幽夜隐匿之帷/index.ts';
+import { 死与舞 } from '../weapons/佩枪/死与舞/index.ts';
+import { 异构武装 } from '../echoes/异构武装/index.ts';
+import { 凌冽决断之心 } from '../sonatas/凌冽决断之心/index.ts';
 import { 裁春 } from '../weapons/迅刀/裁春/index.ts';
 import { 星序协响 } from '../weapons/音感仪/星序协响/index.ts';
 import { 诸方玄枢 } from '../weapons/臂铠/诸方玄枢/index.ts';
@@ -42,6 +54,9 @@ import type { DamageSetup } from '../engine/settlement.ts';
 import { preparePanel } from './panel.ts';
 
 const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>> = {
+  21020036: 不灭航路,
+  21040026: 悲喜剧,
+  21030016: 死与舞,
   21020026: 裁春,
   21050036: 星序协响,
   21020015: 千古洑流,
@@ -60,6 +75,7 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
   21040045: 脉冲协臂,
   21050045: 玻色星仪,
   21050015: 漪澜浮录,
+  21050046: 和光回唱,
 };
 const passivesByCharacter: Record<number, string[]> = {
   1105: ['挥毫', '点睛'],
@@ -120,36 +136,48 @@ export function prepareCombatant(
         ? (weapons[c.weapon.id]?.(weaponRank) ?? modeledFourStarWeapon(c.weapon.id, weaponRank))
         : undefined,
     sonata:
+      无惧浪涛之勇(panel.sets[14] ?? 0) ??
+      幽夜隐匿之帷(panel.sets[12] ?? 0) ??
+      (c.element.id === 1 ? 凌冽决断之心(panel.sets[10] ?? 0) : undefined) ??
       (c.element.id === 4 ? 啸谷长风(panel.sets[4] ?? 0) : undefined) ??
       (c.element.id === 3 ? 彻空冥雷(panel.sets[3] ?? 0) : undefined) ??
       (c.element.id === 2 ? 熔山裂谷(panel.sets[2] ?? 0) : undefined) ??
+      (c.element.id === 5 ? 此间永驻之光(panel.sets[11] ?? 0) : undefined) ??
       (c.element.id === 5 ? 浮星祛暗(panel.sets[5] ?? 0) : undefined) ??
       高天共奏之曲(panel.sets[13] ?? 0) ??
       轻云出月(panel.sets[8] ?? 0) ??
       隐世回光(panel.sets[7] ?? 0) ??
       (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
     echo:
-      c.element.id === 2 && rider
-        ? 燎照之骑(enemy.echoSkillLevel ?? 5)
-        : c.id === 1204 && hecate
-          ? 赫卡忒(enemy.echoSkillLevel ?? 5)
-          : c.element.id === 3 && lead?.id === 6000088
-            ? 梦魇云闪之鳞(enemy.echoSkillLevel ?? 5)
-            : c.element.id === 3 && lead?.id === 6000089
-              ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
-              : c.element.id === 4 && lead?.id === 6000086
-                ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
-                : (c.id === 1105 || c.id === 1102 || c.id === 1405 || c.id === 1601) && heron
-                  ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
-                  : (c.element.id === 5 || c.id === 1103) && fallacy
-                    ? 无归的谬误(enemy.echoSkillLevel ?? 5)
-                    : c.element.id === 6 && lead?.id === 6000090
-                      ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-                      : c.element.id === 2 && nightmareRider
-                        ? 梦魇燎照之骑(enemy.echoSkillLevel ?? 5)
-                        : c.element.id === 5 && jue
-                          ? 角(enemy.echoSkillLevel ?? 5)
-                          : undefined,
+      c.element.id === 2 && lead?.id === 6000084
+        ? 叹息古龙(enemy.echoSkillLevel ?? 5)
+        : c.element.id === 5 && lead?.id === 6000092
+          ? 梦魇哀声鸷(enemy.echoSkillLevel ?? 5)
+          : lead?.id === 6000087
+            ? 梦魇无常凶鹭(enemy.echoSkillLevel ?? 5)
+            : c.element.id === 1 && lead?.id === 6000083
+              ? 异构武装(enemy.echoSkillLevel ?? 5)
+              : c.element.id === 2 && rider
+                ? 燎照之骑(enemy.echoSkillLevel ?? 5)
+                : c.id === 1204 && hecate
+                  ? 赫卡忒(enemy.echoSkillLevel ?? 5)
+                  : c.element.id === 3 && lead?.id === 6000088
+                    ? 梦魇云闪之鳞(enemy.echoSkillLevel ?? 5)
+                    : c.element.id === 3 && lead?.id === 6000089
+                      ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
+                      : c.element.id === 4 && lead?.id === 6000086
+                        ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
+                        : (c.id === 1105 || c.id === 1102 || c.id === 1405 || c.id === 1601) && heron
+                          ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
+                          : (c.element.id === 5 || c.id === 1103) && fallacy
+                            ? 无归的谬误(enemy.echoSkillLevel ?? 5)
+                            : c.element.id === 6 && lead?.id === 6000090
+                              ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
+                              : c.element.id === 2 && nightmareRider
+                                ? 梦魇燎照之骑(enemy.echoSkillLevel ?? 5)
+                                : c.element.id === 5 && jue
+                                  ? 角(enemy.echoSkillLevel ?? 5)
+                                  : undefined,
   };
   const covered = new Set([
     equipment.weapon && 'weapon_conditional',
@@ -180,7 +208,12 @@ export function prepareCombatant(
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
     ...((c.element.id === 5 || fallacy) && { spectroBonus: percent('衍射伤害加成') }),
-    ...((c.id === 1105 || c.id === 1102 || c.element.id === 6 || c.id === 1204) && {
+    ...((c.id === 1105 ||
+      c.id === 1102 ||
+      c.element.id === 6 ||
+      c.id === 1204 ||
+      (panel.sets[12] ?? 0) >= 2 ||
+      equipment.echo?.id === 6000087) && {
       havocBonus: percent('湮灭伤害加成'),
     }),
     skillLevels,
