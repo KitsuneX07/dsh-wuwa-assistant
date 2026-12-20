@@ -44,12 +44,13 @@ import { settleDamage, type DamageSetup } from './engine/settlement.ts';
 import { verina } from './characters/1_0/维里奈/index.ts';
 import { havocRover } from './characters/1_0/漂泊者-湮灭/index.ts';
 import { startBattle } from './engine/battle.ts';
-import type { BattleOptions, BattleEvent } from './engine/model.ts';
-export { TARGET_CONDITIONS } from './engine/model.ts';
+import type { BattleOptions, BattleEvent, Element } from './engine/model.ts';
+export { NEGATIVE_STATUSES, TARGET_CONDITIONS, TARGET_RANKS } from './engine/model.ts';
 export { equipmentNeedsHp } from './engine/equipment.ts';
 
 export type {
   BattleOptions,
+  Element,
   BattleEvent,
   Input,
   Command,
@@ -99,14 +100,28 @@ export function validResistances(
   enemy: Partial<DamageSetup['enemy']>,
   spectroEcho = false,
   havocEquipment = false,
+  additionalElements: readonly Element[] = [],
 ) {
   const { element } = lookup(character);
   if (enemy[`${element}Resistance`] === undefined) return false;
   if (element !== 'fusion' && enemy.fusionResistance !== undefined) return false;
   if (element !== 'electro' && enemy.electroResistance !== undefined) return false;
-  if (element !== 'aero' && enemy.aeroResistance !== undefined) return false;
-  if (element !== 'glacio' && enemy.glacioResistance !== undefined) return false;
-  if (element !== 'spectro' && character !== 1103 && !spectroEcho && enemy.spectroResistance !== undefined)
+  if (element !== 'aero' && !additionalElements.includes('aero') && enemy.aeroResistance !== undefined) return false;
+  if (
+    element !== 'glacio' &&
+    character !== 1406 &&
+    character !== 1408 &&
+    !additionalElements.includes('glacio') &&
+    enemy.glacioResistance !== undefined
+  )
+    return false;
+  if (
+    element !== 'spectro' &&
+    character !== 1103 &&
+    !spectroEcho &&
+    !additionalElements.includes('spectro') &&
+    enemy.spectroResistance !== undefined
+  )
     return false;
   return (
     havocEquipment ||
@@ -122,9 +137,16 @@ export function settleCharacterDamage(
   events: readonly (readonly BattleEvent[])[],
   setup: DamageSetup | undefined = prepareTemplate(character)?.setup,
   havocEquipment = false,
+  additionalElements: readonly Element[] = [],
 ) {
   const { rates, element } = lookup(character);
   if (!setup) throw new RangeError('missing_build');
+  const extraElements = new Set(additionalElements);
+  for (const event of events.flat()) {
+    if (event.type === 'echoHit' && event.element === 'glacio') extraElements.add('glacio');
+    if (event.type === 'erosionDamage') extraElements.add('aero');
+    if (event.type === 'frazzleDamage') extraElements.add('spectro');
+  }
   if (
     !validResistances(
       character,
@@ -134,6 +156,7 @@ export function settleCharacterDamage(
         events.some(step =>
           step.some(event => (event.type === 'echoHit' || event.type === 'outroHit') && event.element === 'havoc'),
         ),
+      [...extraElements],
     )
   )
     throw new RangeError('invalid_resistance');
@@ -273,8 +296,25 @@ export { 幽夜隐匿之帷 } from './sonatas/幽夜隐匿之帷/index.ts';
 export { 梦魇哀声鸷 } from './echoes/梦魇·哀声鸷/index.ts';
 export { 此间永驻之光 } from './sonatas/此间永驻之光/index.ts';
 
+export { 血誓盟约 } from './weapons/迅刀/血誓盟约/index.ts';
+export { 鸣钟之龟 } from './echoes/鸣钟之龟/index.ts';
+export { 海的呢喃 } from './weapons/音感仪/海的呢喃/index.ts';
 export { 和光回唱 } from './weapons/音感仪/和光回唱/index.ts';
 
 export { 不灭航路 } from './weapons/迅刀/不灭航路/index.ts';
 export { 叹息古龙 } from './echoes/叹息古龙/index.ts';
 export { 无惧浪涛之勇 } from './sonatas/无惧浪涛之勇/index.ts';
+
+export { 焰光裁定 } from './weapons/臂铠/焰光裁定/index.ts';
+export { 荣光节使 } from './echoes/荣光节使/index.ts';
+
+export { 林间的咏叹调 } from './weapons/佩枪/林间的咏叹调/index.ts';
+export { 流云逝尽之空 } from './sonatas/流云逝尽之空/index.ts';
+export { 共鸣回响芙露德莉斯 } from './echoes/共鸣回响·芙露德莉斯/index.ts';
+
+export { 不屈命定之冠 } from './weapons/迅刀/不屈命定之冠/index.ts';
+export { 愿戴荣光之旅 } from './sonatas/愿戴荣光之旅/index.ts';
+
+export { 焰痕 } from './weapons/长刃/焰痕/index.ts';
+export { 奔狼燎原之焰 } from './sonatas/奔狼燎原之焰/index.ts';
+export { 荣耀狮像 } from './echoes/荣耀狮像/index.ts';

@@ -1,12 +1,25 @@
 import { sonataEffects } from '../../shared/effects/index.ts';
-import { createBattle, settleCharacterDamage, type BattleOptions, type Command } from '../../combat/index.ts';
+import {
+  createBattle,
+  settleCharacterDamage,
+  type BattleOptions,
+  type Command,
+  type Element,
+} from '../../combat/index.ts';
 import type { Character } from '../../shared/protocol.ts';
 import { prepareCombatant } from '../../combat/builds/combatant.ts';
 
 interface EchoChange {
   slot: number;
   sonataId?: number;
-  mainStat?: '攻击' | '热熔伤害加成' | '湮灭伤害加成' | '衍射伤害加成' | '导电伤害加成' | '冷凝伤害加成';
+  mainStat?:
+    | '攻击'
+    | '热熔伤害加成'
+    | '湮灭伤害加成'
+    | '衍射伤害加成'
+    | '导电伤害加成'
+    | '冷凝伤害加成'
+    | '气动伤害加成';
 }
 
 export function changeEcho(c: Character, change: EchoChange) {
@@ -59,6 +72,7 @@ export function compareEchoBuild(
   damage: Damage,
   originalOk: boolean,
   defaultResistances = false,
+  additionalElements: readonly Element[] = [],
 ) {
   const { character, ...swap } = change;
   let candidate = prepareCombatant(character, saved);
@@ -88,6 +102,7 @@ export function compareEchoBuild(
     replay.events,
     candidate.setup,
     candidateHavoc || original.equipment.sonata?.id === 12 || original.equipment.echo?.id === 6000087,
+    additionalElements,
   );
   // Set-triggered Outro hits may legitimately appear or disappear when the five-piece threshold changes.
   const regularHits = (result: Damage) =>

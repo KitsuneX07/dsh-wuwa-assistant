@@ -1,3 +1,16 @@
+import { 焰痕 } from '../weapons/长刃/焰痕/index.ts';
+import { 奔狼燎原之焰 } from '../sonatas/奔狼燎原之焰/index.ts';
+import { 荣耀狮像 } from '../echoes/荣耀狮像/index.ts';
+import { 不屈命定之冠 } from '../weapons/迅刀/不屈命定之冠/index.ts';
+import { 愿戴荣光之旅 } from '../sonatas/愿戴荣光之旅/index.ts';
+import { 林间的咏叹调 } from '../weapons/佩枪/林间的咏叹调/index.ts';
+import { 流云逝尽之空 } from '../sonatas/流云逝尽之空/index.ts';
+import { 共鸣回响芙露德莉斯 } from '../echoes/共鸣回响·芙露德莉斯/index.ts';
+import { 焰光裁定 } from '../weapons/臂铠/焰光裁定/index.ts';
+import { 荣光节使 } from '../echoes/荣光节使/index.ts';
+import { 血誓盟约 } from '../weapons/迅刀/血誓盟约/index.ts';
+import { 鸣钟之龟 } from '../echoes/鸣钟之龟/index.ts';
+import { 海的呢喃 } from '../weapons/音感仪/海的呢喃/index.ts';
 import { 不灭航路 } from '../weapons/迅刀/不灭航路/index.ts';
 import { 叹息古龙 } from '../echoes/叹息古龙/index.ts';
 import { 无惧浪涛之勇 } from '../sonatas/无惧浪涛之勇/index.ts';
@@ -54,6 +67,9 @@ import type { DamageSetup } from '../engine/settlement.ts';
 import { preparePanel } from './panel.ts';
 
 const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>> = {
+  21010036: 焰痕,
+  21020056: 不屈命定之冠,
+  21030026: 林间的咏叹调,
   21020036: 不灭航路,
   21040026: 悲喜剧,
   21030016: 死与舞,
@@ -76,6 +92,9 @@ const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>
   21050045: 玻色星仪,
   21050015: 漪澜浮录,
   21050046: 和光回唱,
+  21050056: 海的呢喃,
+  21020046: 血誓盟约,
+  21040036: 焰光裁定,
 };
 const passivesByCharacter: Record<number, string[]> = {
   1206: ['领航之焰', '迎海投火的决意'],
@@ -128,6 +147,7 @@ export function prepareCombatant(
   const panel = preparePanel(c);
   const lead = leadEffect(c.echoes.items);
   const first = leadEcho(c.echoes.items);
+  const turtle = first && (first.id === 390080005 || first.name === '鸣钟之龟');
   const hecate = first && (first.id === 6000085 || first.id === 60000855);
   const rider = first && (first.id === 390080007 || first.name === '燎照之骑');
   const nightmareRider = first && (first.id === 6000091 || first.id === 60000915 || first.name === '梦魇·燎照之骑');
@@ -142,6 +162,9 @@ export function prepareCombatant(
         ? (weapons[c.weapon.id]?.(weaponRank) ?? modeledFourStarWeapon(c.weapon.id, weaponRank))
         : undefined,
     sonata:
+      奔狼燎原之焰(panel.sets[18] ?? 0) ??
+      愿戴荣光之旅(panel.sets[17] ?? 0) ??
+      流云逝尽之空(panel.sets[16] ?? 0) ??
       无惧浪涛之勇(panel.sets[14] ?? 0) ??
       幽夜隐匿之帷(panel.sets[12] ?? 0) ??
       (c.element.id === 1 ? 凌冽决断之心(panel.sets[10] ?? 0) : undefined) ??
@@ -155,35 +178,43 @@ export function prepareCombatant(
       隐世回光(panel.sets[7] ?? 0) ??
       (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
     echo:
-      c.element.id === 2 && lead?.id === 6000084
-        ? 叹息古龙(enemy.echoSkillLevel ?? 5)
-        : c.element.id === 5 && lead?.id === 6000092
-          ? 梦魇哀声鸷(enemy.echoSkillLevel ?? 5)
-          : lead?.id === 6000087
-            ? 梦魇无常凶鹭(enemy.echoSkillLevel ?? 5)
-            : c.element.id === 1 && lead?.id === 6000083
-              ? 异构武装(enemy.echoSkillLevel ?? 5)
-              : c.element.id === 2 && rider
-                ? 燎照之骑(enemy.echoSkillLevel ?? 5)
-                : c.id === 1204 && hecate
-                  ? 赫卡忒(enemy.echoSkillLevel ?? 5)
-                  : c.element.id === 3 && lead?.id === 6000088
-                    ? 梦魇云闪之鳞(enemy.echoSkillLevel ?? 5)
-                    : c.element.id === 3 && lead?.id === 6000089
-                      ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
-                      : c.element.id === 4 && lead?.id === 6000086
-                        ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
-                        : (c.id === 1105 || c.id === 1102 || c.id === 1405 || c.id === 1601) && heron
-                          ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
-                          : (c.element.id === 5 || c.id === 1103) && fallacy
-                            ? 无归的谬误(enemy.echoSkillLevel ?? 5)
-                            : c.element.id === 6 && lead?.id === 6000090
-                              ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-                              : c.element.id === 2 && nightmareRider
-                                ? 梦魇燎照之骑(enemy.echoSkillLevel ?? 5)
-                                : c.element.id === 5 && jue
-                                  ? 角(enemy.echoSkillLevel ?? 5)
-                                  : undefined,
+      c.element.id === 2 && lead?.id === 6000114
+        ? 荣耀狮像(enemy.echoSkillLevel ?? 5)
+        : c.element.id === 4 && lead?.id === 6000106
+          ? 共鸣回响芙露德莉斯(enemy.echoSkillLevel ?? 5, c.id)
+          : c.element.id === 5 && lead?.id === 6000104
+            ? 荣光节使(enemy.echoSkillLevel ?? 5)
+            : turtle
+              ? 鸣钟之龟(enemy.echoSkillLevel ?? 5)
+              : c.element.id === 2 && lead?.id === 6000084
+                ? 叹息古龙(enemy.echoSkillLevel ?? 5)
+                : c.element.id === 5 && lead?.id === 6000092
+                  ? 梦魇哀声鸷(enemy.echoSkillLevel ?? 5)
+                  : lead?.id === 6000087
+                    ? 梦魇无常凶鹭(enemy.echoSkillLevel ?? 5)
+                    : c.element.id === 1 && lead?.id === 6000083
+                      ? 异构武装(enemy.echoSkillLevel ?? 5)
+                      : c.element.id === 2 && rider
+                        ? 燎照之骑(enemy.echoSkillLevel ?? 5)
+                        : c.id === 1204 && hecate
+                          ? 赫卡忒(enemy.echoSkillLevel ?? 5)
+                          : c.element.id === 3 && lead?.id === 6000088
+                            ? 梦魇云闪之鳞(enemy.echoSkillLevel ?? 5)
+                            : c.element.id === 3 && lead?.id === 6000089
+                              ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
+                              : c.element.id === 4 && lead?.id === 6000086
+                                ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
+                                : (c.id === 1105 || c.id === 1102 || c.id === 1405 || c.id === 1601) && heron
+                                  ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
+                                  : (c.element.id === 5 || c.id === 1103) && fallacy
+                                    ? 无归的谬误(enemy.echoSkillLevel ?? 5)
+                                    : c.element.id === 6 && lead?.id === 6000090
+                                      ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
+                                      : c.element.id === 2 && nightmareRider
+                                        ? 梦魇燎照之骑(enemy.echoSkillLevel ?? 5)
+                                        : c.element.id === 5 && jue
+                                          ? 角(enemy.echoSkillLevel ?? 5)
+                                          : undefined,
   };
   const covered = new Set([
     equipment.weapon && 'weapon_conditional',
@@ -204,13 +235,13 @@ export function prepareCombatant(
     level: c.level,
     attack: stats.攻击,
     baseAttack: panel.baseAttack,
-    ...(c.id === 1601 && { defense: stats.防御, baseDefense: panel.breakdown.防御?.base }),
+    ...((c.id === 1601 || turtle) && { defense: stats.防御, baseDefense: panel.breakdown.防御?.base }),
     critRate: percent('暴击'),
     critDamage: percent('暴击伤害'),
     ...(c.element.id === 2 && { fusionBonus: percent('热熔伤害加成') }),
     ...(c.element.id === 3 && { electroBonus: percent('导电伤害加成') }),
     ...(c.element.id === 4 && { aeroBonus: percent('气动伤害加成') }),
-    ...(c.element.id === 1 && { glacioBonus: percent('冷凝伤害加成') }),
+    ...((c.element.id === 1 || turtle) && { glacioBonus: percent('冷凝伤害加成') }),
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
     ...((c.element.id === 5 || fallacy) && { spectroBonus: percent('衍射伤害加成') }),
@@ -244,7 +275,7 @@ export function prepareCombatant(
   const healingStats = {
     attack: stats.攻击,
     baseAttack: panel.baseAttack,
-    ...(c.id === 1601 && { defense: stats.防御, baseDefense: panel.breakdown.防御?.base }),
+    ...((c.id === 1601 || turtle) && { defense: stats.防御, baseDefense: panel.breakdown.防御?.base }),
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
     skillLevels,
