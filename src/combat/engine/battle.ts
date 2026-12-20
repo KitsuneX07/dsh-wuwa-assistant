@@ -367,7 +367,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     const before = resources[resource];
     const confidence = estimate ? 'estimated' : 'confirmed';
     if (estimate) {
-      if (trigger === 'cast' || trigger === 'hit') estimates.apply(id, trigger, steps.length + 1, amount, condition);
+      if (trigger === 'cast' || trigger === 'hit')
+        estimates.apply(id, trigger, resource, steps.length + 1, amount, condition);
+      if (estimate.mayConsumeAll) guaranteed[resource] = 0;
       if (estimate.mayBeHigher) uncertainUpper.add(resource);
     } else guaranteed[resource] = Math.min(before.max, guaranteed[resource] + amount);
     const value = Math.min(before.max, before.value + amount);
@@ -994,7 +996,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           const { resource, amount, estimate } = action.costPerHit;
           paid = Math.min(resources[resource].value, amount);
           if (paid > 0) {
-            if (estimate) estimates.apply(action.id, 'hitCost', steps.length + 1, paid);
+            if (estimate) estimates.apply(action.id, 'hitCost', resource, steps.length + 1, paid);
             spend(resource, amount, action.id, events, !!estimate, !!estimate);
           }
         }

@@ -267,6 +267,57 @@ test('伤害引用与回能可结算，洞悉六链、闪避反击及空中技�
   assert.equal(settleCharacterDamage(id, attack.events).unresolved.length, 0);
 });
 
+test('守岸人未满格时空中切入只下落一次，四格补满仍是确定值', () => {
+  for (const initial of [0, 4]) {
+    const t = createTeam([
+      { character: 1603 },
+      { character: id, resources: { 实论数据: initial } },
+      { character: 1102 },
+    ]);
+    const entry = t.swap(id, 'normal', '空中切入');
+    assert.ok(entry.ok);
+    assert.deepEqual(
+      hits(entry.events).map(e => e.damageId),
+      [1505202001],
+    );
+    const state = t.observe(id);
+    assert.equal(state.inputs.basicAttack, '普攻第二段');
+    assert.deepEqual(state.resources.实论数据, { value: initial + 1, max: 5, confidence: 'confirmed' });
+    assert.deepEqual(state.resources.坍缩核, { value: 1, max: 5, confidence: 'confirmed' });
+    assert.deepEqual(state.received, []);
+  }
+});
+
+test('满格空中切入暂保留五格，后续三次普攻不足以独立保证演绎，清空后恢复确定值', async () => {
+  const start = { character: id, active: false, resources: { 实论数据: 5, 坍缩核: 4 } };
+  const entry = execute('空中切入');
+  const battle = createBattle(start);
+  const result = battle.run([entry]);
+  assert.ok(result.ok);
+  assert.deepEqual(
+    hits(result.events.flat()).map(e => e.damageId),
+    [1505202001],
+  );
+  for (const name of ['实论数据', '坍缩核'])
+    assert.deepEqual(result.state.resources[name], { value: 5, max: 5, confidence: 'estimated' });
+  const combo = battle.run([basic, basic, basic]);
+  assert.ok(combo.ok);
+  assert.equal(combo.state.inputs.heavyAttack, '演绎');
+  assert.equal(combo.state.estimatedInputs.heavyAttack, '实论数据');
+  const spent = battle.run([heavy]);
+  assert.ok(spent.ok);
+  for (const name of ['实论数据', '坍缩核'])
+    assert.deepEqual(spent.state.resources[name], { value: 0, max: 5, confidence: 'confirmed' });
+  const toolResult = await tool.execute({ ...start, steps: [entry, basic, basic, basic, heavy] });
+  assert.ok(toolResult.ok);
+  assert.equal(toolResult.trace[4].estimatedResource, '实论数据');
+  const estimate = toolResult.estimates.find(e => e.action === '空中切入');
+  assert.match(estimate?.basis ?? '', /衍变/);
+  assert.deepEqual(estimate?.uses, [{ step: 1, amount: 1 }]);
+  const partial = await tool.execute({ ...start, resources: { 实论数据: 4 }, steps: [entry] });
+  assert.deepEqual(partial.estimates, []);
+});
+
 test('工具暴露普通切入估测，确定的回复封顶后恢复可信度', async () => {
   const start = await tool.execute({ character: id, sequence: 0, active: false });
   assert.ok(start.catalog?.some(e => e.action === '切入' && e.method === 'shorekeeper_swap'));

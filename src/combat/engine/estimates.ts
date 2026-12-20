@@ -39,8 +39,10 @@ export function createEstimates(actions: readonly Action[]) {
   }
 
   const used = new Map<Estimate, UsedEstimate>();
-  function apply(action: string, trigger: Trigger, step: number, amount: number, state?: string) {
-    const entry = catalog.find(item => item.action === action && item.trigger === trigger && item.state === state);
+  function apply(action: string, trigger: Trigger, resource: string, step: number, amount: number, state?: string) {
+    const entry = catalog.find(
+      item => item.action === action && item.trigger === trigger && item.resource === resource && item.state === state,
+    );
     if (!entry) return;
     const summary = used.get(entry) ?? { ...entry, uses: [] };
     summary.uses.push({ step, amount });

@@ -1,4 +1,4 @@
-import type { Action, CharacterModel, State } from '../../../engine/model.ts';
+import type { Action, CharacterModel, Gain, State } from '../../../engine/model.ts';
 import type { Buff, FollowUp, Healing, Support } from '../../../engine/support.ts';
 import { hitEnergy, healing } from './data.ts';
 
@@ -14,6 +14,12 @@ const flight = '解限状态';
 const air = '空中';
 const spendData = { resource: data, amount: 5 };
 const gainData = (amount: number) => ({ resource: data, amount });
+const plunge = { node: 1, damageType: 'basic', hits: [1505202001], staminaCost: 30, gainOnHit: gainData(1) } as const;
+const fullPlungeEstimate = {
+  source: '守岸人满实论数据空中切入（暂按普通下落）',
+  method: 'shorekeeper_full_plunge',
+  mayConsumeAll: true,
+} as const;
 const butterfly: FollowUp = { source: '耀星·蝶', node: 7, damageType: 'basic', damageId: 1505009980, hitEnergy: true };
 const butterflies = (count: number) => Array.from({ length: count }, () => butterfly);
 const basicHits = [[1505001002], [1505002002, 1505002004], [1505003001, 1505003001, 1505003003], [1505004001]];
@@ -37,8 +43,16 @@ const actions: Action[] = [
     hits: basicHits[0],
     gainOnHit: {
       ...gainData(1),
-      estimate: { source: '守岸人常态普攻第一段（普通切入暂按同段处理）', method: 'shorekeeper_swap' },
+      estimate: { source: '守岸人常态普攻第一段（地面普通切入暂按同段处理）', method: 'shorekeeper_swap' },
     },
+  },
+  {
+    ...plunge,
+    id: '空中切入',
+    input: 'swapIn',
+    swap: 'in',
+    explicitVariant: true,
+    gainOnHit: { ...plunge.gainOnHit, estimate: fullPlungeEstimate },
   },
   { id: '启迪', input: 'intro', swap: 'in', node: 6, damageType: 'resonanceSkill', hits: Array(5).fill(1505505002) },
   {
@@ -66,14 +80,10 @@ const actions: Action[] = [
   { id: '起跳', input: 'jump', hits: [], enter: air },
   { id: '落地', input: 'land', hits: [], consumeState: air },
   {
+    ...plunge,
     id: '空中攻击',
     input: 'basicAttack',
     explicitVariant: true,
-    node: 1,
-    damageType: 'basic',
-    hits: [1505202001],
-    staminaCost: 30,
-    gainOnHit: gainData(1),
     selectionResource: data,
     consumeState: air,
   },
@@ -159,9 +169,9 @@ function upgrade(state: State): Support | undefined {
     ],
   };
 }
-function addCores(state: State, count: number): Support {
+function addCores(state: State, count: number, estimate?: Gain['estimate']): Support {
   const overflow = Math.max(0, state.resources[core].value + count - 5);
-  return { gains: [{ resource: core, amount: count }], hits: butterflies(overflow) };
+  return { gains: [{ resource: core, amount: count, estimate }], hits: butterflies(overflow) };
 }
 function releaseFlight(state: State, damage: boolean): Support {
   const count = state.resources[computation].value;
@@ -184,7 +194,7 @@ const heal = (source: string, node: number, target: Healing['target']): Healing 
 });
 export const shorekeeper: CharacterModel = {
   id: 1505,
-  version: '1',
+  version: '2',
   dataVersion: '3.8',
   actions,
   hitEnergy,
@@ -205,6 +215,8 @@ export const shorekeeper: CharacterModel = {
   },
   onPartyIntro: upgrade,
   adjustAction(action, state) {
+    // Use the gauge before impact. A normal plunge that fills the fifth segment is unambiguous.
+    if (action.id === '空中切入' && state.resources[data].value < 5) return { ...action, gainOnHit: plunge.gainOnHit };
     if (action.id === '洞悉' && action.damageType && state.sequence >= 6)
       return {
         ...action,
@@ -267,6 +279,7 @@ export const shorekeeper: CharacterModel = {
       };
     const stage = ground.indexOf(action.id);
     if (stage >= 0) return addCores(state, stage === 1 ? 2 : 1);
+    if (action.id === '空中切入') return addCores(state, 1, action.gainOnHit?.estimate);
     if (['切入', '空中攻击', '闪避反击'].includes(action.id)) return addCores(state, 1);
     if (action.swap === 'out') return { removeStates: [air] };
     if (action.id === '混沌理论') return { removeStates: [air] };
@@ -301,7 +314,7 @@ export const shorekeeper: CharacterModel = {
     const { previous, resources, states } = state;
     const full = resources[data].value === 5;
     const flying = states.has(flight);
-    const next = ['混沌理论', '空中攻击', '衍变', '切入'].includes(previous ?? '')
+    const next = ['混沌理论', '空中攻击', '衍变', '切入', '空中切入'].includes(previous ?? '')
       ? 1
       : (ground.indexOf(previous ?? '') + 1) % 4;
     return {

@@ -69,6 +69,8 @@ export interface Gain {
     source: string;
     /** This estimate may be lower than the actual gain, including a provisional zero. */
     mayBeHigher?: boolean;
+    /** The alternative to this gain would consume the entire existing gauge. */
+    mayConsumeAll?: boolean;
     method:
       | 'subtract_followups'
       | 'split_combo_total'
@@ -80,6 +82,7 @@ export interface Gain {
       | 'encore_gauge'
       | 'baizhi_nonbasic'
       | 'shorekeeper_swap'
+      | 'shorekeeper_full_plunge'
       | 'camellya_pollen';
   };
 }
