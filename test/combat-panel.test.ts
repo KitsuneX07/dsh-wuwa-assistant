@@ -11,6 +11,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Character } from '../src/shared/protocol.ts';
 import { preparePanel } from '../src/combat/builds/panel.ts';
+import { prepareCombatant } from '../src/combat/builds/combatant.ts';
+import { battleTarget, templateCharacter } from '../src/combat/builds/templates.ts';
 
 const rover: Character = {
   id: 1604,
@@ -137,6 +139,141 @@ function localCharacter(c: Character) {
   );
   writeState(state);
 }
+
+test('今汐模板和保存练度经公开工具调用，装备触发分别入账', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'wuwa-combat-jinhsi-'));
+  const previousProfile = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = profile;
+  t.after(() => {
+    if (previousProfile === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = previousProfile;
+    rmSync(profile, { recursive: true, force: true });
+  });
+  const tool = combatTool(toolText('zh'));
+  const character = 1304;
+  const c = templateCharacter(character);
+  assert.ok(c?.weapon);
+  const start = await tool.execute({ character });
+  assert.equal(start.build?.source, 'template');
+  assert.equal(start.build?.sequence, 0);
+  assert.deepEqual(
+    start.build?.slots?.map(item => item.cost),
+    [4, 3, 3, 1, 1],
+  );
+  assert.deepEqual(
+    start.build?.slots?.map(item => item.mainStats[0].name),
+    ['暴击伤害', '衍射伤害加成', '衍射伤害加成', '攻击', '攻击'],
+  );
+  assert.equal(start.build?.panel.stats.衍射伤害加成, 82);
+  assert.equal(start.build?.panel.stats.共鸣技能伤害加成, 17.2);
+  assert.deepEqual(start.build?.panel.leadBonuses, []);
+  assert.deepEqual(start.build?.panel.excluded, []);
+  assert.deepEqual(start.catalog, []);
+  assert.ok(start.notices.some(n => n.includes('沿用触发时长度')));
+  assert.equal(start.state.resources.韶光.confidence, 'confirmed');
+
+  const steps = [
+    { type: 'input', input: 'intro' },
+    { type: 'execute', action: '角' },
+    { type: 'input', input: 'resonanceSkill' },
+    { type: 'periodicTick', state: '角·持续伤害' },
+    { type: 'stateExpired', state: '岁蕴' },
+    { type: 'input', input: 'basicAttack' },
+    { type: 'stateExpired', state: '光阴之祝' },
+    { type: 'stateExpired', state: '福泽' },
+    { type: 'periodicTick', state: '角·持续伤害' },
+  ];
+  const args = { character, active: false, steps };
+  const replay = await tool.execute(args);
+  assert.ok(replay.ok && replay.damage);
+  assert.deepEqual(replay.damage.unresolved, []);
+  assert.equal(replay.trace[1].damageIds.length, 8);
+  assert.equal(replay.trace[2].damageIds.length, 9);
+  assert.deepEqual(replay.trace[3].damageIds, [28001202]);
+  assert.equal(replay.damage.hits[0].input.multiplier, 2.3858);
+  assert.equal(replay.damage.hits[0].input.bonus, 1.32);
+  assert.deepEqual(
+    replay.damage.hits.find(hit => hit.step === 3)?.event.modifiers.map(m => [m.source, m.value]),
+    [
+      ['沐光', 0.2],
+      ['光阴之祝', 0.16],
+      ['时和岁稔', 0.24],
+      ['时和岁稔', 0.24],
+      ['浮星祛暗', 0.3],
+    ],
+  );
+  const firstTick = replay.damage.hits.find(hit => hit.step === 4);
+  const lastTick = replay.damage.hits.at(-1);
+  assert.equal(firstTick?.input.multiplier, 0.16);
+  assert.equal(lastTick?.input.multiplier, 0.16);
+  assert.ok((lastTick?.damage.expected ?? 0) < (firstTick?.damage.expected ?? 0));
+  assert.deepEqual(
+    replay.assumptions.map(a => a.step),
+    [4, 5, 7, 8, 9],
+  );
+  assert.deepEqual(await tool.execute(args), replay);
+
+  const noProc = await tool.execute({
+    character,
+    steps: [
+      { type: 'execute', action: '角' },
+      { type: 'input', input: 'basicAttack' },
+      { type: 'periodicTick', state: '角·持续伤害' },
+    ],
+  });
+  assert.equal(noProc.ok, false);
+  assert.equal(noProc.failure?.step, 3);
+  assert.equal(noProc.state.resources.韶光.value, 1);
+  assert.ok(!noProc.state.states.includes('角·持续伤害'));
+  assert.equal(noProc.damage?.hits[8].input.bonus, 1.02);
+
+  await assert.rejects(tool.execute({ ...args, saved: {} }), /登录/);
+  localCharacter({ ...c, element: { id: 6, name: '湮灭' } });
+  await assert.rejects(tool.execute({ ...args, saved: {} }), /1304/);
+  localCharacter({
+    ...c,
+    chainUnlocked: 1,
+    skills: c.skills.map(skill => ({ ...skill, level: skill.type === '共鸣技能' ? 8 : skill.level })),
+  });
+  const saved = await tool.execute({ ...args, saved: { echoSkillLevel: 1, spectroResistance: 0.15 } });
+  assert.ok(saved.ok);
+  assert.equal(saved.build?.source, 'saved');
+  assert.equal(saved.build?.sequence, 1);
+  assert.equal(saved.build?.updatedAt, 1000);
+  assert.equal(saved.damage?.hits.find(hit => hit.step === 3)?.skillLevel, 8);
+  assert.equal(saved.damage?.hits.find(hit => hit.step === 4)?.skillLevel, 1);
+  assert.equal(saved.damage?.hits.find(hit => hit.step === 4)?.input.multiplier, 0.1);
+  assert.equal(saved.damage?.hits[0].input.resistance, 0.15);
+
+  const compare = await tool.execute({ ...args, compareEcho: { slot: 2, mainStat: '攻击', sonataId: 8 } });
+  assert.deepEqual(compare.comparison?.sets, { before: { 5: 5 }, after: { 5: 4, 8: 1 } });
+  assert.ok(compare.comparison?.ok && compare.comparison.total);
+  assert.equal(compare.comparison.panel.衍射伤害加成.delta, -30);
+  const enemy = battleTarget(character);
+  for (const rank of [1, 2, 3, 4, 5]) {
+    const build = prepareCombatant({ ...c, weapon: { ...c.weapon, resonanceLevel: rank } }, enemy);
+    assert.equal(build.panel.contributions.find(row => row.source === 'weapon' && row.stat === '攻击')?.value, 587.5);
+    assert.equal(build.panel.stats.衍射伤害加成, 82 + (rank - 1) * 3);
+    assert.deepEqual(
+      build.equipment.weapon?.effects?.map(e => e.value),
+      Array(2).fill([0.24, 0.3, 0.36, 0.42, 0.48][rank - 1]),
+    );
+  }
+  const swapped = {
+    ...c,
+    echoes: {
+      ...c.echoes,
+      items: c.echoes.items.map((item, index) => ({
+        ...item,
+        slot: index < 2 ? 1 - index : index,
+      })),
+    },
+  };
+  const withoutLead = prepareCombatant(swapped, enemy);
+  assert.equal(withoutLead.equipment.echo, undefined);
+  assert.deepEqual(withoutLead.panel.stats, start.build?.panel.stats);
+  assert.ok(withoutLead.panel.excluded.includes('echo_active'));
+});
 
 test('已保存练度按 ID 匹配形态，独立复算暗主灭音和破命，不接受链数覆盖', async t => {
   const home = mkdtempSync(join(tmpdir(), 'wuwa-combat-'));

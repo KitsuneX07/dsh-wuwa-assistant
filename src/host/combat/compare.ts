@@ -6,7 +6,7 @@ import { prepareCombatant } from '../../combat/builds/combatant.ts';
 interface EchoChange {
   slot: number;
   sonataId?: number;
-  mainStat?: '攻击' | '湮灭伤害加成';
+  mainStat?: '攻击' | '湮灭伤害加成' | '衍射伤害加成';
 }
 
 export function changeEcho(c: Character, change: EchoChange) {
@@ -69,7 +69,13 @@ export function compareEchoBuild(
       difference(before[key] ?? 0, after[key] ?? 0),
     ]),
   );
-  const replay = createBattle({ ...options, equipment: candidate.equipment }).run(commands);
+  const replay = createBattle({
+    ...options,
+    sequence: candidate.sequence,
+    passives: candidate.passives,
+    equipment: candidate.equipment,
+    healingStats: candidate.healingStats,
+  }).run(commands);
   const next = settleCharacterDamage(character.id, replay.events, candidate.setup);
   const aligned =
     damage.hits.length === next.hits.length &&

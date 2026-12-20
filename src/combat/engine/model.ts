@@ -112,6 +112,13 @@ export interface HitTiming {
   gapMs?: number;
 }
 
+export type Element = 'fusion' | 'electro' | 'aero' | 'glacio' | 'spectro' | 'havoc';
+export interface PartyDamage {
+  origin: number;
+  element: Element;
+  coordinated: boolean;
+}
+
 export interface ActionBase {
   id: string;
   input: Input;
@@ -153,6 +160,7 @@ export type Action = ActionBase &
         attribute?: 'maxHp' | 'defense';
         damageType: 'resonanceSkill' | 'heavy' | 'basic' | 'liberation' | 'intro';
         hits: readonly number[];
+        hitRateBonus?: Readonly<Record<number, readonly number[]>>;
         hitTiming?: HitTiming;
         /** Number of repeated channel hits, including those already present before the finisher. */
         hold?: { min: number; max: number; damageId: number; finisherHits?: number };
@@ -208,6 +216,7 @@ export interface PeriodicDamage {
   hit(state: State): FollowUp | { source: string; node: number; outroMultiplier: number };
 }
 export interface CharacterModel {
+  onPartyDamage?(damage: PartyDamage, state: State): { group: string; seconds: number; gain: Gain }[];
   coordinatedAttack?(trigger: CoordinatedTrigger, state: State): CoordinatedAttack | undefined;
   echoCastEnergy?: { source: string; sequence: number; amount: number; seconds: number };
   transfer?: Transfer | readonly Transfer[];
@@ -398,7 +407,7 @@ type EventDetails =
       nominal?: number;
       /** Credit discarded by the cap. */
       overflow?: number;
-      /** Character whose hit produced a shared gain. */
+      /** Character whose hit produced this party resource gain. */
       origin?: number;
     }
   | ({
@@ -410,10 +419,12 @@ type EventDetails =
       critical?: true;
       attribute?: 'maxHp' | 'defense';
       rateBonus?: number;
+      rateBonusByLevel?: readonly number[];
       damageType: NonNullable<Action['damageType']>;
       modifiers: Modifier[];
       snapshot?: string;
     } & (
       | { damageId: number; attackMultiplier?: never }
       | { damageId?: never; attackMultiplier: number; rateSource: 'description' }
+      | { damageId: number; attackMultiplier: number; rateSource: 'echo'; skillLevel: number }
     ));

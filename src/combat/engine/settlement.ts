@@ -1,5 +1,5 @@
 import { calculateDirectDamage, type DirectDamageInput } from './damage.ts';
-import { modifierApplies, type BattleEvent } from './model.ts';
+import { modifierApplies, type BattleEvent, type Element } from './model.ts';
 
 export interface DamageSetup
   extends Pick<
@@ -39,7 +39,6 @@ export interface DamageSetup
   };
 }
 
-type Element = 'fusion' | 'electro' | 'aero' | 'glacio' | 'spectro' | 'havoc';
 type Hit = Extract<BattleEvent, { type: 'hit' }>;
 type DirectHit = Hit | Extract<BattleEvent, { type: 'outroHit' | 'echoHit' }>;
 type SettledHit = {
@@ -96,7 +95,7 @@ export function settleDamage(
       }
       let skillLevel: number | undefined;
       let multiplier: number;
-      if (event.type === 'hit' && event.damageId !== undefined) {
+      if (event.type === 'hit' && event.attackMultiplier === undefined) {
         skillLevel = setup.skillLevels[event.node];
         if (skillLevel === undefined) {
           unresolved.push({ step: index + 1, event, reason: 'missing_skill_level' });
@@ -107,9 +106,10 @@ export function settleDamage(
           unresolved.push({ step: index + 1, event, skillLevel, reason: 'missing_rate' });
           continue;
         }
-        multiplier = rate / 10000 + (event.rateBonus ?? 0);
+        multiplier = rate / 10000 + (event.rateBonus ?? 0) + (event.rateBonusByLevel?.[skillLevel - 1] ?? 0);
       } else {
-        if (event.type === 'echoHit') skillLevel = event.skillLevel;
+        if (event.type === 'echoHit' || (event.type === 'hit' && event.rateSource === 'echo'))
+          skillLevel = event.skillLevel;
         multiplier = event.attackMultiplier;
       }
       const element = event.type === 'echoHit' ? (event.element ?? characterElement) : characterElement;

@@ -1,6 +1,7 @@
 import type { Character } from '../../shared/protocol.ts';
 import { leadEcho, leadEffect } from '../../shared/effects/index.ts';
 import { 赫卡忒 } from '../echoes/赫卡忒/index.ts';
+import { 角 } from '../echoes/角/index.ts';
 import { 燎照之骑 } from '../echoes/燎照之骑/index.ts';
 import { 无常凶鹭 } from '../echoes/无常凶鹭/index.ts';
 import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
@@ -9,6 +10,8 @@ import { 轻云出月 } from '../sonatas/轻云出月/index.ts';
 import { 隐世回光 } from '../sonatas/隐世回光/index.ts';
 import { 沉日劫明 } from '../sonatas/沉日劫明/index.ts';
 import { 熔山裂谷 } from '../sonatas/熔山裂谷/index.ts';
+import { 浮星祛暗 } from '../sonatas/浮星祛暗/index.ts';
+import { 时和岁稔 } from '../weapons/长刃/时和岁稔/index.ts';
 import { 掣傀之手 } from '../weapons/音感仪/掣傀之手/index.ts';
 import { 梦魇朔雷之鳞 } from '../echoes/梦魇·朔雷之鳞/index.ts';
 import { 高天共奏之曲 } from '../sonatas/高天共奏之曲/index.ts';
@@ -33,6 +36,7 @@ import { preparePanel } from './panel.ts';
 const weapons: Record<number, (rank: number) => NonNullable<Equipment['weapon']>> = {
   21020015: 千古洑流,
   21010016: 苍鳞千嶂,
+  21010026: 时和岁稔,
   21050016: 掣傀之手,
   21010045: 源能机锋,
   21010015: 浩境粼光,
@@ -50,6 +54,7 @@ const passivesByCharacter: Record<number, string[]> = {
   1203: ['生气的黑咩', '咩咩加油歌'],
   1204: ['密接和应', '节奏自由'],
   1302: ['浸渍痛楚', '目标专注'],
+  1304: ['沐光', '凝神'],
   1404: ['垂天平澜', '蕴风集流'],
   1405: ['形释无极', '覆映吾身'],
   1503: ['自然的献礼', '生命的恩惠'],
@@ -87,6 +92,7 @@ export function prepareCombatant(
   const rider = first && (first.id === 390080007 || first.name === '燎照之骑');
   const heron = first && (first.id === 6000052 || first.id === 60000525 || first.name === '无常凶鹭');
   const fallacy = first && (first.id === 6000060 || first.id === 60000605 || first.name === '无归的谬误');
+  const jue = first && (first.id === 6000059 || first.id === 60000595 || first.name === '角');
   const weaponRank = c.weapon?.resonanceLevel;
   const equipment = {
     // 五把仅回协奏的四星武器沿用奇幻变奏口径，不注册战斗模型，面板的 weapon_conditional 继续列为未计入项。
@@ -97,6 +103,7 @@ export function prepareCombatant(
     sonata:
       (c.element.id === 4 ? 啸谷长风(panel.sets[4] ?? 0) : undefined) ??
       (c.element.id === 2 ? 熔山裂谷(panel.sets[2] ?? 0) : undefined) ??
+      (c.element.id === 5 ? 浮星祛暗(panel.sets[5] ?? 0) : undefined) ??
       高天共奏之曲(panel.sets[13] ?? 0) ??
       轻云出月(panel.sets[8] ?? 0) ??
       隐世回光(panel.sets[7] ?? 0) ??
@@ -116,7 +123,9 @@ export function prepareCombatant(
                   ? 无归的谬误(enemy.echoSkillLevel ?? 5)
                   : c.element.id === 6 && lead?.id === 6000090
                     ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-                    : undefined,
+                    : c.element.id === 5 && jue
+                      ? 角(enemy.echoSkillLevel ?? 5)
+                      : undefined,
   };
   const covered = new Set([
     equipment.weapon && 'weapon_conditional',

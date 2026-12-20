@@ -79,8 +79,9 @@ interface FollowUpBase {
 }
 export type FollowUp = FollowUpBase &
   (
-    | { damageId: number; hitEnergy?: boolean; attackMultiplier?: never; baseEnergy?: never }
-    | { damageId?: never; hitEnergy?: never; attackMultiplier: number; baseEnergy?: number }
+    | { damageId: number; hitEnergy?: boolean; attackMultiplier?: never; baseEnergy?: never; echoLevel?: never }
+    | { damageId?: never; hitEnergy?: never; attackMultiplier: number; baseEnergy?: number; echoLevel?: never }
+    | { damageId: number; hitEnergy?: never; attackMultiplier: number; baseEnergy?: never; echoLevel: number }
   );
 export interface CoordinatedAttack {
   group: string;

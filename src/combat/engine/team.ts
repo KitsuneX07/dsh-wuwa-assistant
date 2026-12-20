@@ -9,6 +9,7 @@ import {
   type BattleEvent,
   type Confidence,
   type DamageCategory,
+  type Element,
   type CoordinatedTrigger,
   type ResourceKind,
   type Transfer,
@@ -75,7 +76,10 @@ export function readLedger(steps: readonly TeamStep[]): LedgerEntry[] {
   );
 }
 
-export function startTeam(members: readonly TeamMember[], lookup: (id: number) => { model: CharacterModel }) {
+export function startTeam(
+  members: readonly TeamMember[],
+  lookup: (id: number) => { model: CharacterModel; element?: Element },
+) {
   if (members.length !== 3 || new Set(members.map(m => m.character)).size !== 3) throw new RangeError('invalid_team');
   let active = members[0].character;
   const shared: TeamStep[] = [];
@@ -91,7 +95,7 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
   const party = new Map(
     members.map(({ energyRegen = 1, ...options }) => {
       const id = options.character;
-      const model = lookup(id).model;
+      const { model, element } = lookup(id);
       if (!Number.isFinite(energyRegen) || energyRegen <= 0) throw new RangeError('invalid_efficiency');
       const energy: TeamHooks = {
         efficiency: energyRegen,
@@ -128,6 +132,20 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
           return applied;
         },
         share: (amount, label) => share(id, amount, label),
+        partyDamage: damage => {
+          for (const [owner, unit] of party) {
+            if (owner === id || !unit.model.onPartyDamage) continue;
+            const events = unit.battle.receivePartyDamage(damage);
+            if (events.length) shared.push({ character: owner, events });
+          }
+        },
+        advancePartyDamage: elapsed => {
+          for (const [owner, unit] of party) {
+            if (owner === id || !unit.model.onPartyDamage) continue;
+            const events = unit.battle.advancePartyDamage(elapsed);
+            if (events.length) shared.push({ character: owner, events });
+          }
+        },
         timedEvents(events, offset, trigger, elapsed, critical) {
           record(id, events, offset);
           if (trigger) react(id, trigger, critical, elapsed, offset);
@@ -144,6 +162,7 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
             model,
             { ...options, active: id === active, ...(targetStates.length ? { targetStates } : {}) },
             energy,
+            element,
           ),
         },
       ] as const;
