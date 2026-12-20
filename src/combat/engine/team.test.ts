@@ -348,3 +348,40 @@ test('共享敌方目标条件在初始化、指令与到期入口一致，失�
     /invalid_target_state/,
   );
 });
+
+test('普通切入能指定显式变体，也能指定当前已选中的入场招式', () => {
+  const t = createTeam([{ character: 1603 }, sanhua, verina]);
+  assert.ok(t.act({ type: 'input', input: 'heavyAttack' }).ok);
+  assert.ok(t.swap(1102, 'normal', '空中切入').ok);
+  assert.equal(t.observe(1603).inputs.swapIn, '空中切入');
+  const entry = t.swap(1603, 'normal', '空中切入');
+  assert.ok(entry.ok);
+  assert.deepEqual(
+    entry.events.filter(e => e.type === 'cast').map(e => e.action),
+    ['空中切入'],
+  );
+  assert.deepEqual(t.observe(1603).received, []);
+});
+
+test('指定入场仍校验交接类别、角色派生与耐力，拒绝时不切出、不写入回放', () => {
+  const t = createTeam([rover, { ...sanhua, stamina: 29 }, { character: 1603 }]);
+  const before = [1604, 1102, 1603].map(t.observe);
+  for (const result of [
+    t.swap(1102, 'intro', '空中切入'),
+    t.swap(1102, 'normal', '凛刺'),
+    t.swap(1102, 'normal', '重击·爆裂'),
+    t.swap(1102, 'normal', '不存在'),
+  ]) {
+    assert.ok(!result.ok);
+    assert.equal(result.reason.type, 'unsupported_swap');
+  }
+  const grounded = t.swap(1603, 'normal', '空中切入');
+  assert.ok(!grounded.ok);
+  assert.deepEqual(grounded.reason, { type: 'replaced', by: '切入' });
+  const tired = t.swap(1102, 'normal', '空中切入');
+  assert.ok(!tired.ok);
+  assert.deepEqual(tired.reason, { type: 'insufficient_resource', resource: 'stamina', current: 29, required: 30 });
+  assert.equal(t.active, 1604);
+  assert.deepEqual([1604, 1102, 1603].map(t.observe), before);
+  assert.equal(t.trace.length, 0);
+});

@@ -18,8 +18,8 @@ test('截图三轮按显式交接执行，四轮均伤与修正后算例一致',
     ['启动', '循环一', '循环二', '循环一'],
   );
   const average = four.reduce((sum, r) => sum + r.total, 0) / 4;
-  // 取消共鸣检查只改资源口径；无归的谬误按生命上限计伤后不再叠入队伍攻击百分比。
-  assert.ok(Math.abs(average - 784396.8) < 1);
+  // 散华地面普通切入自带普攻第二段，下一个普攻输入接第三段。
+  assert.ok(Math.abs(average - 789693.2) < 1);
   assert.ok(Math.abs(average / 964663 - 1) < 0.3);
 });
 

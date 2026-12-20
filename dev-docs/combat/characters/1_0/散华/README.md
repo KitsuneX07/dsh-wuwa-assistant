@@ -4,6 +4,7 @@
 
 - [Nanoka 3.8](https://static.nanoka.cc/ww/3.8/zh/character/1102.json)：技能节点 1、2、3、6、7 的倍率与逐击基础共鸣。
 - [实战攻略](https://www.bilibili.com/video/BV1HM4m1y7ax/)与[配队网](https://xytgfm.wiki/character/散华)：核对操作。
+- [日文 Wiki 切换攻击](https://wikiwiki.jp/w-w/散華#charachange_attack)及[椿散守进阶循环轴 02:58–03:01](https://www.bilibili.com/video/BV1YGUfYSEuo/?t=178)：地面普通切入为普攻第二段，空中切入为下落攻击。后者在椿红椿 E 后取消切人时出现。
 
 倍率、回能、默认配装与工具输出见 `data.ts`、`index.ts`、`template.ts` 与 `model.test.ts`，本文不复述。
 
@@ -14,6 +15,7 @@
 - 冰绽按生成顺序各引爆一次，用回路等级和共鸣技能加成。
 - 五链下未手动引爆的造物到期时也产生一次冰绽，四链及以下不爆炸。
 - 三链需要顶层 `targetHpRatio` 严格小于 0.7；回放不自动扣除敌方生命。
+- 地面普通切入结算普攻第二段，空中普通切入结算下落攻击。队伍轴用 `swap(1102, 'normal', '空中切入')` 声明实际空中入场。
 
 ## 证据
 

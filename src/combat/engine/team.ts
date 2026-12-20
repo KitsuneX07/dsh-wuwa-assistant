@@ -325,7 +325,7 @@ export function startTeam(
     const preferred = observe(id).inputs.swapOut;
     return candidates.find(action => action.id === preferred) ?? candidates[0];
   }
-  function swap(to: number, mode: SwapMode) {
+  function swap(to: number, mode: SwapMode, entryAction?: string) {
     // Callers reach this from plain JavaScript too: an unknown or missing mode is refused, never read as normal.
     if (mode !== 'normal' && mode !== 'intro')
       return { ok: false as const, reason: { type: 'invalid_mode', mode } as const };
@@ -334,7 +334,14 @@ export function startTeam(
     if (!exit) return { ok: false as const, reason: { type: 'unsupported_swap', mode } as const };
     const input = mode === 'intro' ? 'intro' : 'swapIn';
     const next = observe(to);
-    const entry = next.inputs[input];
+    // An axis can name an entry during a swap cancel. Battle checks the variant and its prerequisites.
+    if (
+      entryAction !== undefined &&
+      (mode !== 'normal' ||
+        !get(to).model.actions.some(a => a.id === entryAction && a.swap === 'in' && a.input === 'swapIn'))
+    )
+      return { ok: false as const, reason: { type: 'unsupported_swap', mode } as const };
+    const entry = entryAction ?? next.inputs[input];
     const blocked = entry ? next.actions[entry] : ({ type: 'unknown_action' } as const);
     if (blocked) return { ok: false as const, reason: blocked };
     const leaving = get(active).battle.blocked(exit.id);
@@ -369,7 +376,7 @@ export function startTeam(
         if (owner !== to && unit.model.onPartyIntro) perform(owner, { type: 'partyIntro' });
       }
     }
-    return perform(to, { type: 'input', input });
+    return perform(to, entryAction === undefined ? { type: 'input', input } : { type: 'execute', action: entryAction });
   }
   function act(command: Command) {
     if (command.type === 'partyIntro') return { ok: false as const, reason: { type: 'use_swap' } as const };

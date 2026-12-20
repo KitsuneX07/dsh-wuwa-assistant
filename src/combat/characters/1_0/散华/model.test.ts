@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createBattle, settleCharacterDamage, type Input } from '../../../index.ts';
+import { createBattle, createTeam, settleCharacterDamage, type Input } from '../../../index.ts';
 const inputs = (...keys: Input[]) => keys.map(input => ({ type: 'input' as const, input }));
+
+test('散华普通切入只命中一次，地面接第三段，空中下落后接第一段', () => {
+  for (const [entry, damageId, next, stamina] of [
+    [undefined, 1102002001, '普攻第三段', 30],
+    ['空中切入', 1102007001, '普攻第一段', 0],
+  ] as const) {
+    const t = createTeam([{ character: 1603 }, { character: 1102, stamina: 30 }, { character: 1505 }]);
+    const result = t.swap(1102, 'normal', entry);
+    assert.ok(result.ok);
+    assert.deepEqual(
+      result.events.filter(e => e.type === 'hit').map(e => e.damageId),
+      [damageId],
+    );
+    assert.equal(t.observe(1102).inputs.basicAttack, next);
+    assert.equal(t.observe(1102).stamina, stamina);
+    assert.deepEqual(settleCharacterDamage(1102, [result.events]).unresolved, []);
+  }
+});
 
 test('普攻五段按九次命中计能，第五段施放给透视，普通重击保留透视', () => {
   const b = createBattle({ character: 1102, sequence: 0, stamina: 25 });

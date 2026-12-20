@@ -40,10 +40,12 @@ const burst: Action = {
   staminaCost: 25,
 };
 const dash = '重击·爆裂（冲刺中）';
+const plunge = { node: 1, damageType: 'basic', hits: [1102007001], staminaCost: 30 } as const;
+const basicHits = [[1102001001], [1102002001], Array(4).fill(1102003001), [1102004001, 1102004002], [1102005002]];
 const actions: Action[] = [
   burst,
   { ...burst, id: dash, enter: '爆裂冲刺' },
-  ...[[1102001001], [1102002001], Array(4).fill(1102003001), [1102004001, 1102004002], [1102005002]].map(
+  ...basicHits.map(
     (hits, i): Action => ({
       id: basic[i],
       input: 'basicAttack',
@@ -54,12 +56,13 @@ const actions: Action[] = [
     }),
   ),
   { id: '重击', input: 'heavyAttack', node: 1, damageType: 'heavy', hits: Array(5).fill(1102010001), staminaCost: 25 },
-  { id: '空中攻击', input: 'basicAttack', node: 1, damageType: 'basic', hits: [1102007001], staminaCost: 30 },
+  { ...plunge, id: '空中攻击', input: 'basicAttack' },
   { id: '闪避反击', input: 'basicAttack', node: 1, damageType: 'heavy', hits: [1102009001] },
   { id: '闪避', input: 'dodge', hits: [] },
   { id: '起跳', input: 'jump', hits: [] },
   { id: '落地', input: 'land', hits: [] },
-  { id: '切入', input: 'swapIn', swap: 'in', hits: [] },
+  { id: '切入', input: 'swapIn', swap: 'in', node: 1, damageType: 'basic', hits: basicHits[1] },
+  { ...plunge, id: '空中切入', input: 'swapIn', swap: 'in', explicitVariant: true },
   { id: '切出', input: 'swapOut', swap: 'out', hits: [] },
   { id: '凛絜', input: 'swapOut', swap: 'out', hits: [], explicitVariant: true, handover: true },
   {
@@ -100,7 +103,7 @@ const actions: Action[] = [
 export const sanhua: CharacterModel = {
   transfer: { source: '凛絜', stat: 'amplification', value: 0.38, damageType: 'basic', untilSwap: true, seconds: 14 },
   id: 1102,
-  version: '1',
+  version: '2',
   dataVersion: '3.8',
   actions,
   hitEnergy,
@@ -179,7 +182,9 @@ export const sanhua: CharacterModel = {
           ? '空中攻击'
           : previous === 'dodgeSuccess'
             ? '闪避反击'
-            : basic[(basic.indexOf(previous ?? '') + 1) % 5],
+            : previous === '切入'
+              ? basic[2]
+              : basic[(basic.indexOf(previous ?? '') + 1) % 5],
     };
   },
 };
