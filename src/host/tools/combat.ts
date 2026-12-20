@@ -39,6 +39,14 @@ interface TraceEntry {
   modifiers: { source: string; stat: string; value: number }[];
   [key: string]: unknown;
 }
+type TraceHit =
+  | Extract<BattleEvent, { type: 'hit' | 'echoHit' }>
+  | (Extract<BattleEvent, { type: 'outroHit' }> & { snapshot: string });
+function isTraceHit(event: BattleEvent): event is TraceHit {
+  return (
+    event.type === 'hit' || event.type === 'echoHit' || (event.type === 'outroHit' && event.snapshot !== undefined)
+  );
+}
 const attackOptions = {
   coordinatedCrit: z.boolean().optional(),
   hitOffsetsMs: z.array(z.int().nonnegative()).min(1).max(64).optional(),
@@ -72,7 +80,7 @@ const command = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('sprint') }),
   z.strictObject({ type: z.literal('damageTaken') }),
   z.strictObject({ type: z.literal('defeat') }),
-  z.strictObject({ type: z.literal('periodicTick') }),
+  z.strictObject({ type: z.literal('periodicTick'), state: name.optional() }),
   z.strictObject({ type: z.literal('periodicReset') }),
   z.strictObject({ type: z.literal('tuneBreak') }),
   z.strictObject({ type: z.literal('cooldownReady'), group: name }),
@@ -99,6 +107,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       z.literal(1405),
       z.literal(1302),
       z.literal(1204),
+      z.literal(1203),
     ]),
     compareEcho: z
       .strictObject({
@@ -133,6 +142,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '节奏自由',
           '浸渍痛楚',
           '目标专注',
+          '生气的黑咩',
+          '咩咩加油歌',
         ]),
       )
       .max(2)
@@ -151,6 +162,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
         磁殛爆发次数: z.int().min(0).max(4).optional(),
         疾霆昭彰次数: z.int().min(0).max(4).optional(),
         怒气值: z.number().min(0).max(100).optional(),
+        失序值: z.number().min(0).max(100).optional(),
         暗流: z.number().min(0).max(100).optional(),
       })
       .optional(),
@@ -248,6 +260,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
       const { steps = [], saved, enemy, compareEcho, ...options } = parsed.data;
+      const encore = options.character === 1203;
       const mortefi = options.character === 1204;
       const yinlin = options.character === 1302;
       const jianxin = options.character === 1405;
@@ -272,22 +285,25 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const row = snapshot?.rows.find(row => row.id === options.character);
         if (
           row?.character?.id !== options.character ||
-          row.character.element.id !== (mortefi ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua ? 1 : verina ? 5 : 6)
+          row.character.element.id !==
+            (encore || mortefi ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua ? 1 : verina ? 5 : 6)
         )
           throw new Error(
-            mortefi
-              ? text.mortefiMissing
-              : yinlin
-                ? text.yinlinMissing
-                : jiyan
-                  ? text.jiyanMissing
-                  : jianxin
-                    ? text.jianxinMissing
-                    : sanhua
-                      ? text.sanhuaMissing
-                      : verina
-                        ? text.verinaMissing
-                        : text.combatMissing,
+            encore
+              ? text.encoreMissing
+              : mortefi
+                ? text.mortefiMissing
+                : yinlin
+                  ? text.yinlinMissing
+                  : jiyan
+                    ? text.jiyanMissing
+                    : jianxin
+                      ? text.jianxinMissing
+                      : sanhua
+                        ? text.sanhuaMissing
+                        : verina
+                          ? text.verinaMissing
+                          : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -330,6 +346,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (jianxin) notices.push(text.jianxinScope);
       if (sanhua) notices.push(text.sanhuaScope);
       if (verina) notices.push(text.verinaScope);
+      if (encore) notices.push(text.encoreScope);
       if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
       if (prepared && options.hp === undefined && equipmentNeedsHp(prepared.equipment))
         notices.push(text.combatHpMissing);
@@ -353,19 +370,21 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const change = changes.find(
           event =>
             event.resource ===
-            (mortefi
-              ? '怒气值'
-              : yinlin
-                ? '审判值'
-                : jianxin
-                  ? '气'
-                  : jiyan
-                    ? '破阵值'
-                    : sanhua
-                      ? '透视'
-                      : verina
-                        ? '光合能量'
-                        : '暗流'),
+            (encore
+              ? '失序值'
+              : mortefi
+                ? '怒气值'
+                : yinlin
+                  ? '审判值'
+                  : jianxin
+                    ? '气'
+                    : jiyan
+                      ? '破阵值'
+                      : sanhua
+                        ? '透视'
+                        : verina
+                          ? '光合能量'
+                          : '暗流'),
         );
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         // 逐条资源台账：来源、原始量、效率、标称消耗与溢出都可追溯，便于按相邻两次解放的区间取数。
@@ -382,10 +401,9 @@ export function combatTool(text: Text, credentials?: Credentials) {
           after: event.after.value,
           confidence: event.confidence,
         }));
-        const hits = events.filter(event => event.type === 'hit' || event.type === 'echoHit');
+        const hits = events.filter(isTraceHit);
         const effects = events.filter(
-          event =>
-            event.type !== 'resource' && event.type !== 'hit' && event.type !== 'echoHit' && event.type !== 'cast',
+          event => event.type !== 'resource' && event.type !== 'cast' && !isTraceHit(event),
         );
         return [
           {
@@ -397,15 +415,16 @@ export function combatTool(text: Text, credentials?: Credentials) {
             ...(change ? { change } : {}),
             ...(hits.length
               ? {
-                  node: hits[0].type === 'hit' ? hits[0].node : undefined,
-                  damageType: hits[0].type === 'hit' ? hits[0].damageType : 'echo',
+                  node: hits[0].type === 'echoHit' ? undefined : hits[0].node,
+                  damageType:
+                    hits[0].type === 'hit' ? hits[0].damageType : hits[0].type === 'echoHit' ? 'echo' : 'outro',
                 }
               : {}),
             resources,
             ledger,
             effects,
             damageIds: hits.map(hit => hit.damageId ?? null),
-            ...(cast?.hitTiming || hits.some(hit => hit.damageId === undefined) ? { hits } : {}),
+            ...(cast?.hitTiming || hits.some(hit => hit.damageId === undefined || 'snapshot' in hit) ? { hits } : {}),
             ...(hits.some(h => h.action !== cast?.action) ? { hitSources: hits.map(h => h.action) } : {}),
             modifiers: hits[0]?.modifiers ?? [],
           },

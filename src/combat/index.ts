@@ -1,4 +1,6 @@
 import { jianxin } from './characters/1_0/鉴心/index.ts';
+import { encore } from './characters/1_0/安可/index.ts';
+import { rates as encoreRates } from './characters/1_0/安可/data.ts';
 import { rates as jianxinRates } from './characters/1_0/鉴心/data.ts';
 import { prepareTemplate } from './builds/templates.ts';
 export { prepareTemplate };
@@ -37,6 +39,7 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: encore, rates: encoreRates, element: 'fusion' },
   { model: jianxin, rates: jianxinRates, element: 'aero' },
   { model: mortefi, rates: mortefiRates, element: 'fusion' },
   { model: yinlin, rates: yinlinRates, element: 'electro' },
@@ -63,7 +66,7 @@ export function validResistances(character: number, enemy: Partial<DamageSetup['
     character === 1405 ||
     element === 'havoc' ||
     element === 'glacio' ||
-    element === 'fusion' ||
+    character === 1204 ||
     enemy.havocResistance === undefined
   );
 }

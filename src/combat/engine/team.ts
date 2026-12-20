@@ -99,6 +99,7 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
           ...teamBuffs(id),
           ...[...get(id).received.values()].filter(effect => !effect.damageType),
         ],
+        hitModifiers: type => hitModifiers(id, type),
         share: (amount, label) => share(id, amount, label),
         timedEvents(events, offset, trigger, elapsed, critical) {
           record(id, events, offset);
@@ -211,14 +212,19 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     const buffs = teamBuffs(id);
     for (const event of events) {
       if (event.type !== 'hit' && event.type !== 'outroHit' && event.type !== 'echoHit') continue;
+      if ('snapshot' in event && event.snapshot) continue;
       const type: DamageCategory =
         event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
-      event.modifiers.push(...buffs.filter(b => modifierApplies(b.stat, type)));
-      for (const effect of get(id).received.values()) {
-        if (!effect.damageType || (event.type === 'hit' && effect.damageType === event.damageType))
-          if (modifierApplies(effect.stat, type)) event.modifiers.push({ ...effect });
-      }
+      event.modifiers.push(...hitModifiers(id, type, buffs));
     }
+  }
+  function hitModifiers(id: number, type: DamageCategory, buffs = teamBuffs(id)) {
+    return [
+      ...buffs.filter(buff => modifierApplies(buff.stat, type)),
+      ...[...get(id).received.values()]
+        .filter(effect => (!effect.damageType || effect.damageType === type) && modifierApplies(effect.stat, type))
+        .map(effect => ({ ...effect })),
+    ];
   }
   // An exit marked as the handover performs the outro; any other exit leaves the field plainly. The axis names one.
   function exitAction(id: number, mode: SwapMode) {
@@ -327,7 +333,7 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
     act,
     expire,
     ready,
-    tick: (id: number) => perform(id, { type: 'periodicTick' }),
+    tick: (id: number, state?: string) => perform(id, { type: 'periodicTick', ...(state && { state }) }),
     get active() {
       return active;
     },

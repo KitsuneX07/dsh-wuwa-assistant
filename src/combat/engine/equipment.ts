@@ -106,12 +106,15 @@ export interface Equipment {
     EchoHit & {
       level: number;
       attribute?: 'maxHp';
-      element?: 'havoc' | 'electro';
+      element?: 'havoc' | 'electro' | 'fusion';
       firstHitResonance?: number;
       coordinatedBonus?: number;
       additionalHits?: readonly EchoHit[];
-      hold?: { repeat: EchoHit; finish: EchoHit; replace?: false } | { repeat: EchoHit; replace: true; min?: number };
+      hold?:
+        | { repeat: EchoHit; finish: EchoHit; replace?: false }
+        | { repeat: EchoHit; replace: true; min?: number; max?: number };
       buffs?: readonly Buff[];
+      buffsAfterCombo?: readonly Buff[];
       lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
       charges: number;
       recharge: number;

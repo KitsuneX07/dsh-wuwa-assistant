@@ -157,6 +157,9 @@ function prepareHit(
       case 'electroBonus':
         if (element === 'electro') bonus += modifier.value;
         break;
+      case 'fusionBonus':
+        if (element === 'fusion') bonus += modifier.value;
+        break;
       case 'aeroBonus':
         if (element === 'aero') bonus += modifier.value;
         break;

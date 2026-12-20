@@ -72,7 +72,8 @@ export interface Gain {
       | 'similar_heavy'
       | 'provisional_circuit'
       | 'yinlin_counter'
-      | 'gauge_reading';
+      | 'gauge_reading'
+      | 'encore_gauge';
   };
 }
 
@@ -89,6 +90,7 @@ export type Blocked =
   | { type: 'insufficient_resource'; resource: string; current: number; required: number };
 
 export interface State {
+  readonly hpRatio?: number;
   targetHpRatio?: number;
   sequence: number;
   active: boolean;
@@ -120,6 +122,7 @@ export interface ActionBase {
   staminaCost?: number;
   cost?: { resource: string; amount: number };
   extraCooldown?: { group: string; seconds: number };
+  castEnergy?: { source: string; amount: number };
   additionalCosts?: readonly { resource: string; amount: number }[];
   modifiers?: readonly Modifier[];
   explicitVariant?: boolean;
@@ -152,6 +155,7 @@ export interface Modifier {
   source: string;
   stat:
     | 'electroBonus'
+    | 'fusionBonus'
     | 'electroAmplification'
     | 'energyRegen'
     | 'amplification'
@@ -186,6 +190,13 @@ export interface Transfer extends Modifier {
   untilSwap?: boolean;
 }
 export type CoordinatedTrigger = { type: 'skillCast' } | { type: 'hit'; damageType: Action['damageType'] };
+export interface PeriodicDamage {
+  state: string;
+  count: number;
+  interval?: number;
+  snapshot?: boolean;
+  hit(state: State): FollowUp | { source: string; node: number; outroMultiplier: number };
+}
 export interface CharacterModel {
   coordinatedAttack?(trigger: CoordinatedTrigger, state: State): CoordinatedAttack | undefined;
   echoCastEnergy?: { source: string; sequence: number; amount: number; seconds: number };
@@ -205,6 +216,7 @@ export interface CharacterModel {
   };
   cooldownGroups?: readonly string[];
   onHit?(action: Action, state: State, index: number): Support;
+  onDamage?(type: DamageCategory, state: State): Support;
   onFirstHit?(action: Action, state: State): HitEffect[];
   clearDebuffsOnExit?: readonly string[];
   stateEndCooldowns?: Record<string, { group: string; seconds: number; expiry?: { state: string; seconds: number } }>;
@@ -212,6 +224,7 @@ export interface CharacterModel {
   expiringResources?: readonly string[];
   onExpiry?(name: string, state: State): FollowUp[];
   onPeriodicTick?(state: State): Support | undefined;
+  periodicDamage?: readonly PeriodicDamage[];
   onFinish?(action: Action, state: State): Support;
   onComplete?(action: Action, state: State): FollowUp[];
   followUps?(action: Action | undefined, state: State): FollowUp[];
@@ -259,7 +272,7 @@ export type Assumption =
   | { type: 'sprint' }
   | { type: 'damageTaken' }
   | { type: 'defeat' }
-  | { type: 'periodicTick' }
+  | { type: 'periodicTick'; state?: string }
   | { type: 'periodicReset' }
   | { type: 'stateExpired'; state: string }
   | { type: 'cooldownReady'; group: string }
@@ -288,7 +301,7 @@ type EventDetails =
   | {
       type: 'echoHit';
       attribute?: 'maxHp';
-      element?: 'havoc' | 'electro';
+      element?: 'havoc' | 'electro' | 'fusion';
       skillLevel: number;
       source: number;
       target: string;
@@ -308,6 +321,7 @@ type EventDetails =
       rateSource: 'description';
       attackMultiplier: number;
       modifiers: Modifier[];
+      snapshot?: string;
     }
   | { type: 'coordinatedOutro'; source: string; seconds: number; cooldown: number; count: number; damageType: 'heavy' }
   | { type: 'swap'; active: boolean }
@@ -356,6 +370,7 @@ type EventDetails =
       critical?: true;
       damageType: NonNullable<Action['damageType']>;
       modifiers: Modifier[];
+      snapshot?: string;
     } & (
       | { damageId: number; attackMultiplier?: never }
       | { damageId?: never; attackMultiplier: number; rateSource: 'description' }

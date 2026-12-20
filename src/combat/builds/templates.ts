@@ -1,4 +1,5 @@
 import { jianxinTemplate } from '../characters/1_0/鉴心/template.ts';
+import { encoreTemplate } from '../characters/1_0/安可/template.ts';
 import type { Character, CharacterStat } from '../../shared/protocol.ts';
 import { prepareCombatant } from './combatant.ts';
 import { mortefiTemplate } from '../characters/1_0/莫特斐/template.ts';
@@ -44,6 +45,7 @@ function defaultSlots(t: BuildTemplate, { damageBonus, leadMain }: DefaultSlots)
 }
 
 const templates = new Map<number, BuildTemplate>([
+  [encoreTemplate.id, encoreTemplate],
   [jianxinTemplate.id, jianxinTemplate],
   [mortefiTemplate.id, mortefiTemplate],
   [yinlinTemplate.id, yinlinTemplate],
@@ -110,6 +112,8 @@ export function battleTarget(id: number, options: Partial<Target> = {}): Target 
   )
     return target;
   switch (id) {
+    case 1203:
+      return { ...target, fusionResistance: 0.1 };
     case 1204:
       return { ...target, fusionResistance: 0.1, havocResistance: 0.1 };
     case 1302:
