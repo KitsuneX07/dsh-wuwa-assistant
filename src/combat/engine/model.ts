@@ -130,6 +130,8 @@ export interface ActionBase {
   additionalCosts?: readonly { resource: string; amount: number }[];
   modifiers?: readonly Modifier[];
   explicitVariant?: boolean;
+  /** This explicit variant includes an incoming hit after its first primary hit. */
+  incomingHit?: boolean;
   /** A continuation of a held skill whose cast effects have already fired. */
   continuation?: boolean;
   /** Input prepares a skill without casting it. */
@@ -148,7 +150,7 @@ export type Action = ActionBase &
   (
     | {
         node: number;
-        attribute?: 'maxHp';
+        attribute?: 'maxHp' | 'defense';
         damageType: 'resonanceSkill' | 'heavy' | 'basic' | 'liberation' | 'intro';
         hits: readonly number[];
         hitTiming?: HitTiming;
@@ -223,6 +225,12 @@ export interface CharacterModel {
     damageId?: (sequence: number) => number;
   };
   cooldownGroups?: readonly string[];
+  clearStatesOnEcho?: readonly string[];
+  clearStatesOnDodgeSuccess?: readonly string[];
+  onDamageTaken?(state: State): Support | undefined;
+  damageTakenAction?(state: State): string | undefined;
+  expiryAction?(name: string, state: State): string | undefined;
+  onExpiryEffect?(name: string, state: State): Support | undefined;
   onHit?(action: Action, state: State, index: number): Support;
   onDamage?(type: DamageCategory, state: State): Support;
   onFirstHit?(action: Action, state: State): HitEffect[];
@@ -300,7 +308,17 @@ export type Command = Assumption | CastCommand;
 
 export type BattleEvent = EventDetails & { offsetMs?: number };
 type EventDetails =
-  | { type: 'shield'; source: string; amount?: number; ratio?: number; flat?: number; level?: number; seconds: number }
+  | {
+      type: 'shield';
+      source: string;
+      attribute?: 'defense';
+      amount?: number;
+      ratio?: number;
+      flat?: number;
+      level?: number;
+      seconds: number;
+    }
+  | { type: 'damageReduction'; source: string; ratio: number; recipient?: number }
   | (Buff & { type: 'buff'; refresh: boolean; recipient?: number })
   | (Omit<Healing, 'rates'> & {
       type: 'healing';
@@ -313,7 +331,7 @@ type EventDetails =
     })
   | {
       type: 'echoHit';
-      attribute?: 'maxHp';
+      attribute?: 'maxHp' | 'defense';
       element?: 'havoc' | 'electro' | 'fusion' | 'spectro';
       skillLevel: number;
       source: number;
@@ -370,7 +388,7 @@ type EventDetails =
       /** Credit before the cap for gains, actual deduction for costs. */
       amount: number;
       kind: ResourceKind;
-      /** `hit:<damageId>`, `echo:<name>`, `fixed:<name>`, `gain:<action>:<trigger>`, `cost:<action>` or `state:<name>`. */
+      /** `hit:<damageId>`, `echo:<name>`, `fixed:<name>`, `gain:<action>:<trigger>`, `gain:damageTaken`, `cost:<action>` or `state:<name>`. */
       source: string;
       /** Raw amount credited to this gauge before efficiency. */
       base?: number;
@@ -390,7 +408,7 @@ type EventDetails =
       action: string;
       node: number;
       critical?: true;
-      attribute?: 'maxHp';
+      attribute?: 'maxHp' | 'defense';
       rateBonus?: number;
       damageType: NonNullable<Action['damageType']>;
       modifiers: Modifier[];

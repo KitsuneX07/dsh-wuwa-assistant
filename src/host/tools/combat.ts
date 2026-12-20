@@ -104,6 +104,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       z.literal(1102),
       z.literal(1103),
       z.literal(1604),
+      z.literal(1601),
       z.literal(1503),
       z.literal(1404),
       z.literal(1405),
@@ -130,6 +131,8 @@ export function combatTool(text: Text, credentials?: Credentials) {
     passives: z
       .array(
         z.enum([
+          '护心',
+          '岿然',
           '泛音区间',
           '激策回馈',
           '凝冰',
@@ -168,12 +171,19 @@ export function combatTool(text: Text, credentials?: Credentials) {
         疾霆昭彰次数: z.int().min(0).max(4).optional(),
         怒气值: z.number().min(0).max(100).optional(),
         失序值: z.number().min(0).max(100).optional(),
+        刚柔化势: z.int().min(0).max(3).optional(),
+        磐岩护壁: z.int().min(0).max(3).optional(),
         暗流: z.number().min(0).max(100).optional(),
       })
       .optional(),
     states: z
       .array(
         z.enum([
+          '磐岩护壁',
+          '磐岩守势',
+          '御反之隙可用',
+          '御反之隙护盾',
+          '承负重之担',
           '忧昙',
           '天籁',
           '频隙回响',
@@ -191,11 +201,12 @@ export function combatTool(text: Text, credentials?: Credentials) {
           '密接和应',
         ]),
       )
-      .max(3)
+      .max(4)
       .optional(),
     cooldowns: z
       .array(
         z.enum([
+          '承负重之担',
           'resonanceSkill',
           'liberation',
           '被回应的祈愿',
@@ -269,6 +280,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       const parsed = args.safeParse(raw);
       if (!parsed.success) throw new Error(text.invalid);
       const { steps = [], saved, enemy, compareEcho, ...options } = parsed.data;
+      const taoqi = options.character === 1601;
       const baizhi = options.character === 1103;
       const encore = options.character === 1203;
       const mortefi = options.character === 1204;
@@ -299,23 +311,25 @@ export function combatTool(text: Text, credentials?: Credentials) {
             (encore || mortefi ? 2 : yinlin ? 3 : jiyan || jianxin ? 4 : sanhua || baizhi ? 1 : verina ? 5 : 6)
         )
           throw new Error(
-            baizhi
-              ? text.baizhiMissing
-              : encore
-                ? text.encoreMissing
-                : mortefi
-                  ? text.mortefiMissing
-                  : yinlin
-                    ? text.yinlinMissing
-                    : jiyan
-                      ? text.jiyanMissing
-                      : jianxin
-                        ? text.jianxinMissing
-                        : sanhua
-                          ? text.sanhuaMissing
-                          : verina
-                            ? text.verinaMissing
-                            : text.combatMissing,
+            taoqi
+              ? text.taoqiMissing
+              : baizhi
+                ? text.baizhiMissing
+                : encore
+                  ? text.encoreMissing
+                  : mortefi
+                    ? text.mortefiMissing
+                    : yinlin
+                      ? text.yinlinMissing
+                      : jiyan
+                        ? text.jiyanMissing
+                        : jianxin
+                          ? text.jianxinMissing
+                          : sanhua
+                            ? text.sanhuaMissing
+                            : verina
+                              ? text.verinaMissing
+                              : text.combatMissing,
           );
         character = row.character;
         updatedAt = row.updatedAt;
@@ -360,6 +374,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
       if (verina) notices.push(text.verinaScope);
       if (encore) notices.push(text.encoreScope);
       if (baizhi) notices.push(text.baizhiScope);
+      if (taoqi) notices.push(text.taoqiScope);
       if (saved && prepared?.equipment.echo && saved.echoSkillLevel === undefined) notices.push(text.combatEchoDefault);
       if (prepared && options.hp === undefined && equipmentNeedsHp(prepared.equipment))
         notices.push(text.combatHpMissing);
@@ -384,23 +399,25 @@ export function combatTool(text: Text, credentials?: Credentials) {
         const change = changes.find(
           event =>
             event.resource ===
-            (baizhi
-              ? '念意'
-              : encore
-                ? '失序值'
-                : mortefi
-                  ? '怒气值'
-                  : yinlin
-                    ? '审判值'
-                    : jianxin
-                      ? '气'
-                      : jiyan
-                        ? '破阵值'
-                        : sanhua
-                          ? '透视'
-                          : verina
-                            ? '光合能量'
-                            : '暗流'),
+            (taoqi
+              ? '刚柔化势'
+              : baizhi
+                ? '念意'
+                : encore
+                  ? '失序值'
+                  : mortefi
+                    ? '怒气值'
+                    : yinlin
+                      ? '审判值'
+                      : jianxin
+                        ? '气'
+                        : jiyan
+                          ? '破阵值'
+                          : sanhua
+                            ? '透视'
+                            : verina
+                              ? '光合能量'
+                              : '暗流'),
         );
         const resources = Object.fromEntries(changes.map(event => [event.resource, event.after.value]));
         // 逐条资源台账：来源、原始量、效率、标称消耗与溢出都可追溯，便于按相邻两次解放的区间取数。
@@ -426,7 +443,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
             step: index + 1,
             ...(cast ?? { type: source.type }),
             ...(!cast && shield && { action: shield.source }),
-            ...('state' in source && { action: source.state }),
+            ...(!cast && 'state' in source && { action: source.state }),
             ...(source.type === 'targetState' && { active: source.active }),
             ...(change ? { change } : {}),
             ...(hits.length

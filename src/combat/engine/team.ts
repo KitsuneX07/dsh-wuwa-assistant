@@ -114,6 +114,19 @@ export function startTeam(members: readonly TeamMember[], lookup: (id: number) =
           ...[...get(id).received.values()].filter(effect => !effect.damageType),
         ],
         hitModifiers: type => hitModifiers(id, type),
+        allyDamageTaken: () => {
+          let applied = false;
+          for (const [owner, unit] of party) {
+            if (owner === id) continue;
+            const events = unit.battle.receiveAllyDamageTaken();
+            if (events.length) {
+              for (const event of events) if (event.type === 'damageReduction') event.recipient = active;
+              shared.push({ character: owner, events });
+              applied = true;
+            }
+          }
+          return applied;
+        },
         share: (amount, label) => share(id, amount, label),
         timedEvents(events, offset, trigger, elapsed, critical) {
           record(id, events, offset);

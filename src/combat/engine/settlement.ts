@@ -14,6 +14,8 @@ export interface DamageSetup
   > {
   attack: number;
   baseAttack?: number;
+  defense?: number;
+  baseDefense?: number;
   aeroBonus?: number;
   fusionBonus?: number;
   electroBonus?: number;
@@ -135,8 +137,9 @@ function prepareHit(
   const type = event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
   let bonus = (setup[`${element}Bonus`] ?? 0) + (setup.typeBonus?.[type] ?? 0);
   const maxHpScale = event.type !== 'outroHit' && event.attribute === 'maxHp';
-  let attribute = maxHpScale ? setup.maxHp : setup.attack;
-  if (attribute === undefined) throw new RangeError('missing_max_hp');
+  const defenseScale = event.type !== 'outroHit' && event.attribute === 'defense';
+  let attribute = defenseScale ? setup.defense : maxHpScale ? setup.maxHp : setup.attack;
+  if (attribute === undefined) throw new RangeError(defenseScale ? 'missing_defense' : 'missing_max_hp');
   let critRate = event.type === 'hit' && event.critical ? 1 : setup.critRate;
   let critDamage = setup.critDamage;
 
@@ -144,7 +147,7 @@ function prepareHit(
   for (const modifier of event.modifiers) {
     switch (modifier.stat) {
       case 'attackPercent':
-        if (maxHpScale) break;
+        if (maxHpScale || defenseScale) break;
         if (setup.baseAttack === undefined) throw new RangeError('missing_base_attack');
         attribute += setup.baseAttack * modifier.value;
         break;
@@ -197,6 +200,11 @@ function prepareHit(
         }
         break;
       case 'defPercent':
+        if (defenseScale) {
+          if (setup.baseDefense === undefined) throw new RangeError('missing_base_defense');
+          attribute += setup.baseDefense * modifier.value;
+        }
+        break;
       case 'healingBonus':
         break;
       case 'havocResistance':

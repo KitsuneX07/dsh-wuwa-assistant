@@ -53,6 +53,7 @@ const passivesByCharacter: Record<number, string[]> = {
   1404: ['垂天平澜', '蕴风集流'],
   1405: ['形释无极', '覆映吾身'],
   1503: ['自然的献礼', '生命的恩惠'],
+  1601: ['护心', '岿然'],
   1604: ['变格', '拢音'],
 };
 
@@ -109,7 +110,7 @@ export function prepareCombatant(
             ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
             : c.element.id === 4 && lead?.id === 6000086
               ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
-              : (c.id === 1102 || c.id === 1405) && heron
+              : (c.id === 1102 || c.id === 1405 || c.id === 1601) && heron
                 ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
                 : (c.element.id === 5 || c.id === 1103) && fallacy
                   ? 无归的谬误(enemy.echoSkillLevel ?? 5)
@@ -136,6 +137,7 @@ export function prepareCombatant(
     level: c.level,
     attack: stats.攻击,
     baseAttack: panel.baseAttack,
+    ...(c.id === 1601 && { defense: stats.防御, baseDefense: panel.breakdown.防御?.base }),
     critRate: percent('暴击'),
     critDamage: percent('暴击伤害'),
     ...(c.element.id === 2 && { fusionBonus: percent('热熔伤害加成') }),
@@ -145,7 +147,7 @@ export function prepareCombatant(
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
     ...((c.element.id === 5 || fallacy) && { spectroBonus: percent('衍射伤害加成') }),
-    ...((c.id === 1102 || c.id === 1604 || c.id === 1204) && { havocBonus: percent('湮灭伤害加成') }),
+    ...((c.id === 1102 || c.element.id === 6 || c.id === 1204) && { havocBonus: percent('湮灭伤害加成') }),
     skillLevels,
     typeBonus: {
       basic: percent('普攻伤害加成'),
@@ -168,6 +170,7 @@ export function prepareCombatant(
   const healingStats = {
     attack: stats.攻击,
     baseAttack: panel.baseAttack,
+    ...(c.id === 1601 && { defense: stats.防御, baseDefense: panel.breakdown.防御?.base }),
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
     skillLevels,

@@ -20,7 +20,7 @@ export interface Buff extends Modifier {
 export interface Healing {
   source: string;
   target: 'team' | 'active' | 'next' | 'lowest';
-  attribute?: 'maxHp';
+  attribute?: 'maxHp' | 'defense';
   node?: number;
   rates?: readonly (readonly [number, number])[];
   ratio?: number;
@@ -31,6 +31,7 @@ export interface Healing {
   seconds?: number;
 }
 export interface Shield {
+  attribute?: 'defense';
   source: string;
   node: number;
   rates: readonly (readonly [number, number])[];
@@ -41,6 +42,13 @@ export interface Support {
   shields?: readonly Shield[];
   states?: { name: string; seconds?: number }[];
   resonance?: number;
+  resonanceSource?: string;
+  gains?: readonly Gain[];
+  costs?: readonly { resource: string; amount: number }[];
+  removeStates?: readonly string[];
+  cooldowns?: readonly { group: string; seconds: number }[];
+  staminaGain?: number;
+  damageReduction?: readonly { source: string; ratio: number }[];
   buffs?: readonly Buff[];
   heals?: Healing[];
   periodicHealing?: readonly PeriodicHealing[];
@@ -53,7 +61,7 @@ export interface PeriodicHealing {
   buff?: Buff;
 }
 interface FollowUpBase {
-  attribute?: 'maxHp';
+  attribute?: 'maxHp' | 'defense';
   rateBonus?: number;
   source: string;
   node: number;
@@ -82,6 +90,8 @@ export interface CoordinatedAttack {
 export interface HealingStats {
   attack: number;
   baseAttack: number;
+  defense?: number;
+  baseDefense?: number;
   maxHp?: number;
   baseHp?: number;
   healingBonus: number;
@@ -117,6 +127,13 @@ export function startSupport(
     );
     return stats && stats.attack + extra * stats.baseAttack;
   }
+  function currentDefense() {
+    const percent = [...modifiers(), ...externalModifiers()].reduce(
+      (sum, modifier) => sum + (modifier.stat === 'defPercent' ? modifier.value : 0),
+      0,
+    );
+    return stats?.defense === undefined ? undefined : stats.defense + (stats.baseDefense ?? 0) * percent;
+  }
   function currentMaxHp() {
     const percent = [...modifiers(), ...externalModifiers()].reduce(
       (sum, modifier) => sum + (modifier.stat === 'hpPercent' ? modifier.value : 0),
@@ -147,13 +164,14 @@ export function startSupport(
     for (const shield of effect.shields ?? []) {
       const level = stats?.skillLevels[shield.node];
       const rate = level && shield.rates[level - 1];
-      const attack = currentAttack();
+      const attack = shield.attribute === 'defense' ? currentDefense() : currentAttack();
       const bonus = 1 + (shield.bonus ?? 0);
       const ratio = rate ? (rate[1] / 100) * bonus : undefined;
       const amount = rate && attack !== undefined ? (rate[0] + (attack * rate[1]) / 100) * bonus : undefined;
       events.push({
         type: 'shield',
         source: shield.source,
+        ...(shield.attribute && { attribute: shield.attribute }),
         seconds: shield.seconds,
         level: level || undefined,
         ratio,
@@ -165,7 +183,8 @@ export function startSupport(
       const level = heal.node && stats?.skillLevels[heal.node];
       const rate = level && heal.rates?.[level - 1];
       const { rates, ...details } = heal;
-      const attribute = heal.attribute === 'maxHp' ? currentMaxHp() : currentAttack();
+      const attribute =
+        heal.attribute === 'defense' ? currentDefense() : heal.attribute === 'maxHp' ? currentMaxHp() : currentAttack();
       const ratio = rate ? rate[1] / 100 : heal.ratio;
       const lowBonus =
         low &&
@@ -179,9 +198,12 @@ export function startSupport(
       const healingBonus =
         (stats?.healingBonus ?? 0) +
         [...modifiers(), ...externalModifiers()].reduce((s, m) => (m.stat === 'healingBonus' ? s + m.value : s), 0);
+      const maxHp = hp?.max ?? currentMaxHp();
       const amount =
         heal.maxHpRatio !== undefined
-          ? hp && hp.max * heal.maxHpRatio * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
+          ? maxHp === undefined
+            ? undefined
+            : maxHp * heal.maxHpRatio * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
           : attribute !== undefined && ratio !== undefined
             ? (attribute * ratio + (rate ? rate[0] : 0)) * (1 + healingBonus + lowBonus + (heal.bonus ?? 0))
             : undefined;

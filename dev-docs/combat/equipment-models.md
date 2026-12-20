@@ -16,7 +16,7 @@
 
 - 伤害类触发在命中事件发出后处理，触发当击不享受自身新获得的加成，同一多段动作的后续命中可以享受。施放类触发在命中事件生成前处理。
 - 目标条件【集谐·干涉】【异常效应】【光噪效应】只通过 `targetStates`、`targetState` 或 `stateExpired` 显式改变，角色动作不会凭空施加。【光噪效应】属于【异常效应】，反向不成立。
-- 显式假设 `sprint`、`damageTaken`、`defeat`、`periodicTick`、`periodicReset` 只在当前角色在场且已装备对应机制时成功，不修改连招、空中状态或资源。`periodicTick` 不表示真实秒级时钟。
+- 显式假设 `sprint`、`damageTaken`、`defeat`、`periodicTick`、`periodicReset` 装备事件在当前角色在场且已装备对应机制时触发。受击也能触发角色明确声明的反击或后台资源转换，例如桃祈的磐岩护壁。装备事件本身不改变连招和空中状态。`periodicTick` 不表示真实秒级时钟。
 - 触发间隔是独立冷却组，不因增益到期自动完成，由 `cooldownReady` 结束。
 - 需要生命的武器在未提供 `hp` 时不触发治疗、不消耗冷却或层数，生命阈值条件按不满足处理；Host 在 `notices` 报告缺失影响。
 
