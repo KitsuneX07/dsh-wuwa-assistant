@@ -7,7 +7,7 @@
 - [开发者提供的视频](https://www.bilibili.com/video/BV1YE5azhEWj/)（2025-04-17）：有章节，无接口字幕，使用画面内字幕及实战画面。视频未统一注明各演示链数，星域对照中的三人均仅用于观察面板变化。
 - [1.3 实测攻略](https://forum.gamer.com.tw/Co.php?bsn=74934&sn=44004)：各阶段星域转化共鸣效率时锁定数值，补充星域升级后至到期前的增益口径。
 - [普攻坍缩核实测](https://www.reddit.com/r/ShorekeeperMains/comments/1ft1ly3)：第二段生成两枚、第三段生成一枚，发布于 1.3。
-- [日文 Wiki 切换攻击](https://wikiwiki.jp/w-w/ショアキーパー#charachange_attack)记录地面切入为第一段、空中切入为下落。[椿散守进阶循环轴 03:32–03:36](https://www.bilibili.com/video/BV1YGUfYSEuo/?t=212)在椿普攻第五段抬手时切守岸人，自动下落后继续普攻。03:34 切入时回路条目测约两格，不能据此判断满格切入的行为。
+- [日文 Wiki 切换攻击与回避反击](https://wikiwiki.jp/w-w/ショアキーパー#charachange_attack)记录地面切入为第一段、空中切入为下落，闪避反击后接第三段。[椿散守进阶循环轴 03:32–03:36](https://www.bilibili.com/video/BV1YGUfYSEuo/?t=212)在椿普攻第五段抬手时切守岸人，自动下落后继续普攻。03:34 切入时回路条目测约两格，不能据此判断满格切入的行为。
 
 ## 裁定
 

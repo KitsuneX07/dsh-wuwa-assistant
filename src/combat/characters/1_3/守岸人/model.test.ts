@@ -318,6 +318,15 @@ test('满格空中切入暂保留五格，后续三次普攻不足以独立保�
   assert.deepEqual(partial.estimates, []);
 });
 
+test('守岸人闪避反击后接普攻第三段', () => {
+  const battle = createBattle({ character: id, sequence: 0 });
+  assert.ok(battle.assumeDodgeSuccess().ok);
+  assert.ok(battle.run([basic]).ok);
+  assert.equal(battle.observe().inputs.basicAttack, '普攻第三段');
+  assert.ok(battle.run([basic, basic]).ok);
+  assert.equal(battle.observe().resources.实论数据.value, 4);
+});
+
 test('工具暴露普通切入估测，确定的回复封顶后恢复可信度', async () => {
   const start = await tool.execute({ character: id, sequence: 0, active: false });
   assert.ok(start.catalog?.some(e => e.action === '切入' && e.method === 'shorekeeper_swap'));

@@ -316,7 +316,9 @@ export const shorekeeper: CharacterModel = {
     const flying = states.has(flight);
     const next = ['混沌理论', '空中攻击', '衍变', '切入', '空中切入'].includes(previous ?? '')
       ? 1
-      : (ground.indexOf(previous ?? '') + 1) % 4;
+      : previous === '闪避反击'
+        ? 2
+        : (ground.indexOf(previous ?? '') + 1) % 4;
     return {
       basicAttack: flying
         ? '解除解限状态'
