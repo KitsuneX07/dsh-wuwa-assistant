@@ -122,30 +122,19 @@ export function validResistances(
   additionalElements: readonly Element[] = [],
 ) {
   const { element } = lookup(character);
+  const allowed = new Set([element, ...additionalElements]);
   if (enemy[`${element}Resistance`] === undefined) return false;
-  if (element !== 'fusion' && enemy.fusionResistance !== undefined) return false;
-  if (element !== 'electro' && enemy.electroResistance !== undefined) return false;
-  if (element !== 'aero' && !additionalElements.includes('aero') && enemy.aeroResistance !== undefined) return false;
-  if (
-    element !== 'glacio' &&
-    character !== 1406 &&
-    character !== 1408 &&
-    !additionalElements.includes('glacio') &&
-    enemy.glacioResistance !== undefined
-  )
+  if (!allowed.has('fusion') && enemy.fusionResistance !== undefined) return false;
+  if (!allowed.has('electro') && enemy.electroResistance !== undefined) return false;
+  if (!allowed.has('aero') && enemy.aeroResistance !== undefined) return false;
+  if (!allowed.has('glacio') && character !== 1406 && character !== 1408 && enemy.glacioResistance !== undefined)
     return false;
-  if (
-    element !== 'spectro' &&
-    character !== 1103 &&
-    !spectroEcho &&
-    !additionalElements.includes('spectro') &&
-    enemy.spectroResistance !== undefined
-  )
+  if (!allowed.has('spectro') && character !== 1103 && !spectroEcho && enemy.spectroResistance !== undefined)
     return false;
   return (
     havocEquipment ||
     character === 1405 ||
-    element === 'havoc' ||
+    allowed.has('havoc') ||
     element === 'glacio' ||
     character === 1204 ||
     enemy.havocResistance === undefined
@@ -162,9 +151,14 @@ export function settleCharacterDamage(
   if (!setup) throw new RangeError('missing_build');
   const extraElements = new Set(additionalElements);
   for (const event of events.flat()) {
-    if (event.type === 'echoHit' && event.element === 'glacio') extraElements.add('glacio');
+    if (event.type === 'hit' && event.element) extraElements.add(event.element);
+    if (event.type === 'echoHit' && (event.element === 'glacio' || event.element === 'electro'))
+      extraElements.add(event.element);
     if (event.type === 'erosionDamage') extraElements.add('aero');
     if (event.type === 'frazzleDamage') extraElements.add('spectro');
+    if (event.type === 'electroFlareDamage') extraElements.add('electro');
+    if (event.type === 'fusionBurstDamage') extraElements.add('fusion');
+    if (event.type === 'glacioChafeDamage') extraElements.add('glacio');
   }
   if (
     !validResistances(
@@ -212,6 +206,8 @@ function withBuild(options: BattleOptions, build: ReturnType<typeof prepareTempl
     healingStats,
     energyRegen: options.energyRegen ?? build.panel.stats.共鸣效率 / 100,
     critRate: options.critRate ?? build.setup.critRate,
+    tuneBoost: options.tuneBoost ?? build.panel.stats.谐度破坏增幅,
+    tuneProgressEfficiency: options.tuneProgressEfficiency ?? build.panel.stats.偏谐值累积效率 / 100,
     level: options.level ?? build.setup.level,
   };
 }

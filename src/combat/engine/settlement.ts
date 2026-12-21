@@ -1,5 +1,16 @@
 import { calculateDirectDamage, type DirectDamageInput } from './damage.ts';
-import { modifierApplies, type BattleEvent, type Element } from './model.ts';
+import {
+  ELECTRO_FLARE,
+  EROSION,
+  FRAZZLE,
+  isElementDefenseIgnore,
+  isStatusDamage,
+  periodicStatuses,
+  modifierApplies,
+  type BattleEvent,
+  type Element,
+  type StatusDamage,
+} from './model.ts';
 
 export interface DamageSetup
   extends Pick<
@@ -25,11 +36,12 @@ export interface DamageSetup
   maxHp?: number;
   /** Static panel base HP before percent and flat bonuses, used to apply dynamic hpPercent modifiers. */
   baseHp?: number;
-  typeBonus?: Partial<Record<Hit['damageType'] | 'outro' | 'echo', number>>;
+  typeBonus?: Partial<Record<Hit['damageType'] | 'outro', number>>;
   skillLevels: Partial<Record<number, number>>;
   enemy: {
     id: string;
     level: number;
+    tuneResistance?: number;
     aeroResistance?: number;
     fusionResistance?: number;
     electroResistance?: number;
@@ -50,20 +62,67 @@ type SettledHit = {
 };
 
 // Empirical breakpoints only. See dev-docs/combat/direct-damage.md for the estimate.
-const frazzleLevel = new Map([
+const statusLevel = new Map([
   [10, 16],
   [50, 229],
   [80, 2005],
   [90, 3674],
 ]);
+// Empirical enemy-rank coefficients. Tune Break itself uses a level-based rate.
+const tuneBase = { common: 716, elite: 2149, overlord: 10027, calamity: 10027 };
 
-function statusBase(erosion: boolean, level: number, stacks: number, immediate = false) {
-  if (erosion) {
+function withVulnerability(
+  modifiers: readonly { stat: string; value: number }[],
+  factors?: readonly number[],
+  extra = 0,
+) {
+  const value = modifiers.reduce((sum, m) => (m.stat === 'vulnerability' ? sum + m.value : sum), extra);
+  return value ? [...(factors ?? []), 1 + value] : factors;
+}
+
+// Lv90 attacker, Lv100 target with 20% resistance. Undo defense and resistance once.
+const fusionBase = (10030 / 0.8) * ((1520 + 1592) / 1520);
+const statusRules = {
+  fusionBurstDamage: {
+    resistance: 'fusionResistance',
+    amplification: 'fusionBurstAmplification',
+    missingLevel: 'missing_fusion_burst_level',
+  },
+  glacioChafeDamage: {
+    resistance: 'glacioResistance',
+    amplification: 'glacioChafeAmplification',
+    missingLevel: 'missing_glacio_chafe_level',
+  },
+  erosionDamage: { ...periodicStatuses[EROSION], missingLevel: 'missing_erosion_level' },
+  frazzleDamage: { ...periodicStatuses[FRAZZLE], missingLevel: 'missing_frazzle_level' },
+  electroFlareDamage: { ...periodicStatuses[ELECTRO_FLARE], missingLevel: 'missing_electro_flare_level' },
+} as const;
+
+// Glacio Chafe multipliers in ten-thousandths. Above ten, each three extra stacks add one full cap's damage.
+const chafeRates = [2450, 4442, 6434, 8426, 10417, 12409, 14401, 16393, 18385, 20377];
+function statusBase(event: StatusDamage, level: number) {
+  const { type, stacks, immediate } = event;
+  if (type === 'glacioChafeDamage') {
+    const scale = statusLevel.get(level);
+    if (scale === undefined) return;
+    const count = event.bite ? event.limit : stacks;
+    const rate = count <= 10 ? chafeRates[count - 1] : 20377 + (count - 10) * 6792;
+    return scale * (event.extraRate ?? rate / 10000);
+  }
+  if (type === 'fusionBurstDamage') {
+    if (level !== 90) return;
+    return fusionBase * (1 + (stacks - 10) / 3);
+  }
+  if (type === 'erosionDamage') {
     if (level !== 90) return;
     return 1104 * 1.5 * (stacks === 1 ? 1 : 2.5 * (stacks - 1));
   }
-  const scale = frazzleLevel.get(level);
+  const scale = statusLevel.get(level);
   if (scale !== undefined) {
+    if (type === 'electroFlareDamage') {
+      const rate = 0.4 + 0.325 * (Math.min(stacks, 10) - 1);
+      return scale * 1.25078 * rate * (1 + Math.max(0, stacks - 10) / 3);
+    }
     const count = immediate ? stacks : 1;
     const totalStacks = immediate ? (stacks * (stacks + 1)) / 2 : stacks;
     return (208 * count + 896 * totalStacks) * (scale / 3674);
@@ -110,8 +169,10 @@ export function settleDamage(
         event.type !== 'outroHit' &&
         event.type !== 'echoHit' &&
         event.type !== 'toolDamage' &&
-        event.type !== 'frazzleDamage' &&
-        event.type !== 'erosionDamage'
+        event.type !== 'tuneBreakDamage' &&
+        event.type !== 'tuneRuptureDamage' &&
+        event.type !== 'tuneHackDamage' &&
+        !isStatusDamage(event)
       )
         continue;
       if (event.target !== setup.enemy.id || event.source !== source) {
@@ -127,37 +188,127 @@ export function settleDamage(
         subtotalExpected += event.amount;
         continue;
       }
-      if (event.type === 'frazzleDamage' || event.type === 'erosionDamage') {
-        const erosion = event.type === 'erosionDamage';
-        const level = event.level ?? setup.level;
-        const base = statusBase(erosion, level, event.stacks, !erosion && event.immediate);
-        const resistance = erosion ? setup.enemy.aeroResistance : setup.enemy.spectroResistance;
-        if (base === undefined || resistance === undefined) {
+      if (event.type === 'tuneBreakDamage' || event.type === 'tuneRuptureDamage' || event.type === 'tuneHackDamage') {
+        const skill = event.type !== 'tuneBreakDamage';
+        const hack = event.type === 'tuneHackDamage';
+        const skillLevel = skill ? setup.skillLevels[event.node] : undefined;
+        const rate = skill
+          ? skillLevel && rates[event.node]?.[event.damageId]?.[skillLevel - 1]
+          : setup.level === 90
+            ? 160000
+            : undefined;
+        const stat = skill ? (`${characterElement}Resistance` as const) : 'tuneResistance';
+        const resistance = skill ? setup.enemy[stat] : (setup.enemy.tuneResistance ?? 0.1);
+        if (rate === undefined || resistance === undefined) {
           unresolved.push({
             step: index + 1,
             event,
             reason:
-              base === undefined ? (erosion ? 'missing_erosion_level' : 'missing_frazzle_level') : 'missing_resistance',
+              resistance === undefined
+                ? 'missing_resistance'
+                : !skill
+                  ? 'missing_tune_break_level'
+                  : skillLevel === undefined
+                    ? 'missing_skill_level'
+                    : 'missing_rate',
           });
           continue;
         }
         const damage = calculateDirectDamage({
+          level: setup.level,
+          enemyLevel: setup.enemy.level,
+          attribute: tuneBase[event.rank],
+          multiplier:
+            (rate / 10000) *
+            (skill ? (event.rateMultiplier ?? 1) : 1) *
+            (hack ? event.modifiers.reduce((sum, m) => (m.stat === 'hackRateBonus' ? sum + m.value : sum), 1) : 1),
+          critRate: skill ? (event.fixedCrit?.critRate ?? 0) : 0,
+          critDamage: skill ? (event.fixedCrit?.critDamage ?? 1) : 1,
+          independentMultipliers: withVulnerability(event.modifiers, undefined, hack ? event.vulnerability : 0),
+          amplification: event.boost / 100,
+          defenseIgnore: Math.min(
+            1,
+            event.modifiers.reduce(
+              (sum, m) =>
+                m.stat === 'defenseIgnore' || (skill && m.stat === `${characterElement}DefenseIgnore`)
+                  ? sum + m.value
+                  : sum,
+              setup.defenseIgnore ?? 0,
+            ),
+          ),
+          defenseReduction: Math.min(
+            1,
+            event.modifiers.reduce(
+              (sum, m) => (m.stat === 'defenseReduction' ? sum + m.value : sum),
+              setup.defenseReduction ?? 0,
+            ),
+          ),
+          resistance: event.modifiers.reduce((sum, m) => (m.stat === stat ? sum + m.value : sum), resistance),
+        });
+        additional.push({
+          step: index + 1,
+          event,
+          skillLevel,
+          expected: damage.expected,
+          confidence: 'estimated' as const,
+          damage,
+        });
+        subtotalExpected += damage.expected;
+        continue;
+      }
+      if (isStatusDamage(event)) {
+        const rule = statusRules[event.type];
+        const level = event.level ?? setup.level;
+        const base = statusBase(event, level);
+        const resistance = setup.enemy[rule.resistance];
+        if (base === undefined || resistance === undefined) {
+          unresolved.push({
+            step: index + 1,
+            event,
+            reason: base === undefined ? rule.missingLevel : 'missing_resistance',
+          });
+          continue;
+        }
+        const scaled = event.type === 'fusionBurstDamage' || event.type === 'electroFlareDamage' ? event : undefined;
+        const damage = calculateDirectDamage({
           level,
           enemyLevel: setup.enemy.level,
           attribute: base,
-          multiplier: 1,
-          critRate: 0,
-          critDamage: 1,
-          amplification: event.modifiers.reduce(
-            (sum, m) => (m.stat === (erosion ? 'erosionAmplification' : 'frazzleAmplification') ? sum + m.value : sum),
-            0,
+          multiplier: scaled?.rateMultiplier ?? 1,
+          critRate: scaled?.fixedCrit?.critRate ?? 0,
+          critDamage: scaled?.fixedCrit?.critDamage ?? 1,
+          amplification: event.modifiers.reduce((sum, m) => (m.stat === rule.amplification ? sum + m.value : sum), 0),
+          defenseReduction: event.modifiers.reduce(
+            (value, m) => (m.stat === 'defenseReduction' ? Math.min(1, (value ?? 0) + m.value) : value),
+            setup.defenseReduction,
           ),
-          defenseReduction: setup.defenseReduction,
+          independentMultipliers: withVulnerability(
+            event.modifiers,
+            event.type === 'glacioChafeDamage' && event.finalMultiplier !== undefined
+              ? [event.finalMultiplier]
+              : undefined,
+          ),
+          defenseIgnore:
+            event.type === 'glacioChafeDamage'
+              ? 0
+              : event.modifiers.reduce(
+                  (value, m) => (m.stat === 'defenseIgnore' ? Math.min(1, (value ?? 0) + m.value) : value),
+                  setup.defenseIgnore,
+                ),
           resistance: event.modifiers.reduce(
-            (value, m) => (m.stat === (erosion ? 'aeroResistance' : 'spectroResistance') ? value + m.value : value),
+            (value, m) => (m.stat === rule.resistance ? value + m.value : value),
             resistance,
           ),
         });
+        if (event.type === 'electroFlareDamage' && event.rageStacks > 0) {
+          unresolved.push({
+            step: index + 1,
+            event,
+            reason: 'missing_electro_rage_multiplier',
+            expectedWithoutRage: damage.expected,
+          });
+          continue;
+        }
         additional.push({
           step: index + 1,
           event,
@@ -170,26 +321,48 @@ export function settleDamage(
       }
       let skillLevel: number | undefined;
       let multiplier: number;
+      if (event.type === 'hit' && 'fixedDamage' in event) {
+        // Preserve a direct hit in the ledger with neutral factors and no skill-table lookup.
+        const input: DirectDamageInput = {
+          level: setup.level,
+          enemyLevel: setup.enemy.level,
+          attribute: event.fixedDamage,
+          multiplier: 1,
+          critRate: 0,
+          critDamage: 1,
+          defenseIgnore: 1,
+          resistance: 0,
+        };
+        const damage = calculateDirectDamage(input);
+        hits.push({ step: index + 1, event, input, damage });
+        subtotalExpected += damage.expected;
+        continue;
+      }
       if (event.type === 'hit' && event.attackMultiplier === undefined) {
         skillLevel = setup.skillLevels[event.node];
-        if (skillLevel === undefined) {
+        const table = rates[event.node]?.[event.damageId];
+        // Outros have no upgrade slot. Read a constant row without attributing a level to the build.
+        if (
+          skillLevel === undefined &&
+          (event.node !== 8 || event.rateBonusByLevel || table?.some(value => value !== table[0]))
+        ) {
           unresolved.push({ step: index + 1, event, reason: 'missing_skill_level' });
           continue;
         }
-        const rate = rates[event.node]?.[event.damageId]?.[skillLevel - 1];
+        const rateIndex = skillLevel === undefined ? 0 : skillLevel - 1;
+        const rate = table?.[rateIndex];
         if (rate === undefined) {
           unresolved.push({ step: index + 1, event, skillLevel, reason: 'missing_rate' });
           continue;
         }
         multiplier =
-          (rate / 10000 + (event.rateBonus ?? 0) + (event.rateBonusByLevel?.[skillLevel - 1] ?? 0)) *
-          (event.rateScale ?? 1);
+          (rate / 10000 + (event.rateBonus ?? 0) + (event.rateBonusByLevel?.[rateIndex] ?? 0)) * (event.rateScale ?? 1);
       } else {
         if (event.type === 'echoHit' || (event.type === 'hit' && event.rateSource === 'echo'))
           skillLevel = event.skillLevel;
         multiplier = event.attackMultiplier;
       }
-      const element = event.type === 'hit' ? characterElement : (event.element ?? characterElement);
+      const element = event.element ?? characterElement;
       const resistance = setup.enemy[`${element}Resistance`];
       if (resistance === undefined) {
         unresolved.push({ step: index + 1, event, reason: 'missing_resistance' });
@@ -212,18 +385,28 @@ function prepareHit(
   resistance: number,
 ): DirectDamageInput {
   const type = event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
-  let bonus = (setup[`${element}Bonus`] ?? 0) + (setup.typeBonus?.[type] ?? 0);
+  let typeBonus = setup.typeBonus?.[type] ?? 0;
+  let bonus = setup[`${element}Bonus`] ?? 0;
+  let typeBonusIncrease = 0;
   const maxHpScale = event.type !== 'outroHit' && event.attribute === 'maxHp';
   const defenseScale = event.type !== 'outroHit' && event.attribute === 'defense';
-  let attribute = defenseScale ? setup.defense : maxHpScale ? setup.maxHp : setup.attack;
+  const fixedDefense = event.type === 'echoHit' ? event.fixedDefense : undefined;
+  let attribute = defenseScale ? (fixedDefense ?? setup.defense) : maxHpScale ? setup.maxHp : setup.attack;
   if (attribute === undefined) throw new RangeError(defenseScale ? 'missing_defense' : 'missing_max_hp');
-  let critRate = event.type === 'hit' && event.critical ? 1 : setup.critRate;
+  let critRate = setup.critRate;
+  const conversions = [];
   let critDamage = setup.critDamage;
 
   let amplification = setup.amplification;
   let independentMultipliers = setup.independentMultipliers;
   let defenseIgnore = setup.defenseIgnore;
+  let defenseReduction = setup.defenseReduction;
   for (const modifier of event.modifiers) {
+    if (isElementDefenseIgnore(modifier.stat)) {
+      if (modifier.stat === `${element}DefenseIgnore`)
+        defenseIgnore = Math.min(1, (defenseIgnore ?? 0) + modifier.value);
+      continue;
+    }
     switch (modifier.stat) {
       case 'attackFlat':
         if (!maxHpScale && !defenseScale) attribute += modifier.value;
@@ -235,6 +418,10 @@ function prepareHit(
         break;
       case 'amplification':
         amplification = (amplification ?? 0) + modifier.value;
+        break;
+      case 'heavyAmplification':
+      case 'echoAmplification':
+        if (modifierApplies(modifier.stat, type)) amplification = (amplification ?? 0) + modifier.value;
         break;
       case 'independentMultiplier':
         independentMultipliers = [...(independentMultipliers ?? []), modifier.value];
@@ -254,7 +441,10 @@ function prepareHit(
         if (modifier.stat === `${element}Amplification`) amplification = (amplification ?? 0) + modifier.value;
         break;
       case 'defenseIgnore':
-        defenseIgnore = (defenseIgnore ?? 0) + modifier.value;
+        defenseIgnore = Math.min(1, (defenseIgnore ?? 0) + modifier.value);
+        break;
+      case 'defenseReduction':
+        defenseReduction = Math.min(1, (defenseReduction ?? 0) + modifier.value);
         break;
       case 'electroBonus':
         if (element === 'electro') bonus += modifier.value;
@@ -272,7 +462,11 @@ function prepareHit(
       case 'heavyBonus':
       case 'resonanceSkillBonus':
       case 'liberationBonus':
-        if (modifierApplies(modifier.stat, type)) bonus += modifier.value;
+      case 'echoBonus':
+        if (modifierApplies(modifier.stat, type)) typeBonus += modifier.value;
+        break;
+      case 'basicBonusIncrease':
+        if (modifierApplies(modifier.stat, type)) typeBonusIncrease += modifier.value;
         break;
       case 'spectroBonus':
         if (element === 'spectro') bonus += modifier.value;
@@ -283,11 +477,20 @@ function prepareHit(
       case 'damageBonus':
         bonus += modifier.value;
         break;
+      case 'echoCritRate':
+        if (modifierApplies(modifier.stat, type)) critRate += modifier.value;
+        break;
+      case 'echoCritDamage':
+        if (modifierApplies(modifier.stat, type)) critDamage += modifier.value;
+        break;
       case 'critDamage':
         critDamage += modifier.value;
         break;
       case 'critRate':
         critRate += modifier.value;
+        break;
+      case 'critRateOverflow':
+        conversions.push(modifier);
         break;
       case 'counterBonus':
         bonus += modifier.value;
@@ -299,12 +502,21 @@ function prepareHit(
         }
         break;
       case 'defPercent':
-        if (defenseScale) {
+        if (defenseScale && fixedDefense === undefined) {
           if (setup.baseDefense === undefined) throw new RangeError('missing_base_defense');
           attribute += setup.baseDefense * modifier.value;
         }
         break;
+      case 'vulnerability':
+      case 'hackRateBonus':
+      case 'electroFlareAmplification':
+      case 'glacioChafeAmplification':
       case 'healingBonus':
+      case 'tuneBoost':
+      case 'tuneProgressEfficiency':
+        break;
+      case 'glacioResistance':
+        if (element === 'glacio') resistance += modifier.value;
         break;
       case 'havocResistance':
         if (element === 'havoc') resistance += modifier.value;
@@ -315,6 +527,9 @@ function prepareHit(
       case 'aeroResistance':
         if (element === 'aero') resistance += modifier.value;
         break;
+      case 'electroResistance':
+        if (element === 'electro') resistance += modifier.value;
+        break;
       case 'spectroResistance':
         if (element === 'spectro') resistance += modifier.value;
         break;
@@ -322,17 +537,19 @@ function prepareHit(
         throw new RangeError('unsupported_modifier');
     }
   }
+  for (const { threshold, value, cap } of conversions)
+    critDamage += Math.min(cap, Math.max(0, critRate - threshold) * value);
   return {
     level: setup.level,
     attribute,
     multiplier,
-    bonus,
-    critRate,
+    bonus: bonus + typeBonus * (1 + typeBonusIncrease),
+    critRate: event.type === 'hit' && event.critical ? 1 : critRate,
     critDamage,
     amplification,
-    defenseReduction: setup.defenseReduction,
+    defenseReduction,
     defenseIgnore,
-    independentMultipliers,
+    independentMultipliers: withVulnerability(event.modifiers, independentMultipliers),
     enemyLevel: setup.enemy.level,
     resistance,
   };

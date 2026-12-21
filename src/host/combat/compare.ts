@@ -95,6 +95,8 @@ export function compareEchoBuild(
     healingStats: candidate.healingStats,
     energyRegen: candidate.panel.stats.共鸣效率 / 100,
     critRate: candidate.setup.critRate,
+    tuneBoost: candidate.panel.stats.谐度破坏增幅,
+    tuneProgressEfficiency: candidate.panel.stats.偏谐值累积效率 / 100,
     level: candidate.setup.level,
   }).run(commands);
   const next = settleCharacterDamage(
@@ -116,6 +118,7 @@ export function compareEchoBuild(
           other.step === step &&
           other.event.action === event.action &&
           other.event.type === event.type &&
+          other.event.element === event.element &&
           (event.type === 'outroHit' || (other.event.type !== 'outroHit' && other.event.damageId === event.damageId))
         );
       })

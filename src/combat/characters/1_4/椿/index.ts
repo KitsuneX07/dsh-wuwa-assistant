@@ -78,7 +78,7 @@ const flower: DamageAction = {
   input: 'resonanceSkill',
   explicitVariant: true,
   circuitCast: true,
-  consumesConcerto: true,
+  consumesConcerto: 70,
   node: 7,
   damageType: 'basic',
   hits: [1603014001],
@@ -101,7 +101,7 @@ const actions: Action[] = [
   { ...leaveRed, cooldown: 'resonanceSkill', cooldownSeconds: 4 },
   { ...attack(旋舞, 2, [1603012001, 1603012002, 1603012003], 5, 'jump'), staminaCost: 5 },
   flower,
-  { ...flower, id: 永生花, cooldown: 永生花 },
+  { ...flower, id: 永生花, cooldown: 永生花, consumesConcerto: 50 },
   {
     id: 芳华绽烬,
     input: 'liberation',

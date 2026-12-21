@@ -43,6 +43,33 @@ test('施加命中和协同攻击不消费新标记，探索工具跳过，后�
   assert.deepEqual(battle.observe().debuffs, []);
 });
 
+test('指定直伤与追加攻击保留具名标记，其他直伤仍能消费该标记', () => {
+  const attacker: CharacterModel = {
+    ...mortefi,
+    actions: mortefi.actions.map(a => (a.input === 'swapIn' && a.damageType ? { ...a, preserveMarks: ['mark'] } : a)),
+    onHit: a =>
+      a.input === 'swapIn'
+        ? { hits: [{ source: 'assist', node: 3, damageType: 'echo', attackMultiplier: 1, preserveMarks: ['mark'] }] }
+        : {},
+  };
+  const team = startTeam(
+    [{ character: marker.id, sequence: 6 }, { character: attacker.id }, { character: verina.id }],
+    id => ({ model: id === marker.id ? marker : id === attacker.id ? attacker : verina }),
+  );
+  assert.ok(team.act({ type: 'input', input: 'resonanceSkill' }).ok);
+  assert.ok(team.swap(attacker.id, 'normal').ok);
+  assert.ok(
+    team.trace.some(
+      step =>
+        step.character === attacker.id &&
+        step.events.some(e => e.type === 'hit' && e.action === 'assist' && !e.coordinated),
+    ),
+  );
+  assert.deepEqual(team.observe(marker.id).debuffs, ['mark', 'guard']);
+  assert.ok(team.act({ type: 'input', input: 'basicAttack' }).ok);
+  assert.deepEqual(team.observe(marker.id).debuffs, []);
+});
+
 test('标记保护期内仅重新施加触发旧标记，保护与标记可分开到期', () => {
   const battle = startBattle(marker, { character: marker.id, sequence: 6 });
   assert.ok(battle.input('resonanceSkill').ok);

@@ -50,6 +50,7 @@
     "encore_gauge": "Full-move gains estimated from the gameplay gauge and guide. The two normal skill moves total about 70 points. Values without isolated footage use similar moves in the same state and hit distribution.",
     "baizhi_nonbasic": "Basic attack gains are verified. Counter and aerial attack gains remain unverified and provisionally use zero with developer approval.",
     "camellya_pollen": "Estimated pollen cost per hit using level-10 multipliers and the gameplay gauge, with lower cost during spinning attacks. Uses record estimated actual deductions.",
+    "periodic_rate": "Estimated from observed recovery or decay times. Each tick advances interval seconds and changes the gauge by amount, capped at the available resource for costs.",
     "gauge_reading": "Gauge readings from gameplay. The amount is for all hits of the move."
   },
   "combatEstimates": "estimates lists estimated resource changes and their steps. Gain amounts are before caps. estimatedResource flags move selection or rejection based on an estimate. Explicitly identify these estimates and the conclusions that depend on them.",

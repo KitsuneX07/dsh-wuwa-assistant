@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { 鸣钟之龟 } from '../echoes/鸣钟之龟/index.ts';
 import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
 import { createBattle, settleCharacterDamage, 无常凶鹭, 相位涟漪, type BattleEvent } from '../index.ts';
 import { startBattle } from './battle.ts';
@@ -10,6 +11,60 @@ import { settleDamage } from './settlement.ts';
 type Change = Extract<BattleEvent, { type: 'resource' }>;
 const changes = (events: readonly BattleEvent[], kind: string) =>
   events.filter((event): event is Change => event.type === 'resource' && event.kind === kind);
+
+test('逐击读取扣费前资源，替换当击类别、倍率编号和回能，不改后续招式', () => {
+  const measured = { resource: 'meter', amount: 3, estimate: { method: 'gauge_reading', source: 'review' } } as const;
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { gauge: 5, meter: 100, resonance: 100 },
+    hitEnergy: { 11: 100, 12: 200, 15: 300, 16: 400 },
+    actions: [
+      {
+        id: 'attack',
+        input: 'basicAttack',
+        node: 1,
+        damageType: 'basic',
+        hits: [11, 12, 12],
+        hitCosts: {
+          0: { resource: 'gauge', amount: 2 },
+          1: { resource: 'gauge', amount: 2 },
+          2: { resource: 'gauge', amount: 2 },
+        },
+        hitGains: { 0: measured, 1: measured, 2: measured },
+      },
+    ],
+    adjustHit: (a, s, i) =>
+      s.resources.gauge.value
+        ? {
+            damageType: 'liberation',
+            damageId: a.hits[i] + 4,
+            gainScale: { resource: 'meter', multiplier: 2 },
+          }
+        : undefined,
+    modifiers: a => [{ source: 'category', stat: 'damageBonus', value: a.damageType === 'liberation' ? 0.5 : 0 }],
+    onHit: (a, _, i) => ({ states: [{ name: String(a.hits[i]) }] }),
+  };
+  const b = startBattle(model, { character: 1, resources: { gauge: 1 } });
+  const result = b.run([{ type: 'input', input: 'basicAttack', hitOffsetsMs: [0, 50, 100] }]);
+  assert.ok(result.ok);
+  const hits = result.events[0].filter(e => e.type === 'hit');
+  assert.deepEqual(
+    hits.map(h => [h.damageId, h.damageType, h.offsetMs, h.modifiers[0].value]),
+    [
+      [15, 'liberation', 0, 0.5],
+      [12, 'basic', 50, 0],
+      [12, 'basic', 100, 0],
+    ],
+  );
+  assert.equal(result.state.resources.meter.value, 12);
+  assert.equal(result.state.resources.resonance.value, 7);
+  assert.deepEqual(result.state.states, ['15', '12']);
+  assert.deepEqual(
+    b.record().estimates.map(e => e.uses[0].amount),
+    [6, 3, 3],
+  );
+  assert.deepEqual(model.actions[0].hits, [11, 12, 12]);
+});
 
 const reactionModel: CharacterModel = {
   id: 1,
@@ -40,6 +95,176 @@ const reactionModel: CharacterModel = {
   onDodgeSuccess: ({ states }) => (states.has('air') ? undefined : { gains: [{ resource: 'gauge', amount: 3 }] }),
   onCast: action => (action.id === 'attack' ? { cooldownReductions: [{ group: 'skill', seconds: 2 }] } : {}),
 };
+
+test('声骸伤害开启属性限定无视防御，按每击属性与通用无视防御相加', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    actions: [
+      { id: 'skill', input: 'resonanceSkill', node: 1, damageType: 'echo', hits: [1] },
+      { id: 'attack', input: 'basicAttack', node: 1, damageType: 'basic', hits: [1] },
+    ],
+    hitEnergy: { 1: 0 },
+    resources: { resonance: 100 },
+    onCast: a => (a.id === 'attack' ? { erosion: { stacks: 1 } } : {}),
+    modifiers: () => [{ source: 'base', stat: 'defenseIgnore', value: 0.05 }],
+  };
+  const equipment: Equipment = {
+    weapon: {
+      id: 1,
+      version: '1',
+      dataVersion: '1',
+      source: 'weapon',
+      rank: 1,
+      hitTypes: ['echo'],
+      stat: 'aeroDefenseIgnore',
+      value: 0.1,
+      seconds: 6,
+    },
+    echo: 鸣钟之龟(5),
+  };
+  const b = startBattle(model, { character: 1, equipment });
+  const result = b.run([
+    { type: 'execute', action: 'skill' },
+    { type: 'execute', action: '鸣钟之龟' },
+    { type: 'execute', action: 'attack' },
+    { type: 'periodicTick', state: '风蚀效应' },
+    { type: 'stateExpired', state: 'weapon' },
+    { type: 'execute', action: 'attack' },
+  ]);
+  assert.ok(result.ok);
+  const setup = {
+    level: 90,
+    attack: 100,
+    defense: 100,
+    critRate: 0,
+    critDamage: 1.5,
+    defenseIgnore: 0.2,
+    enemy: { id: 'enemy', level: 100, glacioResistance: 0, aeroResistance: 0 },
+    skillLevels: { 1: 1 },
+  };
+  const settle = (element: 'glacio' | 'aero', defenseIgnore = 0.2) =>
+    settleDamage(1, { 1: { 1: [10000] } }, result.events, { ...setup, defenseIgnore }, element);
+  const damage = settle('aero');
+  assert.deepEqual(damage.unresolved, []);
+  assert.deepEqual(
+    damage.hits.map(h => h.input.defenseIgnore),
+    [0.25, 0.25, 0.35, 0.25],
+  );
+  assert.deepEqual(
+    settle('glacio').hits.map(h => h.input.defenseIgnore),
+    [0.25, 0.25, 0.25, 0.25],
+  );
+  assert.equal(settle('aero', 0.9).hits[2].input.defenseIgnore, 1);
+  const tick = damage.additional[0];
+  assert.ok('damage' in tick && tick.damage);
+  assert.equal(tick.damage.effectiveDefense, 1592 * (1 - 0.2));
+});
+
+test('显式击飞与打断须角色支持，普通受击不派生，被动脱离优先', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    onHitReaction(reaction, s) {
+      if (reaction === 'knockup') return { states: [{ name: 'air' }] };
+      if (s.states.has('air')) return { states: [{ name: 'retry' }] };
+    },
+    onHitEscape: s => (s.states.has('escape') ? { removeStates: ['escape'] } : undefined),
+  };
+  const options = { character: 1, hp: { current: 100, max: 100 } };
+  const b = startBattle(model, options);
+  const knockup = { type: 'damageTaken', reaction: 'knockup' } as const;
+  const interrupt = { type: 'damageTaken', reaction: 'interrupted', remainingHp: 60 } as const;
+  assert.equal(startBattle(reactionModel, options).run([knockup]).ok, false);
+  assert.equal(b.run([interrupt]).ok, false);
+  assert.equal(b.observe().hp?.current, 100);
+  assert.ok(b.run([{ type: 'damageTaken', remainingHp: 80 }]).ok);
+  assert.deepEqual(b.observe().states, []);
+  const result = b.run([knockup, interrupt]);
+  assert.ok(result.ok);
+  assert.deepEqual(result.state.states, ['air', 'retry']);
+  assert.deepEqual(result.events[0][0], knockup);
+  assert.equal(result.state.hp?.current, 60);
+  const escaped = startBattle(model, { ...options, states: ['escape'] }).run([knockup]);
+  assert.ok(escaped.ok && escaped.events[0].some(e => e.type === 'dodgeSuccess'));
+  assert.deepEqual(escaped.state.states, []);
+});
+
+test('空中受击后主动脱离才支付次数并产生一次闪避成功，显式假设不能代替脱离', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    airborne: () => true,
+    resources: { ...reactionModel.resources, escapes: 3 },
+    actions: [
+      ...reactionModel.actions,
+      { id: 'dodge', input: 'dodge', hits: [] },
+      {
+        id: 'escape',
+        input: 'dodge',
+        hits: [],
+        consumeState: 'stunned',
+        cost: { resource: 'escapes', amount: 1 },
+        dodgeSuccess: true,
+      },
+      { id: 'counter', input: 'basicAttack', hits: [] },
+    ],
+    resolve: s => ({
+      ...reactionModel.resolve(s),
+      dodge: s.states.has('stunned') ? 'escape' : 'dodge',
+      basicAttack: s.previous === 'dodgeSuccess' ? 'counter' : 'attack',
+    }),
+    onHitReaction: () => ({ states: [{ name: 'stunned' }] }),
+    canAssumeDodgeSuccess: s => !s.states.has('stunned'),
+    onDodgeSuccess: s => (s.states.has('stunned') ? undefined : { gains: [{ resource: 'gauge', amount: 1 }] }),
+  };
+  const b = startBattle(model, { character: 1, resources: { escapes: 3 } });
+  assert.ok(b.input('dodge').ok);
+  assert.equal(b.observe().resources.gauge.value, 0);
+  assert.equal(b.execute('escape').ok, false);
+  for (let left = 3; left >= 0; left--) {
+    const hit = b.run([{ type: 'damageTaken', reaction: left % 2 ? 'interrupted' : 'knockup' }]);
+    assert.ok(hit.ok && !hit.events[0].some(e => e.type === 'dodgeSuccess'));
+    const before = b.observe();
+    const record = b.record();
+    assert.equal(before.resources.escapes.value, left);
+    assert.deepEqual(before.states, ['stunned']);
+    assert.equal(b.assumeDodgeSuccess().ok, false);
+    const attempt = b.input('dodge');
+    if (!left) {
+      assert.ok(!attempt.ok && attempt.reason.type === 'insufficient_resource');
+      assert.deepEqual(b.observe(), before);
+      assert.deepEqual(b.record(), record);
+      break;
+    }
+    assert.ok(attempt.ok);
+    assert.equal(attempt.events.filter(e => e.type === 'dodgeSuccess').length, 1);
+    assert.equal(b.observe().resources.gauge.value, 4 - left);
+    assert.equal(b.observe().resources.escapes.value, left - 1);
+    assert.ok(b.execute('counter').ok);
+    assert.equal(b.execute('counter').ok, false);
+  }
+});
+
+test('固定与动态派生标记均不可单独到期，所属状态结束时仍可一并清除', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    derivedStates: ['fixed'],
+    isDerivedState: name => name.startsWith('used:'),
+    onExpiryEffect: (name, s) =>
+      name === 'window'
+        ? { removeStates: ['fixed', ...[...s.states].filter(key => key.startsWith('used:'))] }
+        : undefined,
+  };
+  const b = startBattle(model, { character: model.id, states: ['window', 'fixed', 'used:A', 'used:B', 'unused:A'] });
+  const before = b.observe();
+  const replay = b.record();
+  for (const name of ['used:A', 'used:B', 'fixed']) {
+    assert.deepEqual(b.assumeStateExpired(name), { ok: false, reason: { type: 'not_applicable' } });
+    assert.deepEqual(b.observe(), before);
+    assert.deepEqual(b.record(), replay);
+  }
+  assert.ok(b.assumeStateExpired('window').ok);
+  assert.deepEqual(b.observe().states, ['unused:A']);
+  assert.ok(b.assumeStateExpired('unused:A').ok);
+});
 
 test('击败重置先结束二段资格，再清除新开或时长未知的冷却，空闲组不重复记账', () => {
   const model: CharacterModel = {
@@ -163,6 +388,99 @@ test('解放键施放普攻，按击序记估测与实际步骤，跨阈值的�
   ]);
 });
 
+test('估测选招按当前按键映射标注，别名共享提示，显式变体不影响默认输入', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    resolve: state => ({ ...reactionModel.resolve(state), jump: 'skill' }),
+    actions: [
+      {
+        id: 'attack',
+        input: 'basicAttack',
+        hits: [],
+        gain: { resource: 'gauge', amount: 2, estimate: { source: 'test', method: 'gauge_reading' } },
+      },
+      { id: 'skill', input: 'resonanceSkill', hits: [], selectionResource: 'gauge', cooldown: 'skill' },
+      { id: 'variant', input: 'basicAttack', hits: [], selectionResource: 'gauge', explicitVariant: true },
+    ],
+  };
+  const battle = startBattle(model, { character: model.id });
+  assert.deepEqual(battle.observe().estimatedInputs, {});
+  assert.ok(battle.input('basicAttack').ok);
+  assert.deepEqual(battle.observe().estimatedInputs, { resonanceSkill: 'gauge', jump: 'gauge' });
+  const variant = battle.execute('variant');
+  assert.ok(variant.ok && variant.estimatedResource === 'gauge');
+  const alias = battle.input('jump');
+  assert.ok(alias.ok && alias.estimatedResource === 'gauge');
+  assert.deepEqual(battle.observe().estimatedInputs, {});
+});
+
+test('同一击多项资源按声明顺序入账，条件估测、封顶和选招依据彼此独立', () => {
+  const measured = (resource: string, amount: number) => ({
+    resource,
+    amount,
+    estimate: { source: resource, method: 'gauge_reading' as const },
+  });
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { first: 5, second: 10, resonance: 100 },
+    hitEnergy: { 11: 0 },
+    actions: [
+      {
+        id: 'attack',
+        input: 'basicAttack',
+        node: 1,
+        damageType: 'basic',
+        hits: [11, 11],
+        hitGains: {
+          0: [measured('first', 2), measured('second', 3)],
+          1: measured('second', 1),
+        },
+        hitGainsWhile: { state: 'boost', gains: { 1: [measured('second', 4), { resource: 'first', amount: 5 }] } },
+      },
+      {
+        id: 'skill',
+        input: 'resonanceSkill',
+        hits: [],
+        selectionResource: 'second',
+        cost: { resource: 'second', amount: 8 },
+      },
+    ],
+    onHit: (_, s, i) =>
+      i === 0 && s.resources.first.value === 2 && s.resources.second.value === 3 ? { states: [{ name: 'boost' }] } : {},
+  };
+  const b = startBattle(model, { character: model.id });
+  assert.deepEqual(
+    b.estimateCatalog().map(e => [e.hitIndex, e.resource, e.amount, e.state]),
+    [
+      [0, 'first', 2, undefined],
+      [0, 'second', 3, undefined],
+      [1, 'second', 1, undefined],
+      [1, 'second', 4, 'boost'],
+    ],
+  );
+  const result = b.input('basicAttack');
+  assert.ok(result.ok);
+  assert.deepEqual(
+    changes(result.events, 'gain').map(e => [e.hitIndex, e.resource, e.after.value, e.after.confidence]),
+    [
+      [0, 'first', 2, 'estimated'],
+      [0, 'second', 3, 'estimated'],
+      [1, 'second', 7, 'estimated'],
+      [1, 'first', 5, 'confirmed'],
+    ],
+  );
+  const refused = b.input('resonanceSkill');
+  assert.ok(!refused.ok && refused.estimatedResource === 'second');
+  assert.deepEqual(
+    b.record().estimates.map(e => [e.hitIndex, e.resource, e.state, e.uses]),
+    [
+      [0, 'first', undefined, [{ step: 1, amount: 2 }]],
+      [0, 'second', undefined, [{ step: 1, amount: 3 }]],
+      [1, 'second', 'boost', [{ step: 1, amount: 4 }]],
+    ],
+  );
+});
+
 test('逐击回复在命中时选择条件估测，延迟尾击保留条件和击序，未指定的击序回退', () => {
   const measured = (amount: number) => ({
     resource: 'gauge',
@@ -224,6 +542,113 @@ test('逐击回复在命中时选择条件估测，延迟尾击保留条件和�
         ],
       ],
       [undefined, 1, [[4, 3]]],
+    ],
+  );
+});
+
+test('逐击后扣按本击前的资源加成，估测保留命中序号、实际支出和延迟尾击步骤', () => {
+  const after = (amount: number) => ({
+    resource: 'gauge',
+    amount,
+    timing: 'after' as const,
+    requiresState: 'form',
+    estimate: { source: 'table', method: 'gauge_reading' as const },
+  });
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { gauge: 100, resonance: 100 },
+    hitEnergy: { 11: 0 },
+    actions: [
+      {
+        id: 'attack',
+        input: 'basicAttack',
+        node: 7,
+        damageType: 'echo',
+        hits: [11, 11, 11],
+        hitCosts: { 0: after(3), 1: after(17), 2: after(5) },
+        costPerHit: { resource: 'gauge', amount: 1 },
+      },
+    ],
+    modifiers: (_, s) => [{ source: 'before', stat: 'echoBonus', value: s.resources.gauge.value }],
+    onHit: (_, s, i, paid) => (paid ? { states: [{ name: `${i}:${paid}:${s.resources.gauge.value}` }] } : {}),
+    delayedAttack: { state: 'tail', tick: () => ({ action: 'attack', fromHit: 1, effect: {} }) },
+  };
+  const options = { character: model.id, states: ['form'], resources: { gauge: 10 } };
+  const b = startBattle(model, options);
+  assert.deepEqual(
+    b.estimateCatalog().map(e => [e.trigger, e.hitIndex, e.amount, e.fullHits, e.state]),
+    [
+      ['hitCost', 0, 3, 3, 'form'],
+      ['hitCost', 1, 17, 3, 'form'],
+      ['hitCost', 2, 5, 3, 'form'],
+    ],
+  );
+  const result = b.run([{ type: 'input', input: 'basicAttack', hitOffsetsMs: [0, 50, 300] }]);
+  assert.ok(result.ok);
+  assert.deepEqual(
+    result.events[0].filter(e => e.type === 'hit').map(e => e.modifiers[0].value),
+    [10, 7, 0],
+  );
+  assert.deepEqual(
+    changes(result.events[0], 'cost').map(e => [e.hitIndex, e.amount, e.nominal, e.confidence, e.offsetMs]),
+    [
+      [0, -3, 3, 'estimated', 0],
+      [1, -7, 17, 'estimated', 50],
+    ],
+  );
+  assert.deepEqual(result.state.states, ['form', '0:3:7', '1:7:0']);
+  assert.equal(result.state.resources.gauge.confidence, 'estimated');
+  assert.deepEqual(
+    result.estimates.map(e => [e.hitIndex, e.uses]),
+    [
+      [0, [{ step: 1, amount: 3 }]],
+      [1, [{ step: 1, amount: 7 }]],
+    ],
+  );
+  const tail = startBattle(model, { ...options, active: false });
+  const resumed = tail.run([{ type: 'periodicTick', state: 'tail' }]);
+  assert.ok(resumed.ok);
+  assert.deepEqual(
+    resumed.estimates.map(e => [e.hitIndex, e.uses]),
+    [[1, [{ step: 1, amount: 10 }]]],
+  );
+  const inactive = startBattle(model, { ...options, states: [] });
+  assert.ok(inactive.input('basicAttack').ok);
+  assert.equal(inactive.observe().resources.gauge.value, 10);
+  assert.deepEqual(inactive.record().estimates, []);
+});
+
+test('逐击消耗默认前扣，倍率使用实付量，未指定的击序沿用逐击固定消耗', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { gauge: 100, resonance: 100 },
+    hitEnergy: { 11: 0 },
+    actions: [
+      {
+        id: 'attack',
+        input: 'basicAttack',
+        node: 7,
+        damageType: 'heavy',
+        hits: [11, 11],
+        costPerHit: { resource: 'gauge', amount: 1 },
+        hitCosts: { 1: { resource: 'gauge', amount: 10, rateBonusPerPoint: [0.25] } },
+      },
+    ],
+    modifiers: (_, s) => [{ source: 'before', stat: 'heavyBonus', value: s.resources.gauge.value }],
+  };
+  const result = startBattle(model, { character: model.id, resources: { gauge: 5 } }).input('basicAttack');
+  assert.ok(result.ok);
+  const hits = result.events.filter(e => e.type === 'hit');
+  assert.deepEqual(
+    hits.map(e => e.modifiers[0].value),
+    [5, 0],
+  );
+  assert.deepEqual(hits[1].rateBonusByLevel, [1]);
+  assert.deepEqual(
+    changes(result.events, 'cost').map(e => [e.hitIndex, e.amount, e.confidence]),
+    [
+      [undefined, -1, 'confirmed'],
+      [1, -4, 'confirmed'],
     ],
   );
 });
@@ -361,6 +786,140 @@ test('多个延迟攻击按名称独立结算，越序、取消和重复指令�
   assert.equal(last.state.buffs.length, 1);
   assert.ok(b.assumeStateExpired('playing').ok);
   assert.deepEqual(b.observe().buffs, []);
+});
+
+test('按条件开放的具名固定回能独立于治疗，封顶后再判断是否停止', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { resonance: 175 },
+    onCast: () => ({
+      periodicHealing: [
+        { state: 'field', interval: 3, count: 8, heal: { source: 'field', target: 'active', ratio: 0.2 } },
+      ],
+    }),
+    periodicResources: [
+      {
+        state: 'outOfCombat',
+        source: 'chain6',
+        interval: 0.2,
+        resonance: 17.5,
+        enabled: s => s.sequence === 6 && !s.states.has('waiting') && !s.states.has('full'),
+        afterTick: s => (s.resources.resonance.value === 175 ? { states: [{ name: 'full' }] } : undefined),
+      },
+    ],
+  };
+  const tick = { type: 'periodicTick', state: 'outOfCombat' } as const;
+  const b = startBattle(model, {
+    character: model.id,
+    sequence: 6,
+    energyRegen: 2,
+    resources: { resonance: 150 },
+    states: ['waiting'],
+  });
+  assert.ok(b.input('resonanceSkill').ok);
+  assert.equal(b.run([tick]).ok, false);
+  assert.ok(b.assumeStateExpired('waiting').ok);
+  assert.deepEqual(b.observe().periodicResources, [{ state: 'outOfCombat', interval: 0.2 }]);
+  const result = b.run([tick, { type: 'periodicTick' }, tick]);
+  assert.ok(result.ok);
+  assert.deepEqual(
+    result.events.map(step => step.map(e => e.type)),
+    [
+      ['periodicTick', 'resource'],
+      ['periodicTick', 'healing'],
+      ['periodicTick', 'resource', 'state'],
+    ],
+  );
+  assert.deepEqual(
+    changes(result.events.flat(), 'fixed').map(e => [e.source, e.amount, e.after.value, e.overflow]),
+    [
+      ['fixed:chain6', 17.5, 167.5, 0],
+      ['fixed:chain6', 17.5, 175, 10],
+    ],
+  );
+  assert.equal(result.state.periodicHealing?.[0].remaining, 7);
+  assert.deepEqual(result.state.periodicResources, []);
+  assert.deepEqual(result.estimates, []);
+  assert.equal(b.run([tick]).ok, false);
+});
+
+test('具名周期资源依次显式推进，暂停和中断拒绝，记录估测与实际扣减', () => {
+  const estimate = { method: 'periodic_rate', source: 'test' } as const;
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { gauge: 100, heat: 100 },
+    periodicResources: [
+      {
+        state: 'regen',
+        interval: 1,
+        gain: { resource: 'gauge', amount: 10, estimate },
+        enabled: s => !s.states.has('paused') && s.resources.gauge.value < 100,
+      },
+      {
+        state: 'decay',
+        interval: 0.5,
+        cost: { resource: 'heat', amount: 20, estimate },
+        enabled: s => s.states.has('cooling'),
+        afterTick: s =>
+          s.resources.heat.value === 0 ? { removeStates: ['cooling'], states: [{ name: 'empty' }] } : undefined,
+      },
+    ],
+  };
+  const options = { character: 1, active: false, states: ['paused', 'cooling'], resources: { gauge: 85, heat: 25 } };
+  const b = startBattle(model, options);
+  const tick = (state: string) => ({ type: 'periodicTick', state }) as const;
+  assert.deepEqual(b.observe().periodicResources, [{ state: 'decay', interval: 0.5 }]);
+  const before = b.record();
+  for (const command of [tick('regen'), tick('missing'), { type: 'periodicTick' } as const]) {
+    assert.equal(b.run([command]).ok, false);
+    assert.deepEqual(b.record(), before);
+  }
+  const result = b.run([
+    { type: 'stateExpired', state: 'paused' },
+    tick('regen'),
+    tick('decay'),
+    tick('regen'),
+    tick('decay'),
+  ]);
+  assert.ok(result.ok);
+  assert.equal(result.state.resources.heat.value, 0);
+  assert.equal(result.state.resources.gauge.value, 100);
+  assert.deepEqual(result.state.states, ['empty']);
+  assert.deepEqual(result.state.periodicResources, []);
+  assert.deepEqual(
+    result.estimates.map(e => [e.action, e.trigger, e.interval, e.uses.map(u => [u.step, u.amount])]),
+    [
+      [
+        'regen',
+        'periodicGain',
+        1,
+        [
+          [2, 10],
+          [4, 10],
+        ],
+      ],
+      [
+        'decay',
+        'periodicCost',
+        0.5,
+        [
+          [3, 20],
+          [5, 5],
+        ],
+      ],
+    ],
+  );
+  assert.ok(
+    result.events
+      .flat()
+      .filter(e => e.type === 'resource')
+      .every(e => e.confidence === 'estimated'),
+  );
+  assert.equal(b.run([tick('decay')]).ok, false);
+  const interrupted = startBattle(model, options);
+  assert.ok(interrupted.run([tick('decay'), { type: 'stateExpired', state: 'cooling' }]).ok);
+  assert.equal(interrupted.run([tick('decay')]).ok, false);
+  assert.equal(interrupted.observe().resources.heat.value, 5);
 });
 
 test('无自然时限的增益随状态被移除或消耗，独立计时增益继续生效', () => {
@@ -555,6 +1114,106 @@ test('成功闪避先清除状态再立即入账，后台拒绝且无副作用',
   assert.deepEqual(inactive.record().steps, []);
 });
 
+test('选招只在显式耐力耗尽时改变，禁止回复状态结束后可恢复', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    actions: [
+      ...reactionModel.actions,
+      { id: 'glide', input: 'jump', hits: [], staminaCost: 1 },
+      { id: 'exit', input: 'jump', hits: [], consumeState: 'flight' },
+    ],
+    staminaRecoveryBlockedBy: 'flight',
+    resolve: s => ({ ...reactionModel.resolve(s), jump: s.stamina === 0 ? 'exit' : 'glide' }),
+    onCast: a => (a.input === 'basicAttack' ? { staminaGain: 5 } : {}),
+  };
+  const options = { character: model.id, states: ['flight'] };
+  const unlimited = startBattle(model, options);
+  assert.ok(unlimited.execute('glide').ok);
+  assert.equal(unlimited.observe().stamina, undefined);
+  assert.equal(unlimited.execute('exit').ok, false);
+  for (const stamina of [0, 1]) {
+    const b = startBattle(model, { ...options, stamina });
+    if (stamina) assert.ok(b.execute('glide').ok);
+    const gain = b.input('basicAttack');
+    assert.ok(gain.ok && !gain.events.some(e => e.type === 'stamina'));
+    assert.equal(b.observe().stamina, 0);
+    const jump = b.input('jump');
+    assert.ok(jump.ok && jump.action === 'exit');
+    assert.ok(b.input('basicAttack').ok);
+    assert.equal(b.observe().stamina, 5);
+    assert.ok(b.execute('glide').ok);
+  }
+});
+
+test('具名周期耗耐只扣前台显式预算，扣至零后由角色结束悬空', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    actions: reactionModel.actions.map(a => (a.id === 'attack' ? { ...a, staminaCost: 30 } : a)),
+    periodicResources: [
+      {
+        state: 'hoverCost',
+        interval: 1,
+        staminaCost: 5,
+        enabled: s => s.states.has('hover'),
+        afterTick: s => (s.stamina === 0 ? { removeStates: ['hover'] } : undefined),
+      },
+    ],
+  };
+  const tick = { type: 'periodicTick', state: 'hoverCost' } as const;
+  const options = { character: model.id, states: ['hover'], stamina: 30 };
+  const b = startBattle(model, options);
+  assert.deepEqual(b.observe().periodicResources, [{ state: 'hoverCost', interval: 1 }]);
+  assert.equal(b.run([{ type: 'periodicTick' }]).ok, false);
+  const result = b.run([tick]);
+  assert.ok(result.ok);
+  assert.deepEqual(result.events[0], [tick, { type: 'stamina', before: 30, after: 25 }]);
+  assert.equal(result.state.stamina, 25);
+  const attack = b.execute('attack');
+  assert.ok(!attack.ok);
+  assert.deepEqual(attack.reason, { type: 'insufficient_resource', resource: 'stamina', current: 25, required: 30 });
+  const low = startBattle(model, { ...options, stamina: 3 });
+  assert.ok(low.run([tick]).ok);
+  assert.equal(low.observe().stamina, 0);
+  assert.deepEqual(low.observe().states, []);
+  for (const override of [{ stamina: undefined }, { stamina: 0 }, { active: false }, { states: [] }]) {
+    const blocked = startBattle(model, { ...options, ...override });
+    assert.deepEqual(blocked.observe().periodicResources, []);
+    const before = blocked.record();
+    assert.equal(blocked.run([tick]).ok, false);
+    assert.deepEqual(blocked.record(), before);
+  }
+});
+
+test('回复全部耐力按初始预算或显式上限，省略预算不产生耐力事件', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    actions: reactionModel.actions.map(a => (a.id === 'skill' ? { ...a, staminaCost: 25 } : a)),
+    onCast: a => (a.id === 'attack' ? { fillStamina: true } : {}),
+  };
+  for (const staminaMax of [undefined, 180]) {
+    const b = startBattle(model, { character: 1, stamina: 100, staminaMax });
+    assert.ok(b.execute('skill').ok);
+    const refill = b.execute('attack');
+    assert.ok(refill.ok);
+    assert.deepEqual(
+      refill.events.find(e => e.type === 'stamina'),
+      { type: 'stamina', before: 75, after: staminaMax ?? 100 },
+    );
+    assert.equal(b.observe().stamina, staminaMax ?? 100);
+  }
+  const b = startBattle(model, { character: 1 });
+  const full = b.execute('attack');
+  assert.ok(full.ok && !full.events.some(e => e.type === 'stamina'));
+  assert.equal(b.observe().stamina, undefined);
+  assert.throws(() => startBattle(model, { character: 1, stamina: 101, staminaMax: 100 }), /invalid_stamina/);
+  const partial = startBattle(
+    { ...model, onCast: () => ({ staminaGain: 20 }) },
+    { character: 1, stamina: 95, staminaMax: 100 },
+  );
+  assert.ok(partial.execute('attack').ok);
+  assert.equal(partial.observe().stamina, 100);
+});
+
 test('允许耗尽耐力的准备段只扣剩余量，后续正式出招仍校验耐力', () => {
   const model: CharacterModel = {
     ...reactionModel,
@@ -678,6 +1337,60 @@ test('声骸蓄力只计有效施放，满层恢复一次充能，强化首击�
   assert.ok(fresh.execute('echo').ok);
   assert.ok(fresh.assumeCooldownReady('echo').ok);
   assert.deepEqual(fresh.observe().equipment?.stacks, { power: 1 });
+});
+
+test('两个动作共用两次充能，连续重置两次只恢复实际缺失次数', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { gauge: 2 },
+    actions: [
+      { id: 'skill', input: 'resonanceSkill', hits: [], cost: { resource: 'gauge', amount: 1 } },
+      { id: 'attack', input: 'basicAttack', hits: [], cost: { resource: 'gauge', amount: 1 } },
+      { id: 'reset', input: 'dodge', hits: [] },
+    ],
+    resolve: s => ({ ...reactionModel.resolve(s), dodge: 'reset' }),
+    recharges: { gauge: { group: 'restore', seconds: 5 } },
+    onCast: a => (a.id === 'reset' ? { cooldownResets: ['restore', 'restore'] } : {}),
+  };
+  for (const count of [1, 2]) {
+    const b = startBattle(model, { character: model.id });
+    assert.ok(b.execute('skill').ok);
+    if (count === 2) {
+      assert.ok(b.execute('attack').ok);
+      assert.equal(b.execute('skill').ok, false);
+    }
+    const result = b.execute('reset');
+    assert.ok(result.ok);
+    assert.equal(changes(result.events, 'gain').length, count);
+    assert.equal(b.observe().resources.gauge.value, 2);
+    assert.deepEqual(b.observe().cooldowns, []);
+  }
+});
+
+test('按链数解析每次充能间隔，首次消耗与连续充能保持一致', () => {
+  const model: CharacterModel = {
+    ...reactionModel,
+    resources: { gauge: 2 },
+    resourceMax: (_, sequence) => (sequence >= 5 ? 3 : 2),
+    actions: [{ id: 'attack', input: 'basicAttack', hits: [], cost: { resource: 'gauge', amount: 1 } }],
+    recharges: { gauge: { group: 'restore', seconds: sequence => (sequence >= 5 ? 6 : 8) } },
+  };
+  for (const sequence of [4, 5]) {
+    const b = startBattle(model, { character: 1, sequence });
+    const count = sequence >= 5 ? 3 : 2;
+    const seconds = sequence >= 5 ? 6 : 8;
+    const result = b.run([
+      ...Array.from({ length: count }, () => ({ type: 'input', input: 'basicAttack' }) as const),
+      { type: 'cooldownReady', group: 'restore', count },
+    ]);
+    assert.ok(result.ok);
+    assert.deepEqual(
+      result.events.flat().flatMap(e => (e.type === 'cooldown' && e.active ? [e.seconds] : [])),
+      Array(count).fill(seconds),
+    );
+    assert.equal(result.state.resources.gauge.value, count);
+    assert.deepEqual(result.state.cooldowns, []);
+  }
 });
 
 test('资源按声明的恢复量逐次入账，超出补满次数时整批拒绝，最后一跳保留溢出', () => {

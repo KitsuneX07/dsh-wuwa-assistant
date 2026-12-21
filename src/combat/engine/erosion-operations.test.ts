@@ -21,6 +21,167 @@ const panel = {
   enemy: { id: 'enemy', level: 90, aeroResistance: 0.1 },
 };
 
+test('聚爆或集谐偏移开启同一个装备窗口，首次即奖励施加者，其他异常与震谐不触发', () => {
+  const weapon = {
+    id: 1,
+    rank: 1,
+    source: 'weapon',
+    version: '1',
+    dataVersion: '1',
+    trigger: ['applyNegativeStatus', 'applyTuneShift'],
+    appliedStatus: '聚爆效应',
+    appliedTuneShift: '集谐·偏移',
+    stat: 'liberationBonus',
+    value: 0.36,
+    seconds: 5,
+    atMaxStatusBuff: { source: 'reward', stat: 'attackPercent', value: 0.24, seconds: 15 },
+  } as const;
+  const delayedAttack: CharacterModel['delayedAttack'] = [
+    { state: 'strain', tick: () => ({ hits: [], effect: { tuneShift: '集谐·偏移' } }) },
+    { state: 'rupture', tick: () => ({ hits: [], effect: { tuneShift: '震谐·偏移' } }) },
+    { state: 'fusion', tick: () => ({ hits: [], effect: { negativeStatus: { name: '聚爆效应', stacks: 1 } } }) },
+    { state: 'other', tick: () => ({ hits: [], effect: { negativeStatus: { name: '虚湮效应', stacks: 1 } } }) },
+  ];
+  for (const initial of ['strain', 'fusion']) {
+    const t = startTeam(
+      [{ character: sanhua.id, equipment: { weapon } }, { character: mortefi.id }, { character: verina.id }],
+      id => ({ model: { ...(id === sanhua.id ? sanhua : id === mortefi.id ? mortefi : verina), delayedAttack } }),
+    );
+    const reward = (id: number) => t.observe(id).buffs.find(b => b.source === 'reward');
+    assert.ok(t.tick(sanhua.id, 'rupture').ok);
+    assert.ok(t.tick(sanhua.id, 'other').ok);
+    assert.equal(reward(sanhua.id), undefined);
+    assert.ok(t.tick(mortefi.id, 'strain').ok);
+    assert.equal(reward(mortefi.id), undefined);
+    const first = t.tick(sanhua.id, initial);
+    assert.ok(first.ok);
+    assert.deepEqual(
+      first.events.filter(e => e.type === 'equipment' || e.type === 'buff').map(e => e.type),
+      ['equipment', 'buff'],
+    );
+    assert.equal(reward(sanhua.id)?.value, 0.24);
+    assert.ok(t.tick(mortefi.id, 'rupture').ok);
+    assert.ok(t.tick(mortefi.id, 'other').ok);
+    assert.equal(reward(mortefi.id), undefined);
+    assert.ok(t.tick(mortefi.id, initial === 'strain' ? 'fusion' : 'strain').ok);
+    assert.equal(reward(mortefi.id)?.seconds, 15);
+    assert.ok(t.expire(sanhua.id, 'weapon').ok);
+    assert.ok(t.tick(verina.id, 'strain').ok);
+    assert.equal(reward(verina.id), undefined);
+    assert.equal(reward(mortefi.id)?.value, 0.24);
+  }
+});
+
+test('装备只按实际异常附加叠层，满层当次和后台队友后续附加都奖励施加者', () => {
+  const model: CharacterModel = {
+    ...sanhua,
+    onCast: a => (a.input === 'dodge' ? { frazzle: { stacks: 2 }, erosion: { stacks: 1 } } : {}),
+    delayedAttack: [
+      {
+        state: 'apply',
+        tick: () => ({ hits: [], effect: { negativeStatus: { name: '虚湮效应', stacks: 1 } } }),
+      },
+    ],
+  };
+  const ally: CharacterModel = { ...mortefi, delayedAttack: model.delayedAttack };
+  const equipment = {
+    weapon: {
+      id: 1,
+      rank: 1,
+      source: 'weapon',
+      version: '1',
+      dataVersion: '1',
+      trigger: ['intro', 'applyNegativeStatus', 'applyFrazzle'],
+      stat: 'liberationBonus',
+      value: 0.08,
+      seconds: 15,
+      max: 3,
+      atMaxStatusBuff: { source: 'reward', stat: 'damageBonus', value: 0.24, seconds: 15 },
+    },
+    sonata: {
+      id: 2,
+      pieces: 3,
+      source: 'sonata',
+      version: '1',
+      dataVersion: '1',
+      trigger: ['applyNegativeStatus'],
+      appliedStatus: '虚湮效应',
+      stat: 'attackPercent',
+      value: 0.2,
+      seconds: 5,
+    },
+  } as const;
+  const team = startTeam([{ ...starter, equipment }, { character: ally.id }, { character: verina.id }], id => ({
+    model: id === model.id ? model : id === ally.id ? ally : verina,
+  }));
+  const reward = (id: number) => team.observe(id).buffs.filter(b => b.source === 'reward');
+  assert.ok(team.act({ type: 'targetState', state: '虚湮效应', active: true }).ok);
+  assert.ok(team.act({ type: 'periodicTick', state: EROSION }).ok);
+  assert.deepEqual(team.observe(model.id).equipment?.stacks, {});
+  assert.ok(team.act(dodge).ok);
+  assert.deepEqual(team.observe(model.id).equipment?.stacks, { weapon: 2 });
+  assert.deepEqual(reward(model.id), []);
+  assert.ok(team.tick(ally.id, 'apply').ok);
+  assert.deepEqual(reward(ally.id), []);
+  assert.ok(team.tick(model.id, 'apply').ok);
+  assert.deepEqual(team.observe(model.id).equipment?.stacks, { weapon: 3, sonata: 1 });
+  assert.deepEqual(
+    reward(model.id).map(b => b.value),
+    [0.24],
+  );
+  assert.ok(team.expire(model.id, 'sonata').ok);
+  assert.ok(team.swap(verina.id, 'normal').ok);
+  assert.ok(team.tick(ally.id, 'apply').ok);
+  assert.ok(team.tick(ally.id, 'apply').ok);
+  assert.deepEqual(
+    reward(ally.id).map(b => b.value),
+    [0.24],
+  );
+  assert.deepEqual(reward(verina.id), []);
+  assert.deepEqual(team.observe(model.id).equipment?.stacks, { weapon: 3 });
+  assert.ok(team.expire(model.id, 'weapon').ok);
+  assert.equal(reward(ally.id).length, 1);
+  assert.ok(team.expire(ally.id, 'reward').ok);
+  assert.ok(team.tick(ally.id, 'apply').ok);
+  assert.deepEqual(reward(ally.id), []);
+});
+
+test('多把满层武器只向实际施加者发放一次同名最高加成，变奏叠满本身不发放', () => {
+  const weapon = (value: number) =>
+    ({
+      id: 1,
+      rank: 1,
+      source: 'weapon',
+      version: '1',
+      dataVersion: '1',
+      trigger: ['intro'],
+      stat: 'liberationBonus',
+      value: 0.08,
+      max: 1,
+      seconds: 15,
+      atMaxStatusBuff: { source: 'reward', stat: 'damageBonus', value, seconds: 15 },
+    }) as const;
+  const applier: CharacterModel = { ...sanhua, onCast: a => (a.input === 'dodge' ? { frazzle: { stacks: 1 } } : {}) };
+  const team = startTeam(
+    [
+      { character: applier.id },
+      { character: mortefi.id, equipment: { weapon: weapon(0.48) } },
+      { character: verina.id, equipment: { weapon: weapon(0.24) } },
+    ],
+    id => ({ model: id === applier.id ? applier : id === mortefi.id ? mortefi : verina }),
+  );
+  assert.ok(team.swap(mortefi.id, 'intro').ok);
+  assert.ok(team.swap(verina.id, 'intro').ok);
+  assert.ok(!team.trace.flatMap(step => step.events).some(e => e.type === 'buff' && e.source === 'reward'));
+  assert.ok(team.swap(applier.id, 'normal').ok);
+  const result = team.act(dodge);
+  assert.ok(result.ok);
+  assert.deepEqual(
+    result.events.flatMap(e => (e.type === 'buff' && e.source === 'reward' ? [e.value] : [])),
+    [0.48],
+  );
+});
+
 test('按顺序立即结算、扣层与再附加，空目标不跳，清空和不扣层结算互相独立', () => {
   const model: CharacterModel = {
     ...sanhua,
@@ -249,7 +410,7 @@ test('施放奖励给施放者，六类真实异常通知队友，含转化前�
     ...sanhua,
     onCast: a => (a.input === 'dodge' ? { frazzle: { stacks: 2 }, erosion: { stacks: 1 } } : {}),
     delayedAttack: (['虚湮效应', '聚爆效应', '霜渐效应', '电磁效应'] as const).map(name => ({
-      state: name,
+      state: `施加${name}`,
       tick: () => ({ hits: [], effect: { negativeStatus: { name, stacks: 1 } } }),
     })),
   };
@@ -267,7 +428,9 @@ test('施放奖励给施放者，六类真实异常通知队友，含转化前�
   assert.equal(credit?.after, 1);
   assert.equal(team.observe(observer.id).ember?.stacks, 2);
   assert.equal(seen[0]?.converted, true);
-  for (const state of ['虚湮效应', '聚爆效应', '霜渐效应', '电磁效应']) assert.ok(team.tick(model.id, state).ok);
+  for (const state of ['虚湮效应', '聚爆效应', '霜渐效应', '电磁效应'])
+    assert.ok(team.tick(model.id, `施加${state}`).ok);
+  assert.ok(team.tick(model.id, '电磁效应').ok);
   assert.deepEqual(
     seen.map(e => e.status),
     [FRAZZLE, EROSION, '虚湮效应', '聚爆效应', '霜渐效应', '电磁效应'],

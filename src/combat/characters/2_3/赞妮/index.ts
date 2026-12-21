@@ -447,7 +447,7 @@ export const zani: CharacterModel = {
         hitCosts: Object.fromEntries(
           Object.entries(a.hitCosts ?? {}).map(([i, c]) => [
             i,
-            { ...c, ...(c.rateBonusPerPoint && { rateBonusPerPoint: c.rateBonusPerPoint.map(x => x * 1.4) }) },
+            c.rateBonusPerPoint ? { ...c, rateBonusPerPoint: c.rateBonusPerPoint.map(x => x * 1.4) } : c,
           ]),
         ),
       };

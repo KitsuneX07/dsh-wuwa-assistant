@@ -473,6 +473,7 @@ export const ciaccona: CharacterModel = {
     const effect = interrupt(s);
     return { ...effect, removeStates: [...(effect.removeStates ?? []), 待发射] };
   },
+  offFieldPresence: 演绎,
   onExpiryEffect(name, s) {
     if (name === 演绎) return endRecital(s);
     if (name === 音符) return { costs: [{ resource: 剩余音符, amount: s.resources[剩余音符].value }] };

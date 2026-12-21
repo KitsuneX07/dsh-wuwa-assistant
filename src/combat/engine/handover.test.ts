@@ -5,7 +5,8 @@ import { mortefi } from '../characters/1_0/莫特斐/index.ts';
 import { verina } from '../characters/1_0/维里奈/index.ts';
 import { changli } from '../characters/1_1/长离/index.ts';
 import { 无常凶鹭 } from '../echoes/无常凶鹭/index.ts';
-import type { CharacterModel } from './model.ts';
+import { startBattle } from './battle.ts';
+import type { BattleEvent, CharacterModel } from './model.ts';
 import { settleDamage, type DamageSetup } from './settlement.ts';
 import { startTeam } from './team.ts';
 
@@ -34,6 +35,178 @@ const source: CharacterModel = {
 };
 
 const weapon = { id: 1, version: '1', dataVersion: '1', source: 'weapon', rank: 1 } as const;
+
+test('待用交接只由持有者实际附加异常激活一次，两阶段均可切出或显式到期', () => {
+  const giver: CharacterModel = {
+    ...sanhua,
+    transfer: {
+      source: 'waiting',
+      stat: 'amplification',
+      value: 0.25,
+      seconds: 20,
+      untilSwap: true,
+      onStatusApplied: { source: 'active', seconds: 14 },
+    },
+  };
+  const holder: CharacterModel = {
+    ...mortefi,
+    actions: mortefi.actions.map(a =>
+      a.damageType && a.id === '普攻第一段' ? { ...a, hits: [1204001001, 1204001001] } : a,
+    ),
+    onHit: a => (a.input === 'basicAttack' ? { negativeStatus: { name: '电磁效应', stacks: 1 } } : {}),
+  };
+  const other: CharacterModel = {
+    ...verina,
+    onAllyCast: () => ({ negativeStatus: { name: '虚湮效应', stacks: 1 } }),
+  };
+  for (const activate of [false, true])
+    for (const swap of [false, true]) {
+      const team = startTeam(
+        [giver, holder, other].map(m => ({ character: m.id })),
+        id => ({
+          model: id === giver.id ? giver : id === holder.id ? holder : other,
+        }),
+      );
+      const entry = team.swap(holder.id, 'intro');
+      assert.ok(entry.ok);
+      assert.ok(team.trace.some(s => s.character === other.id && s.events.some(e => e.type === 'statusApplied')));
+      const observed = () => team.observe(holder.id).received.map(e => [e.source, e.seconds]);
+      assert.deepEqual(observed(), [['waiting', 20]]);
+      const amplified = (events: BattleEvent[]) =>
+        events.filter(e => e.type === 'hit').map(e => e.modifiers.some(m => m.stat === 'amplification'));
+      assert.ok(!amplified(entry.events).includes(true));
+      const attack = () => {
+        const result = team.act({ type: 'input', input: 'basicAttack' });
+        assert.ok(result.ok);
+        return result.events;
+      };
+      if (activate) {
+        const events = attack();
+        assert.deepEqual(amplified(events), [false, true]);
+        assert.equal(events.filter(e => e.type === 'buff' && e.source === 'active').length, 1);
+        assert.deepEqual(observed(), [['active', 14]]);
+      }
+      if (swap) {
+        assert.ok(team.swap(giver.id, 'normal').ok);
+        assert.ok(team.swap(holder.id, 'normal').ok);
+      } else assert.ok(team.expire(holder.id, activate ? 'active' : 'waiting').ok);
+      assert.deepEqual(observed(), []);
+      assert.ok(!amplified(attack()).includes(true));
+      assert.deepEqual(observed(), []);
+    }
+});
+
+test('普通切出保留替换延奏，交接只转移对应招式和通用装备的效果', () => {
+  const owner: CharacterModel = {
+    ...sanhua,
+    actions: [
+      ...sanhua.actions,
+      {
+        id: 'special',
+        input: 'swapOut',
+        swap: 'out',
+        explicitVariant: true,
+        handover: true,
+        hits: [],
+        consumeState: 'ready',
+      },
+    ],
+    validInitialState: () => true,
+    check(id, { states }) {
+      if (id !== '凛絜' && id !== 'special') return;
+      if (states.has('locked')) return { type: 'pending_state', state: 'locked' };
+      const by = states.has('ready') ? 'special' : '凛絜';
+      if (id !== by) return { type: 'replaced', by };
+    },
+    transfer: { source: 'normal', handoverAction: '凛絜', stat: 'amplification', value: 0.5, seconds: 14 },
+  };
+  const team = startTeam(
+    [
+      {
+        character: owner.id,
+        states: ['ready', 'locked'],
+        equipment: {
+          weapon: { ...weapon, transfer: { source: 'weapon', stat: 'attackPercent', value: 0.1, seconds: 10 } },
+        },
+      },
+      { character: mortefi.id },
+      { character: verina.id },
+    ],
+    id => ({ model: id === owner.id ? owner : id === mortefi.id ? mortefi : verina }),
+  );
+  assert.deepEqual(team.swap(mortefi.id, 'intro'), { ok: false, reason: { type: 'pending_state', state: 'locked' } });
+  assert.equal(team.trace.length, 0);
+  assert.ok(team.expire(owner.id, 'locked').ok);
+  assert.ok(team.swap(mortefi.id, 'normal').ok);
+  assert.ok(team.observe(owner.id).states.includes('ready'));
+  assert.ok(team.swap(owner.id, 'normal').ok);
+  assert.ok(team.swap(mortefi.id, 'intro').ok);
+  assert.ok(!team.observe(owner.id).states.includes('ready'));
+  assert.deepEqual(
+    team.observe(mortefi.id).received.map(e => e.source),
+    ['weapon'],
+  );
+  assert.ok(team.swap(owner.id, 'normal').ok);
+  assert.ok(team.swap(verina.id, 'intro').ok);
+  assert.deepEqual(
+    team.observe(verina.id).received.map(e => e.source),
+    ['normal', 'weapon'],
+  );
+});
+
+test('延奏受益者在有效期内再次延奏才返还资源，原角色记账，普通切换与到期均失效', () => {
+  const owner: CharacterModel = {
+    ...sanhua,
+    resources: { ...sanhua.resources, second: 1 },
+    transfer: {
+      source: 'handover',
+      stat: 'amplification',
+      value: 0.15,
+      seconds: 14,
+      untilSwap: true,
+      onHandoverGains: [
+        { resource: '透视', amount: 1 },
+        { resource: 'second', amount: 1 },
+      ],
+    },
+  };
+  for (const mode of ['intro', 'normal', 'expired'] as const) {
+    const team = startTeam(
+      [owner, mortefi, verina].map(m => ({ character: m.id })),
+      id => ({
+        model: id === owner.id ? owner : id === mortefi.id ? mortefi : verina,
+      }),
+    );
+    assert.ok(team.swap(mortefi.id, 'intro').ok);
+    if (mode === 'expired') assert.ok(team.expire(mortefi.id, 'handover').ok);
+    const start = team.trace.length;
+    assert.equal(team.swap(mortefi.id, 'intro').ok, false);
+    assert.equal(team.trace.length, start);
+    assert.ok(team.swap(verina.id, mode === 'normal' ? 'normal' : 'intro').ok);
+    const expected = mode === 'intro' ? 1 : 0;
+    assert.equal(team.observe(owner.id).resources.透视.value, expected);
+    assert.equal(team.observe(owner.id).resources.second.value, expected);
+    const credits = team.trace
+      .slice(start)
+      .flatMap(step =>
+        step.events.flatMap(e =>
+          e.type === 'resource' && e.origin === mortefi.id && e.kind === 'gain' ? [[step.character, e.resource]] : [],
+        ),
+      );
+    assert.deepEqual(
+      credits,
+      expected
+        ? [
+            [owner.id, '透视'],
+            [owner.id, 'second'],
+          ]
+        : [],
+    );
+    assert.ok(team.swap(mortefi.id, 'normal').ok);
+    assert.ok(team.swap(verina.id, 'intro').ok);
+    assert.equal(team.observe(owner.id).resources.透视.value, expected);
+  }
+});
 
 function party(grant = true, recipient: CharacterModel = mortefi) {
   return startTeam(
@@ -78,6 +251,68 @@ function party(grant = true, recipient: CharacterModel = mortefi) {
   );
 }
 
+test('延奏交接后的攻击归切出者，失去切换即止和前台限定增益，在变奏首击前命中', () => {
+  const giver: CharacterModel = {
+    ...source,
+    transfer: [
+      { source: 'ended', stat: 'amplification', value: 0.1, seconds: 10, untilSwap: true },
+      { source: 'kept', stat: 'amplification', value: 0.15, seconds: 10 },
+    ],
+    onCast: a =>
+      a.handover
+        ? {
+            buffs: [{ source: 'active', stat: 'critRate', value: 0.2, seconds: 10, scope: 'active' }],
+          }
+        : {},
+  };
+  const owner: CharacterModel = {
+    ...mortefi,
+    onHandover: s =>
+      s.active
+        ? undefined
+        : {
+            hits: [{ source: 'follow', node: 3, damageType: 'echo', attackMultiplier: 1 }],
+          },
+  };
+  const team = startTeam(
+    [giver, owner, verina].map(m => ({ character: m.id })),
+    id => ({
+      model: id === giver.id ? giver : id === owner.id ? owner : verina,
+    }),
+  );
+  assert.ok(team.swap(owner.id, 'intro').ok);
+  const first = team.trace.flatMap(step => step.events).find(e => e.type === 'hit' && e.source === owner.id);
+  assert.ok(first?.type === 'hit');
+  assert.deepEqual(
+    first.modifiers.map(m => m.source),
+    ['active', 'ended', 'kept'],
+  );
+  const start = team.trace.length;
+  assert.equal(team.swap(owner.id, 'intro').ok, false);
+  assert.equal(team.trace.length, start);
+  assert.ok(team.swap(verina.id, 'intro').ok);
+  const hits = team.trace.slice(start).flatMap(step => step.events.filter(e => e.type === 'hit'));
+  assert.equal(hits[0].source, owner.id);
+  assert.equal(hits[0].action, 'follow');
+  assert.deepEqual(
+    hits[0].modifiers.map(m => m.source),
+    ['kept'],
+  );
+  assert.equal(hits[1].source, verina.id);
+  assert.ok(hits[1].modifiers.some(m => m.source === 'active'));
+  assert.equal(hits.filter(h => h.action === 'follow').length, 1);
+
+  const solo = startBattle(owner, { character: owner.id });
+  const outro = owner.actions.find(a => a.handover);
+  assert.ok(outro);
+  const result = solo.execute(outro.id);
+  assert.ok(result.ok);
+  const swap = result.events.findIndex(e => e.type === 'swap' && !e.active);
+  assert.ok(swap >= 0 && result.events.findIndex(e => e.type === 'hit' && e.action === 'follow') > swap);
+  const plain = startBattle(owner, { character: owner.id }).input('swapOut');
+  assert.ok(plain.ok && !plain.events.some(e => e.type === 'hit'));
+});
+
 test('交接加深按伤害类型和实际元素分别筛选，湮灭普攻同时享受两项', () => {
   const team = party();
   assert.ok(team.swap(mortefi.id, 'intro').ok);
@@ -98,6 +333,44 @@ test('交接加深按伤害类型和实际元素分别筛选，湮灭普攻同�
   assert.ok(echo.ok);
   const [hit] = settleDamage(mortefi.id, {}, [echo.events], setup, 'glacio').hits;
   assert.equal(hit.input.amplification, 0.2);
+});
+
+test('固定倍率延奏保留伤害 ID 和声骸分类，无需虚构技能等级', () => {
+  const hit = {
+    type: 'hit',
+    source: source.id,
+    target: 'enemy',
+    action: 'outro',
+    node: 8,
+    damageType: 'echo',
+    damageId: 100,
+    modifiers: [{ source: 'set', stat: 'echoBonus', value: 0.16 }],
+  } satisfies BattleEvent;
+  const rates = { 8: { 100: [10000, 10000], 101: [50000, 50000], 102: [10000, 12000] }, 1: { 100: [10000, 10000] } };
+  const fixed = settleDamage(source.id, rates, [[hit, { ...hit, damageId: 101 }]], setup, 'glacio');
+  assert.deepEqual(fixed.unresolved, []);
+  assert.deepEqual(
+    fixed.hits.map(h => [h.event.damageId, h.input.multiplier, h.skillLevel]),
+    [
+      [100, 1, undefined],
+      [101, 5, undefined],
+    ],
+  );
+  assert.equal(fixed.hits[0].input.bonus, 0.4 + 0.16);
+  const variable = { ...hit, damageId: 102 };
+  const missing = settleDamage(
+    source.id,
+    rates,
+    [[variable, { ...hit, rateBonusByLevel: [0, 0.5] }, { ...hit, node: 1 }]],
+    setup,
+    'glacio',
+  );
+  assert.deepEqual(
+    missing.unresolved.map(e => e.reason),
+    Array(3).fill('missing_skill_level'),
+  );
+  const leveled = settleDamage(source.id, rates, [[variable]], { ...setup, skillLevels: { 8: 2 } }, 'glacio');
+  assert.equal(leveled.hits[0].input.multiplier, 1.2);
 });
 
 test('套装延奏伤害按装备属性和抗性结算，普通切出不追加', () => {
@@ -180,6 +453,32 @@ test('角色招式与装备声骸共用施放触发，原招式冷却和声骸�
   assert.equal(team.observe(mortefi.id).equipment?.stacks.echoBuff, 2);
 });
 
+test('本人施放按名字和来源各通知一次，纯声骸伤害、拒绝动作和多段命中不额外通知', () => {
+  const team = party(true, {
+    ...mortefi,
+    actions: mortefi.actions.map(action => {
+      if (action.input === 'resonanceSkill') return { ...action, echoCast: true };
+      if (action.input === 'basicAttack' && action.damageType) return { ...action, damageType: 'echo' };
+      return action;
+    }),
+    onEchoCast: (_, { action, echoCast }) => ({ states: [{ name: `cast:${echoCast}:${action}` }] }),
+  });
+  assert.ok(team.swap(mortefi.id, 'intro').ok);
+  const basic = team.act({ type: 'input', input: 'basicAttack' });
+  assert.ok(basic.ok && basic.events.some(e => e.type === 'hit' && e.damageType === 'echo'));
+  const skill = team.observe(mortefi.id).inputs.resonanceSkill;
+  assert.ok(team.act({ type: 'input', input: 'resonanceSkill' }).ok);
+  assert.ok(team.act({ type: 'execute', action: 'tool' }).ok);
+  assert.equal(team.act({ type: 'execute', action: 'tool' }).ok, false);
+  assert.ok(team.act({ type: 'execute', action: '无常凶鹭', holdHits: 3 }).ok);
+  assert.deepEqual(
+    team.trace.flatMap(step =>
+      step.events.flatMap(e => (e.type === 'state' && e.state.startsWith('cast:') ? [e.state] : [])),
+    ),
+    [`cast:character:${skill}`, 'cast:tool:tool', 'cast:equipment:无常凶鹭'],
+  );
+});
+
 test('未解锁、到期、提前切出均不可使用交接工具', () => {
   for (const mode of ['locked', 'expired', 'exit']) {
     const team = party(mode !== 'locked');
@@ -245,6 +544,79 @@ const fieldEcho = {
   multiplier: 0.3681,
   castPeriodic: { state: 'field', count: 2, interval: 1, seconds: 1 },
 } as const;
+
+const reactiveEcho = {
+  ...fieldEcho,
+  castPeriodic: undefined,
+  element: 'havoc',
+  additionalHits: [fieldEcho],
+  activeDamageHit: {
+    state: 'core',
+    seconds: 15,
+    count: 3,
+    interval: 0.5,
+    multiplier: 0.2457,
+    targetMultiplier: { state: '虚湮效应', multiplier: 2 },
+  },
+} as const;
+
+test('前台伤害触发后台声骸，额度和间隔跨切人，按命中时条件结算且不递归', () => {
+  const team = startTeam(
+    [{ character: sanhua.id, equipment: { echo: reactiveEcho } }, { character: mortefi.id }, { character: verina.id }],
+    id => ({ model: id === sanhua.id ? sanhua : id === mortefi.id ? mortefi : verina }),
+  );
+  const cast = team.act({ type: 'execute', action: reactiveEcho.source });
+  assert.ok(cast.ok);
+  assert.equal(cast.events.filter(e => e.type === 'echoHit').length, 2);
+  assert.equal(team.observe(sanhua.id).activeDamageHit?.remaining, 3);
+  assert.ok(team.act({ type: 'input', input: 'basicAttack' }).ok);
+  assert.equal(team.observe(sanhua.id).activeDamageHit?.remaining, 2);
+  assert.ok(team.swap(mortefi.id, 'normal').ok);
+  assert.ok(team.act({ type: 'input', input: 'basicAttack', hitOffsetsMs: [499] }).ok);
+  assert.equal(team.observe(sanhua.id).activeDamageHit?.remaining, 2);
+  assert.ok(team.act({ type: 'targetState', state: '虚湮效应', active: true }).ok);
+  assert.ok(team.act({ type: 'input', input: 'resonanceSkill', hitOffsetsMs: [1] }).ok);
+  assert.equal(team.observe(sanhua.id).activeDamageHit?.remaining, 1);
+  assert.ok(team.ready(sanhua.id, 'core').ok);
+  assert.ok(team.act({ type: 'targetState', state: '虚湮效应', active: false }).ok);
+  assert.ok(team.act({ type: 'input', input: 'basicAttack' }).ok);
+  assert.equal(team.observe(sanhua.id).activeDamageHit, undefined);
+  assert.ok(!team.observe(sanhua.id).states.includes('core'));
+  assert.equal(team.observe(sanhua.id).equipment?.charges, 0);
+  assert.equal(team.ready(sanhua.id, 'core').ok, false);
+  const hits = team.trace
+    .flatMap(step => step.events)
+    .filter(e => e.type === 'echoHit')
+    .filter(e => e.action === 'core');
+  assert.deepEqual(
+    hits.map(e => e.attackMultiplier),
+    [0.2457, 0.4914, 0.2457],
+  );
+  assert.ok(
+    hits.every(
+      e =>
+        e.source === sanhua.id && e.element === 'havoc' && e.damageId === undefined && e.rateSource === 'description',
+    ),
+  );
+  assert.equal(settleDamage(sanhua.id, {}, [hits], setup, 'glacio').hits.length, 3);
+});
+
+test('前台触发声骸到期清掉间隔，不能手动补跳，重放重置且开场攻击不触发旧效果', () => {
+  const b = startBattle(sanhua, { character: sanhua.id, equipment: { echo: reactiveEcho } });
+  assert.ok(b.execute(reactiveEcho.source).ok);
+  assert.ok(b.input('basicAttack').ok);
+  assert.equal(b.run([{ type: 'periodicTick', state: 'core' }]).ok, false);
+  assert.ok(b.assumeCooldownReady(reactiveEcho.source).ok);
+  const recast = b.execute(reactiveEcho.source);
+  assert.ok(recast.ok && !recast.events.some(e => e.type === 'echoHit' && e.action === 'core'));
+  assert.equal(b.observe().activeDamageHit?.remaining, 3);
+  assert.ok(b.input('basicAttack').ok);
+  assert.ok(b.assumeStateExpired('core').ok);
+  assert.equal(b.observe().activeDamageHit, undefined);
+  assert.ok(!b.observe().cooldowns.includes('core'));
+  const next = b.input('basicAttack');
+  assert.ok(next.ok && !next.events.some(e => e.type === 'echoHit'));
+});
 
 function skillParty(sequence = 2, duplicateField = false) {
   const owner: CharacterModel = {
