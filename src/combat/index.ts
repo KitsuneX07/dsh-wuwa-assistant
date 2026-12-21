@@ -40,6 +40,7 @@ import { jianxin } from './characters/1_0/鉴心/index.ts';
 import { encore } from './characters/1_0/安可/index.ts';
 import { rates as encoreRates } from './characters/1_0/安可/data.ts';
 import { rates as jianxinRates } from './characters/1_0/鉴心/data.ts';
+import { extraSkillElements } from './builds/skill-elements.ts';
 import { prepareTemplate } from './builds/templates.ts';
 export { prepareTemplate };
 import { mortefi } from './characters/1_0/莫特斐/index.ts';
@@ -122,7 +123,12 @@ export function validResistances(
   additionalElements: readonly Element[] = [],
 ) {
   const { element } = lookup(character);
-  const allowed = new Set([element, ...additionalElements]);
+  const allowed = new Set([
+    element,
+    ...(character === 1512 ? ['fusion' as const] : []),
+    ...additionalElements,
+    ...extraSkillElements(character).map(skill => skill.element),
+  ]);
   if (enemy[`${element}Resistance`] === undefined) return false;
   if (!allowed.has('fusion') && enemy.fusionResistance !== undefined) return false;
   if (!allowed.has('electro') && enemy.electroResistance !== undefined) return false;
@@ -215,6 +221,20 @@ export function createBattle(options: BattleOptions) {
   const { model, element } = lookup(options.character);
   return startBattle(model, withBuild(options, defaultBuild(options)), undefined, element);
 }
+export { 宙算仪轨 } from './weapons/长刃/宙算仪轨/index.ts';
+export { 星构寻辉之环 } from './sonatas/星构寻辉之环/index.ts';
+export { 炉芯机骸 } from './echoes/炉芯机骸/index.ts';
+export { 溢彩荧辉 } from './weapons/佩枪/溢彩荧辉/index.ts';
+export { 逆光跃彩之约 } from './sonatas/逆光跃彩之约/index.ts';
+export { 海维夏 } from './echoes/海维夏/index.ts';
+export { 昙切 } from './weapons/长刃/昙切/index.ts';
+export { 命理崩毁之弦 } from './sonatas/命理崩毁之弦/index.ts';
+export { 共鸣回响鸣式利维亚坦 } from './echoes/共鸣回响·鸣式·利维亚坦/index.ts';
+export { 万物持存的注释 } from './weapons/臂铠/万物持存的注释/index.ts';
+export { 海之女 } from './echoes/海之女/index.ts';
+export { 驭冕铸雷之权 } from './weapons/长刃/驭冕铸雷之权/index.ts';
+export { 荣斗铸锋之冠 } from './sonatas/荣斗铸锋之冠/index.ts';
+export { 伪作的神王 } from './echoes/伪作的神王/index.ts';
 export { 千古洑流 } from './weapons/迅刀/千古洑流/index.ts';
 export { 源能机锋 } from './weapons/长刃/源能机锋/index.ts';
 export { 浩境粼光 } from './weapons/长刃/浩境粼光/index.ts';
@@ -333,3 +353,61 @@ export { 愿戴荣光之旅 } from './sonatas/愿戴荣光之旅/index.ts';
 export { 焰痕 } from './weapons/长刃/焰痕/index.ts';
 export { 奔狼燎原之焰 } from './sonatas/奔狼燎原之焰/index.ts';
 export { 荣耀狮像 } from './echoes/荣耀狮像/index.ts';
+export { 幽冥的忘忧章 } from './weapons/音感仪/幽冥的忘忧章/index.ts';
+export { 梦魇赫卡忒 } from './echoes/梦魇·赫卡忒/index.ts';
+export { 失序彼岸之梦 } from './sonatas/失序彼岸之梦/index.ts';
+
+export { 光影双生 } from './weapons/佩枪/光影双生/index.ts';
+export { 焚羽猎魔之影 } from './sonatas/焚羽猎魔之影/index.ts';
+export { 蚀脊龙 } from './echoes/蚀脊龙/index.ts';
+
+export { 永远的启明星 } from './weapons/迅刀/永远的启明星/index.ts';
+export { 长路启航之星 } from './sonatas/长路启航之星/index.ts';
+export { 辛吉勒姆 } from './echoes/辛吉勒姆/index.ts';
+
+export { 白昼之脊 } from './weapons/臂铠/白昼之脊/index.ts';
+export { 流金溯真之式 } from './sonatas/流金溯真之式/index.ts';
+export { 昭日译注 } from './weapons/臂铠/昭日译注/index.ts';
+export { 听唤语义之愿 } from './sonatas/听唤语义之愿/index.ts';
+export { 无铭探索者 } from './echoes/无铭探索者/index.ts';
+
+export { 灼霜 } from './weapons/迅刀/灼霜/index.ts';
+export { 雪落无声之愿 } from './sonatas/雪落无声之愿/index.ts';
+export { 共鸣回响鸣式虚造神型 } from './echoes/共鸣回响·鸣式·虚造神型/index.ts';
+
+export { 赝作的矮星 } from './weapons/音感仪/赝作的矮星/index.ts';
+export { 斑驳粉饰之沫 } from './sonatas/斑驳粉饰之沫/index.ts';
+export { 共鸣回响达妮娅 } from './echoes/共鸣回响·达妮娅/index.ts';
+
+export { 蜃影 } from './weapons/佩枪/蜃影/index.ts';
+export { 碎梦亡鬼之魇 } from './sonatas/碎梦亡鬼之魇/index.ts';
+export { 共鸣回响梦魇亚当重锤 } from './echoes/共鸣回响·梦魇亚当·重锤/index.ts';
+
+export { 碎骨 } from './weapons/佩枪/碎骨/index.ts';
+
+export { 存帧 } from './weapons/音感仪/存帧/index.ts';
+
+export { 天之苍苍 } from './weapons/迅刀/天之苍苍/index.ts';
+export { 羽落空尘之歌 } from './sonatas/羽落空尘之歌/index.ts';
+export { 千傀重楼 } from './echoes/千傀重楼/index.ts';
+
+export { 栖霞饮露 } from './weapons/音感仪/栖霞饮露/index.ts';
+export { 封庭械囿 } from './echoes/封庭械囿/index.ts';
+
+export { 云琅 } from './weapons/迅刀/云琅/index.ts';
+export { 天傀劫煞 } from './echoes/天傀劫煞/index.ts';
+export { 清邪荡煞之心 } from './sonatas/清邪荡煞之心/index.ts';
+
+export { 千般渡 } from './weapons/长刃/千般渡/index.ts';
+export { 冥途夜行之灯 } from './sonatas/冥途夜行之灯/index.ts';
+export { 万囮牢朽躯 } from './echoes/万囮牢·朽躯/index.ts';
+
+export { 玉阙玄华 } from './weapons/音感仪/玉阙玄华/index.ts';
+export { 衔梦照世之心 } from './sonatas/衔梦照世之心/index.ts';
+export { 共鸣回响天演溯心 } from './echoes/共鸣回响·天演溯心/index.ts';
+
+export { 沉冥 } from './weapons/迅刀/沉冥/index.ts';
+
+export { 安魂 } from './weapons/佩枪/安魂/index.ts';
+export { 解形煞 } from './echoes/解形煞/index.ts';
+export { 茜染怀想之花 } from './sonatas/茜染怀想之花/index.ts';
