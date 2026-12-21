@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { combatTool } from '../../host/tools/combat.ts';
+import { toolText } from '../../host/tools/common.ts';
 import { mortefi } from '../characters/1_0/莫特斐/index.ts';
 import { sanhua } from '../characters/1_0/散华/index.ts';
 import { verina } from '../characters/1_0/维里奈/index.ts';
@@ -352,4 +354,17 @@ test('前台电磁加深同名取最高，按跳伤时的前台读取，切回�
   assert.equal(read(), boosted);
   assert.ok(t.expire(holder.id, 'window').ok);
   assert.equal(read(), base);
+});
+
+test('公开工具对非导电角色初始电磁使用独立抗性', async () => {
+  const tool = combatTool(toolText('zh'));
+  const options = { character: 1508, targetStacks: { 电磁效应: 4 }, steps: [tick] };
+  const result = await tool.execute(options);
+  assert.ok(result.ok);
+  assert.equal(Math.round(result.damage?.totalExpected ?? 0), 2778);
+  const custom = await tool.execute({
+    ...options,
+    enemy: { enemyLevel: 100, havocResistance: 0.1, electroResistance: 0.2 },
+  });
+  assert.equal(Math.round(custom.damage?.totalExpected ?? 0), 2469);
 });

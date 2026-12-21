@@ -1,3 +1,51 @@
+import { lily } from './characters/3_8/莉莉/index.ts';
+import { rates as lilyRates } from './characters/3_8/莉莉/data.ts';
+import { suoming } from './characters/3_7/锁暝/index.ts';
+import { rates as suomingRates } from './characters/3_7/锁暝/data.ts';
+import { xin } from './characters/3_7/心/index.ts';
+import { rates as xinRates } from './characters/3_7/心/data.ts';
+import { jingran } from './characters/3_6/景燃/index.ts';
+import { rates as jingranRates } from './characters/3_6/景燃/data.ts';
+import { qingxiao } from './characters/3_6/清宵/index.ts';
+import { rates as qingxiaoRates } from './characters/3_6/清宵/data.ts';
+import { suisui } from './characters/3_5/穗穗/index.ts';
+import { rates as suisuiRates } from './characters/3_5/穗穗/data.ts';
+import { xuanling } from './characters/3_5/秧秧·玄翎/index.ts';
+import { rates as xuanlingRates } from './characters/3_5/秧秧·玄翎/data.ts';
+import { luosela } from './characters/3_4/洛瑟菈/index.ts';
+import { rates as luoselaRates } from './characters/3_4/洛瑟菈/data.ts';
+import { rebecca } from './characters/3_4/丽贝卡/index.ts';
+import { rates as rebeccaRates } from './characters/3_4/丽贝卡/data.ts';
+import { lucy } from './characters/3_4/露西/index.ts';
+import { rates as lucyRates } from './characters/3_4/露西/data.ts';
+import { denia } from './characters/3_3/达妮娅/index.ts';
+import { rates as deniaRates } from './characters/3_3/达妮娅/data.ts';
+import { hiyuki } from './characters/3_3/绯雪/index.ts';
+import { rates as hiyukiRates } from './characters/3_3/绯雪/data.ts';
+import { sigrika } from './characters/3_2/西格莉卡/index.ts';
+import { rates as sigrikaRates } from './characters/3_2/西格莉卡/data.ts';
+import { luuk } from './characters/3_1/陆·赫斯/index.ts';
+import { rates as luukRates } from './characters/3_1/陆·赫斯/data.ts';
+import { aemeath } from './characters/3_1/爱弥斯/index.ts';
+import { rates as aemeathRates } from './characters/3_1/爱弥斯/data.ts';
+import { mornye } from './characters/3_0/莫宁/index.ts';
+import { rates as mornyeRates } from './characters/3_0/莫宁/data.ts';
+import { lynae } from './characters/3_0/琳奈/index.ts';
+import { rates as lynaeRates } from './characters/3_0/琳奈/data.ts';
+import { buling } from './characters/2_8/卜灵/index.ts';
+import { rates as bulingRates } from './characters/2_8/卜灵/data.ts';
+import { chisa } from './characters/2_8/千咲/index.ts';
+import { rates as chisaRates } from './characters/2_8/千咲/data.ts';
+import { qiuyuan } from './characters/2_7/仇远/index.ts';
+import { rates as qiuyuanRates } from './characters/2_7/仇远/data.ts';
+import { galbrena } from './characters/2_7/嘉贝莉娜/index.ts';
+import { rates as galbrenaRates } from './characters/2_7/嘉贝莉娜/data.ts';
+import { iuno } from './characters/2_6/尤诺/index.ts';
+import { rates as iunoRates } from './characters/2_6/尤诺/data.ts';
+import { augusta } from './characters/2_6/奥古斯塔/index.ts';
+import { rates as augustaRates } from './characters/2_6/奥古斯塔/data.ts';
+import { phrolova } from './characters/2_5/弗洛洛/index.ts';
+import { rates as phrolovaRates } from './characters/2_5/弗洛洛/data.ts';
 import { lupa } from './characters/2_4/露帕/index.ts';
 import { rates as lupaRates } from './characters/2_4/露帕/data.ts';
 import { cartethyia } from './characters/2_4/卡提希娅/index.ts';
@@ -6,6 +54,8 @@ import { ciaccona } from './characters/2_3/夏空/index.ts';
 import { rates as ciacconaRates } from './characters/2_3/夏空/data.ts';
 import { zani } from './characters/2_3/赞妮/index.ts';
 import { rates as zaniRates } from './characters/2_3/赞妮/data.ts';
+import { electroRover, femaleElectroRover } from './characters/3_5/漂泊者-导电/index.ts';
+import { rates as electroRoverRates } from './characters/3_5/漂泊者-导电/data.ts';
 import { aeroRover, maleAeroRover } from './characters/2_2/漂泊者-气动/index.ts';
 import { rates as aeroRoverRates } from './characters/2_2/漂泊者-气动/data.ts';
 import { cantarella } from './characters/2_2/坎特蕾拉/index.ts';
@@ -58,7 +108,7 @@ import { verina } from './characters/1_0/维里奈/index.ts';
 import { havocRover } from './characters/1_0/漂泊者-湮灭/index.ts';
 import { startBattle } from './engine/battle.ts';
 import type { BattleOptions, BattleEvent, Element } from './engine/model.ts';
-export { NEGATIVE_STATUSES, TARGET_CONDITIONS, TARGET_RANKS } from './engine/model.ts';
+export { DEFEAT_CAUSES, NEGATIVE_STATUSES, TARGET_CONDITIONS, TARGET_RANKS } from './engine/model.ts';
 export { equipmentNeedsHp } from './engine/equipment.ts';
 
 export type {
@@ -79,10 +129,36 @@ export { settleHavocRoverDamage, type HavocRoverDamageSetup } from './characters
 
 export type { DamageSetup };
 const models = [
+  { model: lily, rates: lilyRates, element: 'spectro' },
+  { model: suoming, rates: suomingRates, element: 'electro' },
+  { model: xin, rates: xinRates, element: 'electro' },
+  { model: jingran, rates: jingranRates, element: 'fusion' },
+  { model: qingxiao, rates: qingxiaoRates, element: 'aero' },
+  { model: suisui, rates: suisuiRates, element: 'glacio' },
+  { model: xuanling, rates: xuanlingRates, element: 'havoc' },
+  { model: lucy, rates: lucyRates, element: 'spectro' },
+  { model: luosela, rates: luoselaRates, element: 'glacio' },
+  { model: rebecca, rates: rebeccaRates, element: 'electro' },
+  { model: denia, rates: deniaRates, element: 'fusion' },
+  { model: hiyuki, rates: hiyukiRates, element: 'glacio' },
+  { model: sigrika, rates: sigrikaRates, element: 'aero' },
+  { model: luuk, rates: luukRates, element: 'spectro' },
+  { model: aemeath, rates: aemeathRates, element: 'fusion' },
+  { model: mornye, rates: mornyeRates, element: 'fusion' },
+  { model: lynae, rates: lynaeRates, element: 'spectro' },
+  { model: buling, rates: bulingRates, element: 'electro' },
+  { model: chisa, rates: chisaRates, element: 'havoc' },
+  { model: qiuyuan, rates: qiuyuanRates, element: 'aero' },
+  { model: galbrena, rates: galbrenaRates, element: 'fusion' },
+  { model: augusta, rates: augustaRates, element: 'electro' },
+  { model: iuno, rates: iunoRates, element: 'aero' },
+  { model: phrolova, rates: phrolovaRates, element: 'havoc' },
   { model: lupa, rates: lupaRates, element: 'fusion' },
   { model: cartethyia, rates: cartethyiaRates, element: 'aero' },
   { model: ciaccona, rates: ciacconaRates, element: 'aero' },
   { model: zani, rates: zaniRates, element: 'spectro' },
+  { model: electroRover, rates: electroRoverRates, element: 'electro' },
+  { model: femaleElectroRover, rates: electroRoverRates, element: 'electro' },
   { model: aeroRover, rates: aeroRoverRates, element: 'aero' },
   { model: maleAeroRover, rates: aeroRoverRates, element: 'aero' },
   { model: cantarella, rates: cantarellaRates, element: 'havoc' },
@@ -371,43 +447,54 @@ export { 昭日译注 } from './weapons/臂铠/昭日译注/index.ts';
 export { 听唤语义之愿 } from './sonatas/听唤语义之愿/index.ts';
 export { 无铭探索者 } from './echoes/无铭探索者/index.ts';
 
+export { hiyuki };
 export { 灼霜 } from './weapons/迅刀/灼霜/index.ts';
 export { 雪落无声之愿 } from './sonatas/雪落无声之愿/index.ts';
 export { 共鸣回响鸣式虚造神型 } from './echoes/共鸣回响·鸣式·虚造神型/index.ts';
 
+export { denia };
 export { 赝作的矮星 } from './weapons/音感仪/赝作的矮星/index.ts';
 export { 斑驳粉饰之沫 } from './sonatas/斑驳粉饰之沫/index.ts';
 export { 共鸣回响达妮娅 } from './echoes/共鸣回响·达妮娅/index.ts';
 
+export { lucy };
 export { 蜃影 } from './weapons/佩枪/蜃影/index.ts';
 export { 碎梦亡鬼之魇 } from './sonatas/碎梦亡鬼之魇/index.ts';
 export { 共鸣回响梦魇亚当重锤 } from './echoes/共鸣回响·梦魇亚当·重锤/index.ts';
 
+export { rebecca };
 export { 碎骨 } from './weapons/佩枪/碎骨/index.ts';
 
+export { luosela };
 export { 存帧 } from './weapons/音感仪/存帧/index.ts';
 
 export { 天之苍苍 } from './weapons/迅刀/天之苍苍/index.ts';
 export { 羽落空尘之歌 } from './sonatas/羽落空尘之歌/index.ts';
 export { 千傀重楼 } from './echoes/千傀重楼/index.ts';
 
+export { suisui };
 export { 栖霞饮露 } from './weapons/音感仪/栖霞饮露/index.ts';
 export { 封庭械囿 } from './echoes/封庭械囿/index.ts';
 
+export { qingxiao };
 export { 云琅 } from './weapons/迅刀/云琅/index.ts';
 export { 天傀劫煞 } from './echoes/天傀劫煞/index.ts';
 export { 清邪荡煞之心 } from './sonatas/清邪荡煞之心/index.ts';
 
+export { jingran };
 export { 千般渡 } from './weapons/长刃/千般渡/index.ts';
 export { 冥途夜行之灯 } from './sonatas/冥途夜行之灯/index.ts';
 export { 万囮牢朽躯 } from './echoes/万囮牢·朽躯/index.ts';
 
+export { xin };
 export { 玉阙玄华 } from './weapons/音感仪/玉阙玄华/index.ts';
 export { 衔梦照世之心 } from './sonatas/衔梦照世之心/index.ts';
 export { 共鸣回响天演溯心 } from './echoes/共鸣回响·天演溯心/index.ts';
 
+export { suoming };
 export { 沉冥 } from './weapons/迅刀/沉冥/index.ts';
 
+export { lily };
 export { 安魂 } from './weapons/佩枪/安魂/index.ts';
 export { 解形煞 } from './echoes/解形煞/index.ts';
 export { 茜染怀想之花 } from './sonatas/茜染怀想之花/index.ts';

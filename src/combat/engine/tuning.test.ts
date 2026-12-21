@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { combatTool } from '../../host/tools/combat.ts';
+import { toolText } from '../../host/tools/common.ts';
 import { mortefi } from '../characters/1_0/莫特斐/index.ts';
 import { sanhua } from '../characters/1_0/散华/index.ts';
 import { verina } from '../characters/1_0/维里奈/index.ts';
@@ -834,4 +836,25 @@ test('集谐上限按全队响应者数计算，非响应者不增伤，换偏�
   assert.ok(t.act(execute).ok);
   assert.equal(t.observe(ally.id).tuning?.strainStacks, 0);
   assert.ok(t.observe(ally.id).debuffs.includes('震谐·干涉'));
+});
+
+test('公开轴可直接给出实测进度，旧角色也能结算处决，缺少等级系数不猜算', async () => {
+  const tool = combatTool(toolText('zh'));
+  const r = await tool.execute({
+    character: 1604,
+    targetRank: 'elite',
+    enemy: { tuneResistance: 0.2 },
+    steps: [full, execute],
+  });
+  assert.ok(r.ok);
+  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - (2149 * 16 * 0.8 * 190) / 389) < 1e-6);
+  assert.equal(r.trace[0].type, 'tuneProgress');
+  assert.equal(r.trace[1].type, 'tuneBreak');
+  const b = startBattle(model, { character: model.id });
+  const cast = b.run([rupture, execute]);
+  assert.ok(cast.ok);
+  assert.deepEqual(
+    settleDamage(model.id, {}, cast.events, { ...setup, level: 80 }, 'glacio').unresolved.map(x => x.reason),
+    ['missing_tune_break_level', 'missing_rate'],
+  );
 });
