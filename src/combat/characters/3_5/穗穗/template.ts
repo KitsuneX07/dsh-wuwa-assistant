@@ -2,8 +2,8 @@ import type { BuildTemplate } from '../../../builds/templates.ts';
 
 const crit = ['暴击', '8.1%'] as const;
 const critDamage = ['暴击伤害', '16.2%'] as const;
-const energy = [3, ['共鸣效率', '32%'], ['攻击', '100'], crit, critDamage, ['普攻伤害加成', '8.6%']] as const;
-const hp = [1, ['生命', '22.8%'], ['生命', '2280'], crit, critDamage, ['生命', '8.6%']] as const;
+const energy = [3, ['共鸣效率', '32%'], ['攻击', '100'], crit, critDamage, ['共鸣效率', '9.2%']] as const;
+const hp = [1, ['生命', '22.8%'], ['生命', '2280'], crit, critDamage, ['生命', '8.6%'], ['共鸣效率', '9.2%']] as const;
 
 export const suisuiTemplate: BuildTemplate = {
   id: 1110,
