@@ -164,7 +164,7 @@ export function templateCharacter(id: number): Character | undefined {
   const slots = 'damageBonus' in t.slots ? defaultSlots(t, t.slots) : t.slots;
   const sets = 'id' in t.sonata ? Array<Sonata>(slots.length).fill(t.sonata) : t.sonata;
   const items = slots.map(([cost, main, secondary, ...subs], slot) => ({
-    ...(slot === 0 ? t.lead : t.otherEchoes?.[slot + 1] ?? { id: 0, name: '' }),
+    ...(slot === 0 ? t.lead : (t.otherEchoes?.[slot + 1] ?? { id: 0, name: '' })),
     slot,
     cost,
     quality: 5,
