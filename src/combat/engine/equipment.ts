@@ -186,6 +186,7 @@ interface HitStackEffect extends EquipmentModel {
   seconds: number;
 }
 export interface EchoHit {
+  flat?: number;
   damageId: number;
   energy: number;
   multiplier: number;
@@ -211,6 +212,17 @@ export interface Equipment {
   echo?: EquipmentModel &
     EchoAttack & {
       level: number;
+      physical?: true;
+      castOnly?: true;
+      onCastSupport?: Support;
+      onHitSupport?: Support;
+      concertoPerHit?: number;
+      delayedHeal?: { state: string; seconds: number; ratio: number };
+      airborneAttack?: { bonus: number; landing: readonly EchoHit[] };
+      pickup?: string;
+      counter?: { hits: readonly EchoHit[]; concerto?: number; cooldownReduction?: number };
+      specialCounter?: { hits: readonly EchoHit[]; support?: Support };
+      heldSequence?: { opening: EchoHit; repeat: EchoHit; max: number };
       attribute?: 'maxHp' | 'defense';
       element?: Element;
       airborne?: boolean;
@@ -228,10 +240,21 @@ export interface Equipment {
         interval: number;
       } & (
         | { appliedStatus?: never; multiplier: number; targetMultiplier?: { state: string; multiplier: number } }
-        | (EchoHit & { appliedStatus: NegativeStatus; targetMultiplier?: never })
+        | (EchoHit & { appliedStatus?: NegativeStatus; targetMultiplier?: never })
       );
       /** Automatic summon on Intro entry, independent of the active skill and its charges. */
       introHit?: EchoHit;
+      /** Additional hits of the active cast classified as the wearer's Outro damage. */
+      outroDamage?: readonly EchoHit[];
+      /** Automatic summon on Outro, independent of the active skill. */
+      outroHit?: EchoHit & { element: Element };
+      recast?: { state: string; hit: EchoHit };
+      alternate?: EchoAttack & {
+        source: string;
+        additionalHits?: readonly EchoHit[];
+        hold?: { repeat: EchoHit; replace: true; min?: number; max?: number };
+      };
+      rhythm?: { basic: number; skill: number; key: string; seconds: number; max: number; value: number };
       hold?:
         | { repeat: EchoHit; finish: EchoHit; replace?: false }
         | { repeat: EchoHit; replace: true; min?: number; max?: number };
@@ -247,6 +270,7 @@ export interface Equipment {
         interval: number;
         hit: FollowUp;
       };
+      buffsAfterHit?: { index: number; buffs: readonly Buff[] };
       buffsAfterCombo?: readonly Buff[];
       lead: readonly { stat: Modifier['stat']; value: number; damageType?: Action['damageType'] }[];
       charges: number;
@@ -623,6 +647,15 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     if (effect.onExtendBuffs) hooks?.applyBuffs?.(effect.onExtendBuffs, events);
   }
   function cast(input: Trigger, events: BattleEvent[], context: CastContext = {}) {
+    if (echo?.rhythm && (input === 'basicAttack' || input === 'resonanceSkill')) {
+      const { key, seconds, max } = echo.rhythm;
+      const count = Math.min(
+        max,
+        (stacks.get(key) ?? 0) + (input === 'basicAttack' ? echo.rhythm.basic : echo.rhythm.skill),
+      );
+      stacks.set(key, count);
+      events.push({ type: 'equipment', source: echo.source, key, stacks: count, seconds });
+    }
     if (echo && empowerment?.trigger === input) {
       const { key, max } = empowerment;
       const count = stacks.get(key) ?? 0;
@@ -877,6 +910,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     }
     for (const hitStack of hitStacks)
       if ((hitStack.source === name || hitStack.key === name) && stacks.delete(hitStack.source)) removed = true;
+    if (name === echo?.rhythm?.key && stacks.delete(name)) removed = true;
     if (name === echo?.source && stacks.delete(name)) removed = true;
     return removed;
   }
@@ -938,6 +972,15 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
     modifiers,
     recharge,
     echoHit,
+    rhythmBonus() {
+      const rhythm = echo?.rhythm;
+      const count = rhythm && stacks.get(rhythm.key);
+      return rhythm && count ? [{ source: rhythm.key, stat: 'damageBonus' as const, value: rhythm.value * count }] : [];
+    },
+    finishEcho(events: BattleEvent[]) {
+      if (echo?.rhythm && stacks.delete(echo.rhythm.key))
+        events.push({ type: 'equipment', source: echo.source, key: echo.rhythm.key, stacks: 0 });
+    },
     get empoweredHit() {
       return empowerment && stacks.get(empowerment.key) === empowerment.max ? empowerment.hit : undefined;
     },
@@ -975,6 +1018,7 @@ export function startEquipment(loadout: Equipment, hooks?: Partial<EquipmentHook
 }
 
 export function equipmentNeedsHp(loadout: Equipment) {
+  if (loadout.echo?.onHitSupport?.hpChange) return true;
   const needsHp = (spec: EffectSpec) =>
     spec.hpAbove !== undefined ||
     spec.hpBelow !== undefined ||

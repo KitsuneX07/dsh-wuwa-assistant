@@ -3,6 +3,7 @@ export interface DirectDamageInput {
   level: number;
   attribute: number;
   multiplier: number;
+  flat?: number;
   bonus?: number;
   amplification?: number;
   defenseReduction?: number;
@@ -37,7 +38,9 @@ export function calculateDirectDamage(input: DirectDamageInput) {
   }
 
   const amplificationMultiplier = 1 + amplification;
-  const base = attribute * multiplier;
+  if (input.flat !== undefined && (!Number.isFinite(input.flat) || input.flat < 0))
+    throw new RangeError('invalid_flat');
+  const base = attribute * multiplier + (input.flat ?? 0);
   const bonusMultiplier = 1 + bonus;
   const characterTerm = 800 + 8 * level;
   const defense = 800 + 8 * (enemyLevel - 1);

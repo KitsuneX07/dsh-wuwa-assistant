@@ -1023,3 +1023,43 @@ test('wuwa_combat 东落窗口独立、光噪蕴含异常与需 hp 武器的缺�
   assert.ok(!withHp.notices.includes(zh.combatHpMissing));
   assert.ok(withHp.trace[0].effects.some(e => e.type === 'healing' && e.source === '重破刃-41型'));
 });
+
+test('保存练度中的 3C 格挡声骸记录反击假设，1C 物理声骸独立读取抗性', async t => {
+  const profile = mkdtempSync(join(tmpdir(), 'wuwa-echo-'));
+  const previous = process.env.DSH_PROFILE_DIR;
+  process.env.DSH_PROFILE_DIR = profile;
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_PROFILE_DIR;
+    else process.env.DSH_PROFILE_DIR = previous;
+    rmSync(profile, { recursive: true, force: true });
+  });
+  const tool = combatTool(toolText('zh'));
+  const character = 1304;
+  const c = templateCharacter(character);
+  assert.ok(c);
+  const equip = (id: number, name: string, cost: number) => {
+    localCharacter({
+      ...c,
+      echoes: {
+        ...c.echoes,
+        items: c.echoes.items.map((e, slot) => (slot === 0 ? { ...e, id, name, cost, slot } : { ...e, slot })),
+      },
+    });
+  };
+  equip(390077004, '紫羽鹭', 3);
+  const result = await tool.execute({
+    character,
+    saved: {},
+    steps: [{ type: 'execute', action: '紫羽鹭', echoCondition: 'counter' }],
+  });
+  assert.ok(result.ok);
+  assert.deepEqual(result.assumptions, [{ type: 'echoCondition', condition: 'counter', step: 1 }]);
+  assert.ok(result.trace[0].effects.some(e => e.type === 'concertoGain' && e.amount === 5));
+  equip(390070051, '先锋幼岩', 1);
+  const hit = await tool.execute({
+    character,
+    saved: { spectroResistance: 0.1, physicalResistance: 0.25 },
+    steps: [{ type: 'execute', action: '先锋幼岩' }],
+  });
+  assert.equal(hit.damage?.hits[0].input.resistance, 0.25);
+});

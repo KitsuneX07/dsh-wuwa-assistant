@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { prepareEcho } from '../src/combat/echoes/registry.ts';
+import { templateCharacter } from '../src/combat/builds/templates.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -107,4 +111,15 @@ test('regenerates the bundled effect text from vendor/nanoka', () => {
   assert.deepEqual(leadGenerated, expectedEchoes);
   assert.deepEqual(sonataEffects, expectedSets);
   assert.deepEqual(leadEchoEffects, expectedEchoes);
+});
+
+test('每个快照声骸都能从首位 ID 解析，生成的倍率和回能未漂移', () => {
+  execFileSync(process.execPath, [fileURLToPath(new URL('../tools/gen-effects-data.mjs', import.meta.url)), '--check']);
+  const c = templateCharacter(1304);
+  assert.ok(c);
+  for (const id of Object.keys(read<Record<string, unknown>>('echo.json'))) {
+    const first = { ...c.echoes.items[0], id: Number(id), name: '', slot: 0 };
+    const echo = prepareEcho({ ...c, echoes: { ...c.echoes, items: [first] } }, 5);
+    assert.equal(echo?.id, Number(id), id);
+  }
 });

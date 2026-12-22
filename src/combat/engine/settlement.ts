@@ -41,6 +41,7 @@ export interface DamageSetup
   enemy: {
     id: string;
     level: number;
+    physicalResistance?: number;
     tuneResistance?: number;
     aeroResistance?: number;
     fusionResistance?: number;
@@ -362,7 +363,7 @@ export function settleDamage(
           skillLevel = event.skillLevel;
         multiplier = event.attackMultiplier;
       }
-      const element = event.element ?? characterElement;
+      const element = event.type === 'echoHit' && event.physical ? 'physical' : (event.element ?? characterElement);
       const resistance = setup.enemy[`${element}Resistance`];
       if (resistance === undefined) {
         unresolved.push({ step: index + 1, event, reason: 'missing_resistance' });
@@ -381,12 +382,12 @@ function prepareHit(
   event: DirectHit,
   multiplier: number,
   setup: DamageSetup,
-  element: Element,
+  element: Element | 'physical',
   resistance: number,
 ): DirectDamageInput {
   const type = event.type === 'hit' ? event.damageType : event.type === 'echoHit' ? 'echo' : 'outro';
   let typeBonus = setup.typeBonus?.[type] ?? 0;
-  let bonus = setup[`${element}Bonus`] ?? 0;
+  let bonus = element === 'physical' ? 0 : (setup[`${element}Bonus`] ?? 0);
   let typeBonusIncrease = 0;
   const maxHpScale = event.type !== 'outroHit' && event.attribute === 'maxHp';
   const defenseScale = event.type !== 'outroHit' && event.attribute === 'defense';
@@ -542,6 +543,7 @@ function prepareHit(
   return {
     level: setup.level,
     attribute,
+    ...(event.type === 'echoHit' && event.flat !== undefined && { flat: event.flat }),
     multiplier,
     bonus: bonus + typeBonus * (1 + typeBonusIncrease),
     critRate: event.type === 'hit' && event.critical ? 1 : critRate,

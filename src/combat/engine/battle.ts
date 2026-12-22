@@ -89,6 +89,7 @@ import {
 type ReplayAssumption = (
   | Assumption
   | { type: 'coordinatedCrit' }
+  | { type: 'echoCondition'; condition: 'counter' | 'specialCounter' }
   | ({ type: 'hitTiming' } & Pick<CastCommand, 'hitOffsetsMs' | 'coordinatedGapMs'>)
 ) & { step: number };
 
@@ -214,6 +215,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       support.apply({ heals: [{ source, target: 'active', maxHpRatio: ratio }] }, events),
   });
   const echo = initial.equipment?.echo;
+  let alternate = false;
+  function currentEcho() {
+    return alternate ? echo?.alternate : echo;
+  }
   function timeStop() {
     const name = model.timeStopState;
     return name && state.active && states.has(name) ? name : undefined;
@@ -229,7 +234,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (!echo?.airborne && model.airborne?.(state)) return { type: 'airborne' };
     const special = echo && model.check?.(echo.source, state);
     if (special) return special;
-    return echo && !gear.charges ? { type: 'cooldown', group: echo.source } : null;
+    return echo && !gear.charges && !(echo.recast && states.has(echo.recast.state))
+      ? { type: 'cooldown', group: echo.source }
+      : null;
   }
   const steps: Command[] = [];
   function record() {
@@ -241,6 +248,8 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         continue;
       }
       const { coordinatedCrit, hitOffsetsMs, coordinatedGapMs } = command;
+      if (command.type === 'execute' && command.echoCondition)
+        assumptions.push({ type: 'echoCondition', condition: command.echoCondition, step });
       if (coordinatedCrit) assumptions.push({ type: 'coordinatedCrit', step });
       if (hitOffsetsMs || coordinatedGapMs !== undefined)
         assumptions.push({
@@ -503,6 +512,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
   const echoPeriodic = echo?.skillHitPeriodic;
   const activeDamageHit = echo?.activeDamageHit;
   let remainingEchoHits = 0;
+  let pickupRecipient: number | undefined;
+  function openActiveEcho(events: BattleEvent[], recipient?: number) {
+    if (!activeDamageHit) return;
+    pickupRecipient = recipient;
+    remainingEchoHits = activeDamageHit.count;
+    states.add(activeDamageHit.state);
+    events.push({ type: 'state', state: activeDamageHit.state, active: true, seconds: activeDamageHit.seconds });
+  }
   const field = echo?.castPeriodic;
   type ScheduledDamage = PeriodicDamage | NonNullable<typeof field>;
   const periodicDamage: readonly ScheduledDamage[] = [
@@ -597,7 +614,14 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     return {
       ...(hp ? { hp: { ...hp } } : {}),
       ...(model.resonanceModes && { resonanceMode, resonanceModes: [...model.resonanceModes] }),
-      ...(initial.equipment ? { equipment: gear.observe() } : {}),
+      ...(initial.equipment
+        ? {
+            equipment: {
+              ...gear.observe(),
+              ...(echo?.alternate && { nextEcho: alternate ? echo.alternate.source : echo.source }),
+            },
+          }
+        : {}),
       ...unison.observe(),
       buffs: support.observe(),
       states: [...states],
@@ -606,6 +630,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
           activeDamageHit: {
             state: activeDamageHit.state,
             remaining: remainingEchoHits,
+            ...(pickupRecipient !== undefined && { recipient: pickupRecipient }),
             interval: activeDamageHit.interval,
           },
         }),
@@ -1593,6 +1618,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (!activeDamageHit) return;
     const { state: name } = activeDamageHit;
     remainingEchoHits = 0;
+    pickupRecipient = undefined;
     if (cooldowns.has(name)) finishCooldown(name, events);
     if (removeState(name)) events.push({ type: 'state', state: name, active: false });
   }
@@ -1600,13 +1626,15 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     if (!activeDamageHit || !remainingEchoHits || cooldowns.has(activeDamageHit.state)) return;
     // A hit may immediately apply another status through a mark.
     if (--remainingEchoHits === 0) endActiveEcho(events);
-    else startInterval(activeDamageHit.state, activeDamageHit.interval, events, partyRemaining);
+    else if (activeDamageHit.interval > 0)
+      startInterval(activeDamageHit.state, activeDamageHit.interval, events, partyRemaining);
     emitEchoHit(events, activeDamageHit);
     afterDamage('echo', events, { triggerEcho: false, source: activeDamageHit.state });
   }
   function receiveActiveDamage(origin: number, events: BattleEvent[] = [], triggerEcho = true) {
     applySupport(model.onActiveDamage?.(state), 'activeDamage', events, 'hit', origin);
-    if (triggerEcho && !activeDamageHit?.appliedStatus) triggerEchoHit(events);
+    if (triggerEcho && !activeDamageHit?.appliedStatus && (pickupRecipient === undefined || pickupRecipient === origin))
+      triggerEchoHit(events);
     return events;
   }
   function afterDamage(
@@ -1724,15 +1752,22 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     });
   }
 
-  function emitEchoHit(events: BattleEvent[], hit?: EchoHit | NonNullable<typeof activeDamageHit>) {
+  function emitEchoHit(
+    events: BattleEvent[],
+    hit?: EchoHit | NonNullable<typeof activeDamageHit>,
+    element = echo?.element,
+    activeCast = false,
+  ) {
     if (!echo) throw new RangeError('echo_unavailable');
     hit ??= echo;
     const condition = 'state' in hit ? hit.targetMultiplier : echo.targetMultiplier;
     events.push({
       type: 'echoHit',
+      ...(echo.physical && { physical: true as const }),
+      ...('flat' in hit && { flat: hit.flat }),
       attribute: echo.attribute,
       ...(echo.attribute === 'defense' && model.fixedDefense !== undefined && { fixedDefense: model.fixedDefense }),
-      element: echo.element,
+      element,
       skillLevel: echo.level,
       source: model.id,
       target,
@@ -1744,6 +1779,7 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         ...(model.modifiers?.({ damageType: 'echo' }, state) ?? []),
         ...support.modifiers('echo'),
         ...gear.modifiers('echo'),
+        ...(activeCast ? gear.rhythmBonus() : []),
         ...targetModifiers(),
         ...(team?.hitModifiers?.('echo') ?? []),
       ],
@@ -1914,11 +1950,20 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     )
       return null;
     if (
-      echo?.hold &&
+      echo?.heldSequence &&
       id === echo.source &&
       Number.isInteger(hold) &&
-      hold >= (echo.hold.replace ? (echo.hold.min ?? 1) : 0) &&
-      hold <= (echo.hold.replace ? (echo.hold.max ?? 64) : 64)
+      hold >= 1 &&
+      hold <= echo.heldSequence.max
+    )
+      return null;
+    const held = currentEcho()?.hold;
+    if (
+      held &&
+      id === echo?.source &&
+      Number.isInteger(hold) &&
+      hold >= (held.replace ? (held.min ?? 1) : 0) &&
+      hold <= (held.replace ? (held.max ?? 64) : 64)
     )
       return null;
     return { type: 'unknown_action' };
@@ -2144,6 +2189,9 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
     const hold = command.type === 'execute' ? command.holdHits : undefined;
     const inputs = model.resolve(state);
     const id = command.type === 'input' ? inputs[command.input] : command.action;
+    const condition = command.type === 'execute' ? command.echoCondition : undefined;
+    if (condition !== undefined && (!echo || id !== echo.source || !echo[condition]))
+      return { ok: false, reason: { type: 'not_applicable' } };
     const holdReason = holdBlocked(id, hold);
     if (holdReason) return { ok: false as const, reason: holdReason };
     if (tool && id === tool.action) {
@@ -2166,43 +2214,86 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       const reason = echoBlocked();
       if (reason) return { ok: false as const, reason };
       const events: BattleEvent[] = [{ type: 'cast', action: id, echoCast: true }];
+      const aerial = model.airborne?.(state) ? echo.airborneAttack : undefined;
+      const counter = condition === 'counter' ? echo.counter : undefined;
+      const special = condition === 'specialCounter' ? echo.specialCounter : undefined;
       if (remainingEchoHits) endActiveEcho(events);
       support.apply({ buffs: echo.buffsOnCast }, events);
       onEchoCast(id, events, 'equipment');
-      const held = echo.hold;
-      const opening = gear.empoweredHit ?? echo;
+      if (echo.onCastSupport) applySupport(echo.onCastSupport, id, events, 'cast');
+      if (special?.support) applySupport(special.support, id, events, 'cast');
+      const form = currentEcho() ?? echo;
+      const held = form.hold;
+      const recast = echo.recast && states.has(echo.recast.state);
+      const opening = gear.empoweredHit ?? form;
+      if (echo.recast) {
+        const { state } = echo.recast;
+        if (recast) removeState(state);
+        else states.add(state);
+        events.push({ type: 'state', state, active: !recast });
+      }
+
       if (field) {
         ticks.delete(field.state);
         states.add(field.state);
         events.push({ type: 'state', state: field.state, active: true, seconds: field.seconds });
       }
-      const hits =
-        field && !field.tickHit
-          ? []
-          : hold !== undefined && held
-            ? [
-                ...(held.replace ? [] : [opening]),
-                ...Array.from({ length: hold }, () => held.repeat),
-                ...(held.replace ? [] : [held.finish]),
-              ]
-            : [opening, ...(echo.additionalHits ?? [])];
+      let hits: readonly EchoHit[];
+      if (counter || special) hits = counter?.hits ?? special?.hits ?? [];
+      else if (echo.castOnly || (field && !field.tickHit)) hits = [];
+      else if (hold !== undefined && echo.heldSequence)
+        hits = [echo.heldSequence.opening, ...Array<EchoHit>(hold).fill(echo.heldSequence.repeat)];
+      else if (hold !== undefined && held)
+        hits = [
+          ...(held.replace ? [] : [opening]),
+          ...Array.from({ length: hold }, () => held.repeat),
+          ...(held.replace ? [] : [held.finish]),
+        ];
+      else if (recast && echo.recast) hits = [echo.recast.hit];
+      else hits = [opening, ...(form.additionalHits ?? [])];
+      if (aerial)
+        hits = [...hits.map(hit => ({ ...hit, multiplier: hit.multiplier * (1 + aerial.bonus) })), ...aerial.landing];
       if (!hits.length) gear.echoHit(events);
       for (const [i, hit] of hits.entries()) {
-        emitEchoHit(events, hit);
+        emitEchoHit(events, hit, echo.element, true);
         if (!i) {
-          gear.echoHit(events);
+          if (!recast) gear.echoHit(events);
           if (echo.firstHitResonance) fixed(echo.firstHitResonance, events, `fixed:${echo.source}`);
           support.apply({ buffs: echo.buffs }, events);
           followUps(events, model.followUps?.(undefined, state), command.coordinatedCrit);
         }
         afterDamage('echo', events);
+        const concerto = echo.concertoPerHit ?? counter?.concerto;
+        if (concerto) events.push({ type: 'concertoGain', source: id, amount: concerto });
+        if (echo.buffsAfterHit?.index === i) support.apply({ buffs: echo.buffsAfterHit.buffs }, events);
       }
-      if (activeDamageHit) {
-        remainingEchoHits = activeDamageHit.count;
-        states.add(activeDamageHit.state);
-        events.push({ type: 'state', state: activeDamageHit.state, active: true, seconds: activeDamageHit.seconds });
+      if (counter?.cooldownReduction)
+        events.push({ type: 'cooldownReduction', group: id, source: id, seconds: counter.cooldownReduction });
+      if (hits.length && echo.onHitSupport) applySupport(echo.onHitSupport, id, events, 'hit');
+      if (hits.length && echo.delayedHeal) {
+        states.add(echo.delayedHeal.state);
+        events.push({ type: 'state', state: echo.delayedHeal.state, active: true, seconds: echo.delayedHeal.seconds });
       }
-      if (hold === undefined) support.apply({ buffs: echo.buffsAfterCombo }, events);
+      if (echo.element)
+        for (const hit of echo.outroDamage ?? []) {
+          outroHit(
+            echo.source,
+            { element: echo.element },
+            hit.multiplier,
+            events,
+            [...(model.modifiers?.({}, state) ?? []), ...support.modifiers('outro'), ...gear.modifiers('outro')],
+            undefined,
+            hit.damageId,
+          );
+          if (hit.energy) shareEnergy(hit.energy, events, `echo:${echo.source}`);
+        }
+      gear.finishEcho(events);
+      if (echo.alternate) alternate = !alternate;
+      if (echo.pickup) {
+        states.add(echo.pickup);
+        events.push({ type: 'state', state: echo.pickup, active: true });
+      } else openActiveEcho(events);
+      if (hold === undefined || !held?.replace) support.apply({ buffs: echo.buffsAfterCombo }, events);
       applySupport({ removeStates: model.clearStatesOnEcho }, id, events);
       if (opening.endsAirborne !== undefined)
         applySupport(model.onEchoFinish?.(opening.endsAirborne, state), id, events);
@@ -2397,6 +2488,10 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       }
     }
     const sonata = initial.equipment?.sonata;
+    if (action.handover && echo?.outroHit) {
+      emitEchoHit(events, echo.outroHit, echo.outroHit.element);
+      afterDamage('echo', events);
+    }
     if (action.handover && sonata?.outro) {
       outroHit(sonata.source, { element: sonata.outro.element }, sonata.outro.attackMultiplier, events, [
         ...(model.modifiers?.({}, state) ?? []),
@@ -2671,6 +2766,11 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
       if (credit) gear.defeat(events);
       applySupport(effect, 'defeat', events, 'state');
       enemy.defeat(events);
+    } else if (change.type === 'pickup' && echo?.pickup === change.state) {
+      if ((!state.active && !team) || !removeState(change.state))
+        return { ok: false as const, reason: { type: 'not_applicable' as const } };
+      events.push(change, { type: 'state', state: change.state, active: false });
+      openActiveEcho(events, team?.activeId?.() ?? model.id);
     } else if (change.type === 'pickup') {
       const effect = model.pickup?.(change.state, state);
       if (!effect || (!state.active && !team))
@@ -2800,11 +2900,22 @@ export function startBattle(model: CharacterModel, options: BattleOptions, team?
         if (count > Math.ceil((max - value) / (spec.amount ?? 1)))
           return { ok: false as const, reason: { type: 'not_applicable' } as const };
       }
-      if (count === 1 && (gear.recharge(group) || gear.ready(group)))
+      if (count === 1 && (gear.recharge(group) || gear.ready(group))) {
+        if (echo?.recast && group === echo.source && removeState(echo.recast.state))
+          events.push({ type: 'state', state: echo.recast.state, active: false });
         events.push({ type: 'cooldown', group: change.group, active: false });
-      else if (cooldowns.has(group)) {
+      } else if (cooldowns.has(group)) {
         for (let i = 0; i < count; i++) finishCooldown(group, events);
       } else return { ok: false as const, reason: { type: 'not_on_cooldown' } as const };
+    } else if (change.type === 'stateExpired' && echo?.delayedHeal?.state === change.state) {
+      if (!removeState(change.state)) return { ok: false as const, reason: { type: 'inactive_state' as const } };
+      events.push({ type: 'state', state: change.state, active: false });
+      applySupport(
+        { heals: [{ source: echo.source, target: model.id, maxHpRatio: echo.delayedHeal.ratio, damageType: 'echo' }] },
+        echo.source,
+        events,
+        'state',
+      );
     } else if (change.type === 'stateExpired' && activeDamageHit?.state === change.state && remainingEchoHits) {
       endActiveEcho(events);
     } else if (change.type === 'stateExpired' && tool?.action === change.state) {

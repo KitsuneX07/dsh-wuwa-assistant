@@ -76,7 +76,7 @@ export function compareEchoBuild(
 ) {
   const { character, ...swap } = change;
   let candidate = prepareCombatant(character, saved);
-  const candidateHavoc = candidate.equipment.sonata?.id === 12 || candidate.equipment.echo?.id === 6000087;
+  const candidateHavoc = candidate.equipment.sonata?.id === 12 || candidate.equipment.echo?.element === 'havoc';
   if (candidateHavoc && defaultResistances && saved.havocResistance === undefined)
     candidate = prepareCombatant(character, { ...saved, havocResistance: 0.1 });
   const before = original.panel.stats,
@@ -103,7 +103,7 @@ export function compareEchoBuild(
     character.id,
     replay.events,
     candidate.setup,
-    candidateHavoc || original.equipment.sonata?.id === 12 || original.equipment.echo?.id === 6000087,
+    candidateHavoc || original.equipment.sonata?.id === 12 || original.equipment.echo?.element === 'havoc',
     additionalElements,
   );
   // Set-triggered Outro hits may legitimately appear or disappear when the five-piece threshold changes.

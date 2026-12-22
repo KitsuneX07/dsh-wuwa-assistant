@@ -872,7 +872,9 @@ export function startTeam(
     if (command.type === 'stateExpired') return expire(active, command.state);
     if (command.type === 'pickup') {
       const owner = [...party].find(
-        ([, unit]) => unit.model.pickup && unit.battle.observe().states.includes(command.state),
+        ([, unit]) =>
+          (unit.model.pickup || unit.equipment?.echo?.pickup === command.state) &&
+          unit.battle.observe().states.includes(command.state),
       );
       return owner ? perform(owner[0], command) : { ok: false as const, reason: { type: 'not_applicable' } as const };
     }

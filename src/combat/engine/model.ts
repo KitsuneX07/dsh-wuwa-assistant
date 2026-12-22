@@ -944,7 +944,10 @@ export type Assumption =
   | { type: 'stateExpired'; state: string }
   | { type: 'cooldownReady'; group: string; count?: number }
   | { type: 'targetState'; state: string; active: boolean };
-export type CastCommand = ({ type: 'execute'; action: string; holdHits?: number } | { type: 'input'; input: Input }) & {
+export type CastCommand = (
+  | { type: 'execute'; action: string; holdHits?: number; echoCondition?: 'counter' | 'specialCounter' }
+  | { type: 'input'; input: Input }
+) & {
   coordinatedCrit?: boolean;
   /** Offsets from cast start. Interval timers pause during actions marked freezeTimers. */
   hitOffsetsMs?: readonly number[];
@@ -995,7 +998,7 @@ type EventDetails =
       ratio?: number;
       flat?: number;
       level?: number;
-      seconds: number;
+      seconds?: number;
     }
   | { type: 'damageReduction'; source: string; ratio: number; recipient?: number; seconds?: number }
   | (Buff & { type: 'buff'; refresh: boolean; recipient?: number })
@@ -1011,6 +1014,8 @@ type EventDetails =
     })
   | ({
       type: 'echoHit';
+      physical?: true;
+      flat?: number;
       attribute?: 'maxHp' | 'defense';
       fixedDefense?: number;
       element?: Element;
@@ -1021,6 +1026,7 @@ type EventDetails =
       attackMultiplier: number;
       modifiers: HitModifier[];
     } & ({ damageId: number; rateSource?: never } | { damageId?: never; rateSource: 'description' }))
+  | { type: 'concertoGain'; source: string; amount: number }
   | { type: 'equipmentTransfer'; effect: Transfer }
   | { type: 'equipment'; source: string; stacks: number; seconds?: number; extensionSeconds?: number; key?: string }
   | ({

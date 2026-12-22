@@ -88,7 +88,7 @@ export type HealingTargets = (target: Healing['target']) => {
   hp: BattleOptions['hp'];
   receive: (amount: number) => number | undefined;
 }[];
-export type Shield = { source: string; seconds: number; target?: 'team' } & (
+export type Shield = { source: string; seconds?: number; target?: 'team' } & (
   | { node?: never; ratio?: number; attribute?: 'maxHp'; flat?: number }
   | {
       attribute?: 'defense';

@@ -153,6 +153,13 @@ export function leadEffect(items: readonly CharacterEcho[]) {
   );
 }
 
+export function pairedEcho(id: number, items: readonly CharacterEcho[]) {
+  const other = id === 6000179 ? 6000180 : id === 6000180 ? 6000179 : undefined;
+  if (!other) return false;
+  const name = leadEchoEffects.find(e => e.id === other)?.name;
+  return items.some(item => item.id === other || item.name === name);
+}
+
 export function permanentLeadBonuses(
   items: readonly CharacterEcho[],
   element: string,
@@ -165,7 +172,8 @@ export function permanentLeadBonuses(
 
   const bonuses: EchoStatBonus[] = [];
   for (const rule of rules) {
-    if (rule.element && rule.element !== element) continue;
+    const required = effect.id === 6000180 && rule.element && pairedEcho(effect.id, items) ? '衍射' : rule.element;
+    if (required && required !== element) continue;
     if (rule.characters && (!character?.name || !rule.characters.includes(character.name))) continue;
     const amount = paramPercent(effect.params[0]?.[rule.param]);
     if (amount !== undefined) bonuses.push({ key: rule.key, amount });

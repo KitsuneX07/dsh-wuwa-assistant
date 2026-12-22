@@ -234,8 +234,7 @@ export function settleCharacterDamage(
   const extraElements = new Set(additionalElements);
   for (const event of events.flat()) {
     if (event.type === 'hit' && event.element) extraElements.add(event.element);
-    if (event.type === 'echoHit' && (event.element === 'glacio' || event.element === 'electro'))
-      extraElements.add(event.element);
+    if (event.type === 'echoHit' && event.element) extraElements.add(event.element);
     if (event.type === 'erosionDamage') extraElements.add('aero');
     if (event.type === 'frazzleDamage') extraElements.add('spectro');
     if (event.type === 'electroFlareDamage') extraElements.add('electro');

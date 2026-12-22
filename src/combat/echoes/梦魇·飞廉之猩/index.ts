@@ -9,6 +9,7 @@ export function 梦魇飞廉之猩(level: number) {
     level,
     version: '1',
     dataVersion: '3.8',
+    element: 'aero',
     damageId: 28001801,
     energy: 228,
     multiplier: multiplier / 10000,

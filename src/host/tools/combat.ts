@@ -83,6 +83,7 @@ const command = z.discriminatedUnion('type', [
     type: z.literal('execute'),
     action: name,
     holdHits: z.int().min(0).max(64).optional(),
+    echoCondition: z.enum(['counter', 'specialCounter']).optional(),
     ...attackOptions,
   }),
   z.strictObject({ type: z.literal('lethalHit'), remainingHp: z.number().positive() }),
@@ -111,6 +112,7 @@ const command = z.discriminatedUnion('type', [
 export function combatTool(text: Text, credentials?: Credentials) {
   const target = z.strictObject({
     enemyLevel: z.int().positive().optional(),
+    physicalResistance: z.number().optional(),
     tuneResistance: z.number().optional(),
     aeroResistance: z.number().optional(),
     fusionResistance: z.number().optional(),
@@ -1481,16 +1483,17 @@ export function combatTool(text: Text, credentials?: Credentials) {
       let passives: readonly string[] | undefined = options.passives;
       if (character) {
         prepared = prepareCombatant(character, conditions, updatedAt, issue);
-        const havocEquipment =
-          prepared.equipment.sonata?.id === 12 ||
-          prepared.equipment.echo?.id === 6000087 ||
-          prepared.equipment.echo?.id === 6000115;
+        if (prepared.equipment.echo?.physical && conditions.physicalResistance === undefined && defaultResistances) {
+          conditions = { ...conditions, physicalResistance: 0.1 };
+          prepared = prepareCombatant(character, conditions, updatedAt, issue);
+        }
+        const havocEquipment = prepared.equipment.sonata?.id === 12 || prepared.equipment.echo?.element === 'havoc';
         if (havocEquipment && conditions.havocResistance === undefined && defaultResistances) {
           conditions = { ...conditions, havocResistance: 0.1 };
           prepared = prepareCombatant(character, conditions, updatedAt, issue);
         }
-        const echoElement = prepared.equipment.echo?.element;
-        if (echoElement === 'glacio' || echoElement === 'electro' || echoElement === 'fusion') {
+        for (const echoElement of [prepared.equipment.echo?.element, prepared.equipment.echo?.outroHit?.element]) {
+          if (!echoElement) continue;
           additionalElements.push(echoElement);
           const resistance = `${echoElement}Resistance` as const;
           if (conditions[resistance] === undefined && defaultResistances) {
@@ -1789,9 +1792,7 @@ export function combatTool(text: Text, credentials?: Credentials) {
             options.character,
             result.events,
             prepared.setup,
-            prepared.equipment.sonata?.id === 12 ||
-              prepared.equipment.echo?.id === 6000087 ||
-              prepared.equipment.echo?.id === 6000115,
+            prepared.equipment.sonata?.id === 12 || prepared.equipment.echo?.element === 'havoc',
             additionalElements,
           )
         : undefined;

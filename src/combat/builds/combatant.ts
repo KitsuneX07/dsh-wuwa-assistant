@@ -1,105 +1,70 @@
 import { 安魂 } from '../weapons/佩枪/安魂/index.ts';
 import { 茜染怀想之花 } from '../sonatas/茜染怀想之花/index.ts';
-import { 解形煞 } from '../echoes/解形煞/index.ts';
 import { 沉冥 } from '../weapons/迅刀/沉冥/index.ts';
 import { 玉阙玄华 } from '../weapons/音感仪/玉阙玄华/index.ts';
 import { 衔梦照世之心 } from '../sonatas/衔梦照世之心/index.ts';
-import { 共鸣回响天演溯心 } from '../echoes/共鸣回响·天演溯心/index.ts';
 import { 云琅 } from '../weapons/迅刀/云琅/index.ts';
-import { 天傀劫煞 } from '../echoes/天傀劫煞/index.ts';
 import { 清邪荡煞之心 } from '../sonatas/清邪荡煞之心/index.ts';
 import { 栖霞饮露 } from '../weapons/音感仪/栖霞饮露/index.ts';
-import { 万囮牢朽躯 } from '../echoes/万囮牢·朽躯/index.ts';
 import { 冥途夜行之灯 } from '../sonatas/冥途夜行之灯/index.ts';
 import { 千般渡 } from '../weapons/长刃/千般渡/index.ts';
-import { 封庭械囿 } from '../echoes/封庭械囿/index.ts';
 import { extraSkillElements } from './skill-elements.ts';
 import { 天之苍苍 } from '../weapons/迅刀/天之苍苍/index.ts';
 import { 羽落空尘之歌 } from '../sonatas/羽落空尘之歌/index.ts';
-import { 千傀重楼 } from '../echoes/千傀重楼/index.ts';
 import { 存帧 } from '../weapons/音感仪/存帧/index.ts';
 import { 碎骨 } from '../weapons/佩枪/碎骨/index.ts';
 import { 蜃影 } from '../weapons/佩枪/蜃影/index.ts';
 import { 碎梦亡鬼之魇 } from '../sonatas/碎梦亡鬼之魇/index.ts';
-import { 共鸣回响梦魇亚当重锤 } from '../echoes/共鸣回响·梦魇亚当·重锤/index.ts';
 import { 赝作的矮星 } from '../weapons/音感仪/赝作的矮星/index.ts';
 import { 斑驳粉饰之沫 } from '../sonatas/斑驳粉饰之沫/index.ts';
-import { 共鸣回响达妮娅 } from '../echoes/共鸣回响·达妮娅/index.ts';
 import { 灼霜 } from '../weapons/迅刀/灼霜/index.ts';
 import { 雪落无声之愿 } from '../sonatas/雪落无声之愿/index.ts';
-import { 共鸣回响鸣式虚造神型 } from '../echoes/共鸣回响·鸣式·虚造神型/index.ts';
 import { 昭日译注 } from '../weapons/臂铠/昭日译注/index.ts';
 import { 听唤语义之愿 } from '../sonatas/听唤语义之愿/index.ts';
-import { 无铭探索者 } from '../echoes/无铭探索者/index.ts';
 import { 白昼之脊 } from '../weapons/臂铠/白昼之脊/index.ts';
 import { 流金溯真之式 } from '../sonatas/流金溯真之式/index.ts';
 import { 永远的启明星 } from '../weapons/迅刀/永远的启明星/index.ts';
 import { 长路启航之星 } from '../sonatas/长路启航之星/index.ts';
-import { 辛吉勒姆 } from '../echoes/辛吉勒姆/index.ts';
 import { 宙算仪轨 } from '../weapons/长刃/宙算仪轨/index.ts';
 import { 星构寻辉之环 } from '../sonatas/星构寻辉之环/index.ts';
-import { 炉芯机骸 } from '../echoes/炉芯机骸/index.ts';
 import { 溢彩荧辉 } from '../weapons/佩枪/溢彩荧辉/index.ts';
 import { 逆光跃彩之约 } from '../sonatas/逆光跃彩之约/index.ts';
-import { 海维夏 } from '../echoes/海维夏/index.ts';
 import { 昙切 } from '../weapons/长刃/昙切/index.ts';
 import { 命理崩毁之弦 } from '../sonatas/命理崩毁之弦/index.ts';
-import { 共鸣回响鸣式利维亚坦 } from '../echoes/共鸣回响·鸣式·利维亚坦/index.ts';
 import { 裁竹 } from '../weapons/迅刀/裁竹/index.ts';
 import { 息界同调之律 } from '../sonatas/息界同调之律/index.ts';
-import { 共鸣回响芬莱克 } from '../echoes/共鸣回响·芬莱克/index.ts';
 import { 光影双生 } from '../weapons/佩枪/光影双生/index.ts';
 import { 焚羽猎魔之影 } from '../sonatas/焚羽猎魔之影/index.ts';
-import { 蚀脊龙 } from '../echoes/蚀脊龙/index.ts';
 import { 万物持存的注释 } from '../weapons/臂铠/万物持存的注释/index.ts';
-import { 海之女 } from '../echoes/海之女/index.ts';
 import { 驭冕铸雷之权 } from '../weapons/长刃/驭冕铸雷之权/index.ts';
 import { 荣斗铸锋之冠 } from '../sonatas/荣斗铸锋之冠/index.ts';
-import { 伪作的神王 } from '../echoes/伪作的神王/index.ts';
 import { 幽冥的忘忧章 } from '../weapons/音感仪/幽冥的忘忧章/index.ts';
 import { 失序彼岸之梦 } from '../sonatas/失序彼岸之梦/index.ts';
-import { 梦魇赫卡忒 } from '../echoes/梦魇·赫卡忒/index.ts';
 import { activeSonataTiers } from '../../shared/effects/index.ts';
 import { 焰痕 } from '../weapons/长刃/焰痕/index.ts';
 import { 奔狼燎原之焰 } from '../sonatas/奔狼燎原之焰/index.ts';
-import { 荣耀狮像 } from '../echoes/荣耀狮像/index.ts';
 import { 不屈命定之冠 } from '../weapons/迅刀/不屈命定之冠/index.ts';
 import { 愿戴荣光之旅 } from '../sonatas/愿戴荣光之旅/index.ts';
 import { 林间的咏叹调 } from '../weapons/佩枪/林间的咏叹调/index.ts';
 import { 流云逝尽之空 } from '../sonatas/流云逝尽之空/index.ts';
-import { 共鸣回响芙露德莉斯 } from '../echoes/共鸣回响·芙露德莉斯/index.ts';
 import { 焰光裁定 } from '../weapons/臂铠/焰光裁定/index.ts';
-import { 荣光节使 } from '../echoes/荣光节使/index.ts';
 import { 血誓盟约 } from '../weapons/迅刀/血誓盟约/index.ts';
-import { 鸣钟之龟 } from '../echoes/鸣钟之龟/index.ts';
 import { 海的呢喃 } from '../weapons/音感仪/海的呢喃/index.ts';
 import { 不灭航路 } from '../weapons/迅刀/不灭航路/index.ts';
-import { 叹息古龙 } from '../echoes/叹息古龙/index.ts';
 import { 无惧浪涛之勇 } from '../sonatas/无惧浪涛之勇/index.ts';
 import { 和光回唱 } from '../weapons/音感仪/和光回唱/index.ts';
-import { 梦魇哀声鸷 } from '../echoes/梦魇·哀声鸷/index.ts';
 import { 此间永驻之光 } from '../sonatas/此间永驻之光/index.ts';
 import { 悲喜剧 } from '../weapons/臂铠/悲喜剧/index.ts';
-import { 梦魇无常凶鹭 } from '../echoes/梦魇·无常凶鹭/index.ts';
 import { 幽夜隐匿之帷 } from '../sonatas/幽夜隐匿之帷/index.ts';
 import { 死与舞 } from '../weapons/佩枪/死与舞/index.ts';
-import { 异构武装 } from '../echoes/异构武装/index.ts';
 import { 凌冽决断之心 } from '../sonatas/凌冽决断之心/index.ts';
 import { 裁春 } from '../weapons/迅刀/裁春/index.ts';
 import { 星序协响 } from '../weapons/音感仪/星序协响/index.ts';
 import { 诸方玄枢 } from '../weapons/臂铠/诸方玄枢/index.ts';
 import { 彻空冥雷 } from '../sonatas/彻空冥雷/index.ts';
-import { 梦魇云闪之鳞 } from '../echoes/梦魇·云闪之鳞/index.ts';
 import { 琼枝冰绡 } from '../weapons/音感仪/琼枝冰绡/index.ts';
 import type { Character } from '../../shared/protocol.ts';
-import { leadEcho, leadEffect } from '../../shared/effects/index.ts';
-import { 赫卡忒 } from '../echoes/赫卡忒/index.ts';
-import { 角 } from '../echoes/角/index.ts';
-import { 燎照之骑 } from '../echoes/燎照之骑/index.ts';
-import { 梦魇燎照之骑 } from '../echoes/梦魇·燎照之骑/index.ts';
-import { 无常凶鹭 } from '../echoes/无常凶鹭/index.ts';
-import { 无归的谬误 } from '../echoes/无归的谬误/index.ts';
-import { 梦魇无冠者 } from '../echoes/梦魇·无冠者/index.ts';
+import { prepareEcho } from '../echoes/registry.ts';
 import { 轻云出月 } from '../sonatas/轻云出月/index.ts';
 import { 隐世回光 } from '../sonatas/隐世回光/index.ts';
 import { 沉日劫明 } from '../sonatas/沉日劫明/index.ts';
@@ -107,11 +72,9 @@ import { 熔山裂谷 } from '../sonatas/熔山裂谷/index.ts';
 import { 浮星祛暗 } from '../sonatas/浮星祛暗/index.ts';
 import { 时和岁稔 } from '../weapons/长刃/时和岁稔/index.ts';
 import { 掣傀之手 } from '../weapons/音感仪/掣傀之手/index.ts';
-import { 梦魇朔雷之鳞 } from '../echoes/梦魇·朔雷之鳞/index.ts';
 import { 高天共奏之曲 } from '../sonatas/高天共奏之曲/index.ts';
 import { 苍鳞千嶂 } from '../weapons/长刃/苍鳞千嶂/index.ts';
 import { 啸谷长风 } from '../sonatas/啸谷长风/index.ts';
-import { 梦魇飞廉之猩 } from '../echoes/梦魇·飞廉之猩/index.ts';
 import { 千古洑流 } from '../weapons/迅刀/千古洑流/index.ts';
 import { 赫奕流明 } from '../weapons/迅刀/赫奕流明/index.ts';
 import { 源能机锋 } from '../weapons/长刃/源能机锋/index.ts';
@@ -251,6 +214,7 @@ export function prepareCombatant(
   c: Character,
   enemy: {
     enemyLevel: number;
+    physicalResistance?: number;
     tuneResistance?: number;
     aeroResistance?: number;
     fusionResistance?: number;
@@ -264,15 +228,6 @@ export function prepareCombatant(
   issue?: string,
 ) {
   const panel = preparePanel(c);
-  const lead = leadEffect(c.echoes.items);
-  const first = leadEcho(c.echoes.items);
-  const turtle = first && (first.id === 390080005 || first.name === '鸣钟之龟');
-  const hecate = first && (first.id === 6000085 || first.id === 60000855);
-  const rider = first && (first.id === 390080007 || first.name === '燎照之骑');
-  const nightmareRider = first && (first.id === 6000091 || first.id === 60000915 || first.name === '梦魇·燎照之骑');
-  const heron = first && (first.id === 6000052 || first.id === 60000525 || first.name === '无常凶鹭');
-  const fallacy = first && (first.id === 6000060 || first.id === 60000605 || first.name === '无归的谬误');
-  const jue = first && (first.id === 6000059 || first.id === 60000595 || first.name === '角');
   const weaponRank = c.weapon?.resonanceLevel;
   const equipment: Equipment = {
     // 五把仅回协奏的四星武器沿用奇幻变奏口径，不注册战斗模型，面板的 weapon_conditional 继续列为未计入项。
@@ -314,90 +269,9 @@ export function prepareCombatant(
       轻云出月(panel.sets[8] ?? 0) ??
       隐世回光(panel.sets[7] ?? 0) ??
       (c.element.id === 6 ? 沉日劫明(panel.sets[6] ?? 0) : undefined),
-    echo:
-      lead?.id === 6000225 || first?.id === 6000225 || first?.name === '共鸣回响·天演溯心'
-        ? 共鸣回响天演溯心(enemy.echoSkillLevel ?? 5, c.id)
-        : lead?.id === 6000217
-          ? 万囮牢朽躯(enemy.echoSkillLevel ?? 5)
-          : lead?.id === 6000221
-            ? 天傀劫煞(enemy.echoSkillLevel ?? 5)
-            : lead?.id === 6000218
-              ? 千傀重楼(enemy.echoSkillLevel ?? 5)
-              : (c.id === 1511 || c.id === 1308) && (first?.id === 6000201 || first?.name === '共鸣回响·梦魇亚当·重锤')
-                ? 共鸣回响梦魇亚当重锤(enemy.echoSkillLevel ?? 5, c.id)
-                : lead?.id === 6000199
-                  ? 共鸣回响鸣式虚造神型(enemy.echoSkillLevel ?? 5)
-                  : lead?.id === 6000192
-                    ? 无铭探索者(enemy.echoSkillLevel ?? 5)
-                    : lead?.id === 6000191
-                      ? 辛吉勒姆(enemy.echoSkillLevel ?? 5, c.id)
-                      : lead?.id === 6000190
-                        ? 炉芯机骸(enemy.echoSkillLevel ?? 5)
-                        : lead?.id === 6000167
-                          ? 共鸣回响鸣式利维亚坦(enemy.echoSkillLevel ?? 5)
-                          : lead?.id === 6000116
-                            ? 共鸣回响芬莱克(enemy.echoSkillLevel ?? 5)
-                            : c.element.id === 2 && lead?.id === 6000120
-                              ? 蚀脊龙(enemy.echoSkillLevel ?? 5)
-                              : lead?.id === 6000160
-                                ? 海之女(enemy.echoSkillLevel ?? 5)
-                                : lead?.id === 6000121
-                                  ? 伪作的神王(enemy.echoSkillLevel ?? 5)
-                                  : c.element.id === 2 && lead?.id === 6000114
-                                    ? 荣耀狮像(enemy.echoSkillLevel ?? 5)
-                                    : c.element.id === 4 && lead?.id === 6000106
-                                      ? 共鸣回响芙露德莉斯(enemy.echoSkillLevel ?? 5, c.id)
-                                      : c.element.id === 5 && lead?.id === 6000104
-                                        ? 荣光节使(enemy.echoSkillLevel ?? 5)
-                                        : turtle
-                                          ? 鸣钟之龟(enemy.echoSkillLevel ?? 5)
-                                          : c.element.id === 2 && lead?.id === 6000084
-                                            ? 叹息古龙(enemy.echoSkillLevel ?? 5)
-                                            : c.element.id === 5 && lead?.id === 6000092
-                                              ? 梦魇哀声鸷(enemy.echoSkillLevel ?? 5)
-                                              : lead?.id === 6000087
-                                                ? 梦魇无常凶鹭(enemy.echoSkillLevel ?? 5)
-                                                : c.element.id === 1 && lead?.id === 6000083
-                                                  ? 异构武装(enemy.echoSkillLevel ?? 5)
-                                                  : c.element.id === 2 && rider
-                                                    ? 燎照之骑(enemy.echoSkillLevel ?? 5)
-                                                    : c.id === 1204 && hecate
-                                                      ? 赫卡忒(enemy.echoSkillLevel ?? 5)
-                                                      : c.element.id === 3 && lead?.id === 6000088
-                                                        ? 梦魇云闪之鳞(enemy.echoSkillLevel ?? 5)
-                                                        : c.element.id === 3 && lead?.id === 6000089
-                                                          ? 梦魇朔雷之鳞(enemy.echoSkillLevel ?? 5)
-                                                          : c.element.id === 4 && lead?.id === 6000086
-                                                            ? 梦魇飞廉之猩(enemy.echoSkillLevel ?? 5)
-                                                            : (c.id === 1105 ||
-                                                                  c.id === 1102 ||
-                                                                  c.id === 1405 ||
-                                                                  c.id === 1601) &&
-                                                                heron
-                                                              ? 无常凶鹭(enemy.echoSkillLevel ?? 5)
-                                                              : (c.element.id === 5 || c.id === 1103) && fallacy
-                                                                ? 无归的谬误(enemy.echoSkillLevel ?? 5)
-                                                                : c.element.id === 6 && lead?.id === 6000090
-                                                                  ? 梦魇无冠者(enemy.echoSkillLevel ?? 5)
-                                                                  : c.element.id === 2 && nightmareRider
-                                                                    ? 梦魇燎照之骑(enemy.echoSkillLevel ?? 5)
-                                                                    : c.element.id === 5 && jue
-                                                                      ? 角(enemy.echoSkillLevel ?? 5)
-                                                                      : lead?.id === 6000115
-                                                                        ? 梦魇赫卡忒(enemy.echoSkillLevel ?? 5)
-                                                                        : first?.id === 6000189
-                                                                          ? 海维夏(enemy.echoSkillLevel ?? 5)
-                                                                          : first?.id === 6000200 ||
-                                                                              first?.name === '共鸣回响·达妮娅'
-                                                                            ? 共鸣回响达妮娅(enemy.echoSkillLevel ?? 5)
-                                                                            : lead?.id === 6000216
-                                                                              ? 封庭械囿(enemy.echoSkillLevel ?? 5)
-                                                                              : lead?.id === 6000223 ||
-                                                                                  first?.id === 6000223 ||
-                                                                                  first?.name === '解形煞'
-                                                                                ? 解形煞(enemy.echoSkillLevel ?? 5)
-                                                                                : undefined,
+    echo: prepareEcho(c, enemy.echoSkillLevel ?? 5),
   };
+  const turtle = equipment.echo?.id === 390080005;
   const covered = new Set([equipment.weapon && 'weapon_conditional', equipment.echo && 'echo_active']);
   if (equipment.sonata) {
     for (const { set, tier } of activeSonataTiers(c.echoes.items))
@@ -422,18 +296,19 @@ export function prepareCombatant(
     critDamage: percent('暴击伤害'),
     ...((c.element.id === 2 || equipment.echo?.element === 'fusion') && { fusionBonus: percent('热熔伤害加成') }),
     ...((c.element.id === 3 || equipment.echo?.element === 'electro') && { electroBonus: percent('导电伤害加成') }),
-    ...((c.element.id === 4 || equipment.echo?.id === 6000192) && { aeroBonus: percent('气动伤害加成') }),
-    ...((c.element.id === 1 || turtle) && { glacioBonus: percent('冷凝伤害加成') }),
+    ...((c.element.id === 4 || equipment.echo?.element === 'aero' || equipment.echo?.outroHit?.element === 'aero') && {
+      aeroBonus: percent('气动伤害加成'),
+    }),
+    ...((c.element.id === 1 || equipment.echo?.element === 'glacio') && { glacioBonus: percent('冷凝伤害加成') }),
     maxHp: stats.生命,
     baseHp: panel.breakdown.生命?.base,
-    ...((c.element.id === 5 || fallacy) && { spectroBonus: percent('衍射伤害加成') }),
+    ...((c.element.id === 5 || equipment.echo?.element === 'spectro') && { spectroBonus: percent('衍射伤害加成') }),
     ...((c.id === 1105 ||
       c.id === 1102 ||
       c.element.id === 6 ||
       c.id === 1204 ||
       (panel.sets[12] ?? 0) >= 2 ||
-      equipment.echo?.id === 6000087 ||
-      equipment.echo?.id === 6000115) && {
+      equipment.echo?.element === 'havoc') && {
       havocBonus: percent('湮灭伤害加成'),
     }),
     skillLevels,
@@ -445,6 +320,7 @@ export function prepareCombatant(
     },
     enemy: {
       id: 'enemy',
+      ...(enemy.physicalResistance !== undefined && { physicalResistance: enemy.physicalResistance }),
       level: enemy.enemyLevel,
       ...(enemy.tuneResistance !== undefined && { tuneResistance: enemy.tuneResistance }),
       aeroResistance: enemy.aeroResistance,
