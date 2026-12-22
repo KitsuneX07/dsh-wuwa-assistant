@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { combatTool } from '../../../../host/tools/combat.ts';
 import { toolText } from '../../../../host/tools/common.ts';
-import { createBattle, createTeam, prepareTemplate } from '../../../index.ts';
+import { createBattle, createTeam, prepareTemplate, 镜影流电之瞬 } from '../../../index.ts';
 import type { BattleEvent, Command, Input } from '../../../engine/model.ts';
 import { electroRover, femaleElectroRover } from './index.ts';
 import { rates, hitEnergy } from './data.ts';
@@ -262,6 +262,39 @@ test('真实队友今汐按实际属性累积韶光，卡提希娅自身变奏�
   assert.deepEqual(background.observe(1304).received, []);
 });
 
+test('镜影流电之瞬在附加电磁后生效，延奏转移与自身增益独立到期', () => {
+  assert.equal(镜影流电之瞬(4), undefined);
+  const build = prepareTemplate(1309);
+  assert.ok(build);
+  const team = createTeam([
+    { ...shell, equipment: build.equipment, resources: { 电涌: 120 } },
+    { character: 1304 },
+    { character: 1409 },
+  ]);
+  const gift = () => team.observe(1304).received.find(m => m.source === '镜影流电之瞬·延奏');
+  assert.ok(team.swap(1304, 'intro').ok);
+  assert.equal(gift(), undefined);
+  assert.ok(team.swap(1309, 'normal').ok);
+  const cast = team.act(skill);
+  assert.ok(cast.ok);
+  assert.ok(hits(cast.events).every(h => !h.modifiers.some(m => m.source === '镜影流电之瞬')));
+  const next = team.act(basic);
+  assert.ok(next.ok);
+  assert.ok(
+    hits(next.events).some(h =>
+      h.modifiers.some(m => m.source === '镜影流电之瞬' && m.stat === 'electroBonus' && m.value === 0.1),
+    ),
+  );
+  assert.ok(team.swap(1304, 'intro').ok);
+  assert.deepEqual(gift(), { source: '镜影流电之瞬·延奏', stat: 'electroBonus', value: 0.25, seconds: 15 });
+  assert.ok(team.expire(1309, '镜影流电之瞬').ok);
+  assert.ok(gift());
+  assert.ok(team.expire(1304, '镜影流电之瞬·延奏').ok);
+  assert.ok(team.swap(1309, 'normal').ok);
+  assert.ok(team.swap(1304, 'intro').ok);
+  assert.equal(gift(), undefined);
+});
+
 test('两ID公开工具模板、词条、跨属性增伤抗性、比较、拒绝和耐力收招', async () => {
   for (const model of [electroRover, femaleElectroRover]) {
     for (const action of model.actions)
@@ -273,10 +306,9 @@ test('两ID公开工具模板、词条、跨属性增伤抗性、比较、拒绝
     const tool = combatTool(toolText('zh'));
     const start = await tool.execute({ character: model.id });
     assert.equal(start.build?.source, 'template');
-    assert.deepEqual(start.build?.panel.leadBonuses, [
-      { stat: '导电伤害加成', value: 12 },
-      { stat: '共鸣技能伤害加成', value: 12 },
-    ]);
+    assert.deepEqual(start.build?.panel.sets, { 37: 5 });
+    assert.equal(start.build?.panel.stats.导电伤害加成, 70);
+    assert.deepEqual(start.build?.panel.leadBonuses, [{ stat: '导电伤害加成', value: 10 }]);
     const slots = (slot: number) =>
       start.build?.panel.contributions.filter(c => c.source === `echo:${slot}`).map(c => [c.stat, c.value]);
     assert.deepEqual(slots(1), [
@@ -309,12 +341,12 @@ test('两ID公开工具模板、词条、跨属性增伤抗性、比较、拒绝
     assert.ok(replay.ok);
     assert.deepEqual(replay.damage?.unresolved, []);
     assert.equal(replay.damage?.hits.length, 63);
-    assert.ok(Math.abs((replay.damage?.totalExpected ?? 0) - 182506.3604273607) < 1e-6);
+    assert.ok(Math.abs((replay.damage?.totalExpected ?? 0) - 163774.117957971) < 1e-6);
     const short = await tool.execute({ character: model.id, resources: { 电涌: 120 }, steps: [skill] });
     assert.ok(short.ok);
     assert.equal(short.state.targetStacks?.电磁效应.stacks, 10);
     assert.ok(short.state.buffs.some(b => b.source === '超负荷' && b.scope === 'team' && b.value === 0.1));
-    assert.ok(Math.abs((short.damage?.totalExpected ?? 0) - 69737.07427894705) < 1e-6);
+    assert.ok(Math.abs((short.damage?.totalExpected ?? 0) - 60796.4237303641) < 1e-6);
     assert.ok(replay.damage?.hits.some(h => h.event.type === 'hit' && h.event.element === 'spectro'));
     const resist = await tool.execute({
       character: model.id,

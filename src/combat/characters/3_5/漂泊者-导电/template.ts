@@ -7,8 +7,8 @@ export const electroRoverTemplate: BuildTemplate = {
   element: { id: 3, name: '导电' },
   sequence: 0,
   weapon: { id: 21020015, name: '千古洑流', rank: 1, starLevel: 5, type: { id: 2, name: '迅刀' } },
-  sonata: { id: 3, name: '彻空冥雷' },
-  lead: { id: 6000089, name: '梦魇·朔雷之鳞' },
+  sonata: { id: 37, name: '镜影流电之瞬' },
+  lead: { id: 6000225, name: '共鸣回响·天演溯心' },
   slots: { damageBonus: '共鸣技能伤害加成' },
 };
 export const femaleElectroRoverTemplate: BuildTemplate = { ...electroRoverTemplate, id: 1310 };

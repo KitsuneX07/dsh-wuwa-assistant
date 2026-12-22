@@ -2,6 +2,7 @@ import { 安魂 } from '../weapons/佩枪/安魂/index.ts';
 import { 茜染怀想之花 } from '../sonatas/茜染怀想之花/index.ts';
 import { 沉冥 } from '../weapons/迅刀/沉冥/index.ts';
 import { 玉阙玄华 } from '../weapons/音感仪/玉阙玄华/index.ts';
+import { 镜影流电之瞬 } from '../sonatas/镜影流电之瞬/index.ts';
 import { 衔梦照世之心 } from '../sonatas/衔梦照世之心/index.ts';
 import { 云琅 } from '../weapons/迅刀/云琅/index.ts';
 import { 清邪荡煞之心 } from '../sonatas/清邪荡煞之心/index.ts';
@@ -237,6 +238,7 @@ export function prepareCombatant(
         : undefined,
     sonata:
       茜染怀想之花(panel.sets[38] ?? 0) ??
+      镜影流电之瞬(panel.sets[37] ?? 0) ??
       衔梦照世之心(panel.sets[36] ?? 0) ??
       冥途夜行之灯(panel.sets[35] ?? 0) ??
       清邪荡煞之心(panel.sets[34] ?? 0) ??

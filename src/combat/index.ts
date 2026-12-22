@@ -487,6 +487,7 @@ export { 万囮牢朽躯 } from './echoes/万囮牢·朽躯/index.ts';
 
 export { xin };
 export { 玉阙玄华 } from './weapons/音感仪/玉阙玄华/index.ts';
+export { 镜影流电之瞬 } from './sonatas/镜影流电之瞬/index.ts';
 export { 衔梦照世之心 } from './sonatas/衔梦照世之心/index.ts';
 export { 共鸣回响天演溯心 } from './echoes/共鸣回响·天演溯心/index.ts';
 
