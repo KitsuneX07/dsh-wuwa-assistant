@@ -242,7 +242,13 @@ test('公开模板、装备触发/未触发、伤害与资源估测、非法输�
   assert.ok(b);
   assert.deepEqual(b.panel.sets, { 26: 5 });
   assert.deepEqual(b.panel.excluded, []);
-  assert.deepEqual(b.panel.leadBonuses, []);
+  assert.deepEqual(b.panel.leadBonuses, [
+    { stat: '衍射伤害加成', value: 12 },
+    { stat: '普攻伤害加成', value: 12 },
+  ]);
+  const paired = await tool.execute({ character: 1510, steps: [execute('双极·星升辉铳'), execute('双极·星升辉铳')] });
+  assert.ok(paired.ok);
+  assert.equal(paired.damage?.hits.length, 3);
   assert.equal(b.panel.stats.攻击, 2208);
   assert.equal(b.panel.stats.暴击, 77.8);
   assert.equal(b.panel.stats.暴击伤害, 275);
@@ -250,17 +256,17 @@ test('公开模板、装备触发/未触发、伤害与资源估测、非法输�
   assert.equal(b.panel.stats.普攻伤害加成, 17.2);
   assert.deepEqual(
     templateCharacter(1510)?.echoes.items.map(e => e.cost),
-    [4, 3, 3, 1, 1],
+    [3, 4, 3, 1, 1],
   );
   const contributions = (slot: number) =>
     b.panel.contributions.filter(c => c.source === `echo:${slot}`).map(c => [c.stat, c.value, c.unit]);
-  assert.deepEqual(contributions(1), [
+  assert.deepEqual(contributions(2), [
     ['暴击伤害', 44, 'percent'],
     ['攻击', 150, 'flat'],
     ['暴击', 8.1, 'percent'],
     ['暴击伤害', 16.2, 'percent'],
   ]);
-  for (const slot of [2, 3])
+  for (const slot of [1, 3])
     assert.deepEqual(contributions(slot), [
       ['衍射伤害加成', 30, 'percent'],
       ['攻击', 100, 'flat'],
@@ -287,7 +293,7 @@ test('公开模板、装备触发/未触发、伤害与资源估测、非法输�
     steps: [intro, ...cycle, basic, ult, basic],
   });
   assert.ok(r.ok, JSON.stringify(r.failure));
-  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 473006.66277485737) < 1e-6);
+  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 518442.2994516782) < 1e-6);
   assert.equal(r.damage?.hits.length, 38);
   const d = createBattle({ character: 1510 });
   const start = d.run([ult, basic]);
@@ -335,7 +341,7 @@ test('公开模板、装备触发/未触发、伤害与资源估测、非法输�
   const compare = await tool.execute({
     character: 1510,
     steps: [skill, basic, ult],
-    compareEcho: { slot: 2, sonataId: 5 },
+    compareEcho: { slot: 3, sonataId: 27 },
   });
   assert.ok(compare.ok && compare.comparison);
   assert.equal(流金溯真之式(4), undefined);

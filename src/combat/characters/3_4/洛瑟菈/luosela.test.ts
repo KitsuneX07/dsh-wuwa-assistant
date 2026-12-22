@@ -343,7 +343,7 @@ test('一至六链逐击收益，怀恋离战与收招两种顺序均只回复�
   assert.ok(!d.observe().states.includes('怀恋'));
 });
 
-test('公开工具默认模板、逐槽词条、伤害、拒绝和首位效果去重，专武触发核对', async () => {
+test('公开工具默认模板、逐槽词条、伤害、拒绝和格洛犸图施放，专武触发核对', async () => {
   const tool = combatTool(toolText('zh'));
   const start = await tool.execute({ character: 1109 });
   assert.equal(start.build?.source, 'template');
@@ -358,17 +358,17 @@ test('公开工具默认模板、逐槽词条、伤害、拒绝和首位效果�
 
   assert.deepEqual(
     start.build?.slots?.map(s => s.cost),
-    [4, 3, 3, 1, 1],
+    [3, 4, 3, 1, 1],
   );
   const contributions = (slot: number) =>
     start.build?.panel.contributions.filter(c => c.source === `echo:${slot}`).map(c => [c.stat, c.value]);
-  assert.deepEqual(contributions(1), [
+  assert.deepEqual(contributions(2), [
     ['暴击伤害', 44],
     ['攻击', 150],
     ['暴击', 8.1],
     ['暴击伤害', 16.2],
   ]);
-  for (const slot of [2, 3])
+  for (const slot of [1, 3])
     assert.deepEqual(contributions(slot), [
       ['冷凝伤害加成', 30],
       ['攻击', 100],
@@ -384,10 +384,7 @@ test('公开工具默认模板、逐槽词条、伤害、拒绝和首位效果�
       ['暴击伤害', 16.2],
       ['攻击', 8.6],
     ]);
-  assert.deepEqual(start.build?.panel.leadBonuses, [
-    { stat: '冷凝伤害加成', value: 12 },
-    { stat: '共鸣解放伤害加成', value: 12 },
-  ]);
+  assert.deepEqual(start.build?.panel.leadBonuses, []);
   const r = await tool.execute({
     character: 1109,
     active: false,
@@ -395,7 +392,7 @@ test('公开工具默认模板、逐槽词条、伤害、拒绝和首位效果�
   });
   assert.ok(r.ok);
   assert.deepEqual(r.damage?.unresolved, []);
-  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 274093.2072839121) < 1e-6);
+  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 261726.7805845447) < 1e-6);
   const echo = await tool.execute({
     character: 1109,
     resonanceMode: '声骸',
@@ -404,7 +401,7 @@ test('公开工具默认模板、逐槽词条、伤害、拒绝和首位效果�
   });
   assert.ok(echo.ok);
   assert.deepEqual(echo.damage?.unresolved, []);
-  assert.ok(Math.abs((echo.damage?.totalExpected ?? 0) - 253552.03124565922) < 1e-6);
+  assert.ok(Math.abs((echo.damage?.totalExpected ?? 0) - 241593.10460728948) < 1e-6);
   const rejected = await tool.execute({ character: 1109, steps: [ult] });
   assert.equal(rejected.ok, false);
   assert.equal(rejected.state.resources.照片.value, 0);
@@ -424,7 +421,7 @@ test('公开工具默认模板、逐槽词条、伤害、拒绝和首位效果�
     resonanceMode: '声骸',
     resources: { 印象: 100, 照片: 2, 变焦: 4 },
     states: ['变焦', '追忆状态', '溯念留形持续'],
-    steps: [execute('共鸣回响·鸣式·虚造神型')],
+    steps: [execute('格洛犸图')],
   });
   assert.ok(startingZoom.ok);
   assert.ok(startingZoom.damage?.hits.every(h => Math.abs(h.input.critDamage - 3.15) < 1e-8));
@@ -432,9 +429,9 @@ test('公开工具默认模板、逐槽词条、伤害、拒绝和首位效果�
 
   const switchMode = await tool.execute({ character: 1109, steps: [execute('切换模态·声骸')] });
   assert.equal(switchMode.ok, false);
-  const lead = await tool.execute({ character: 1109, steps: [execute('共鸣回响·鸣式·虚造神型')] });
-  assert.equal(lead.damage?.hits.length, 6);
-  const compare = await tool.execute({ character: 1109, compareEcho: { slot: 2, mainStat: '攻击' }, steps: [basic] });
+  const lead = await tool.execute({ character: 1109, steps: [execute('格洛犸图')] });
+  assert.equal(lead.damage?.hits.length, 1);
+  const compare = await tool.execute({ character: 1109, compareEcho: { slot: 1, mainStat: '攻击' }, steps: [basic] });
   assert.ok(compare.ok);
   const build = prepareTemplate(1109);
   assert.ok(build);

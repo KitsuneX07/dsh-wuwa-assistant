@@ -61,7 +61,7 @@ type Slot = readonly [cost: 1 | 3 | 4, main: Stat, secondary: Stat, ...substats:
 type Slots = readonly [Slot, Slot, Slot, Slot, Slot];
 type Sonata = { id: number; name: string };
 type DamageBonus = '普攻伤害加成' | '重击伤害加成' | '共鸣技能伤害加成' | '共鸣解放伤害加成';
-type DefaultSlots = { damageBonus: DamageBonus; leadMain?: Stat };
+type DefaultSlots = { damageBonus: DamageBonus; leadMain?: Stat; layout?: '43311' | '34311' };
 export interface BuildTemplate {
   id: number;
   name: string;
@@ -72,6 +72,8 @@ export interface BuildTemplate {
   /** A single set for all slots or one set per slot in original equip order. */
   sonata: Sonata | readonly [Sonata, Sonata, Sonata, Sonata, Sonata];
   lead: { id: number; name: string };
+  /** Keyed by one-based slot number, as in compareEcho. */
+  otherEchoes?: Partial<Record<number, BuildTemplate['lead']>>;
   slots: Slots | DefaultSlots;
 }
 
@@ -82,13 +84,16 @@ function defaultLeadMain(t: BuildTemplate): Stat {
   return weaponStat === '暴击' ? ['暴击伤害', '44%'] : ['暴击', '22%'];
 }
 
-function defaultSlots(t: BuildTemplate, { damageBonus, leadMain }: DefaultSlots): Slots {
+function defaultSlots(t: BuildTemplate, { damageBonus, leadMain, layout }: DefaultSlots): Slots {
   const main = leadMain ?? defaultLeadMain(t);
   const crit: Stat = ['暴击', '8.1%'];
   const cd: Stat = ['暴击伤害', '16.2%'];
   const elemental: Slot = [3, [`${t.element.name}伤害加成`, '30%'], ['攻击', '100'], crit, cd, [damageBonus, '8.6%']];
   const attack: Slot = [1, ['攻击', '18%'], ['生命', '2280'], crit, cd, ['攻击', '8.6%']];
-  return [[4, main, ['攻击', '150'], crit, cd], elemental, elemental, attack, attack];
+  const fourCost: Slot = [4, main, ['攻击', '150'], crit, cd];
+  return layout === '34311'
+    ? [elemental, fourCost, elemental, attack, attack]
+    : [fourCost, elemental, elemental, attack, attack];
 }
 
 const templates = new Map<number, BuildTemplate>([
@@ -151,7 +156,7 @@ const templates = new Map<number, BuildTemplate>([
 const stat = ([name, value]: Stat): CharacterStat => ({ name, value });
 const skills = ['常态攻击', '共鸣技能', '共鸣解放', '变奏技能', '共鸣回路'];
 // Produce fresh input for the same panel reconstruction used by saved builds.
-// Non-lead slots have no particular species in a standard stat set.
+// Only name non-lead Echoes when their identity affects the build.
 export function templateCharacter(id: number): Character | undefined {
   const t = templates.get(id);
   if (!t) return;
@@ -159,7 +164,7 @@ export function templateCharacter(id: number): Character | undefined {
   const slots = 'damageBonus' in t.slots ? defaultSlots(t, t.slots) : t.slots;
   const sets = 'id' in t.sonata ? Array<Sonata>(slots.length).fill(t.sonata) : t.sonata;
   const items = slots.map(([cost, main, secondary, ...subs], slot) => ({
-    ...(slot === 0 ? t.lead : { id: 0, name: '' }),
+    ...(slot === 0 ? t.lead : t.otherEchoes?.[slot + 1] ?? { id: 0, name: '' }),
     slot,
     cost,
     quality: 5,
