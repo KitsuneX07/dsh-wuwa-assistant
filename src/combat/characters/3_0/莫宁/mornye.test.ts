@@ -342,9 +342,9 @@ test('wuwa_combat 默认模板、词条、伤害回放及拒绝和估测目录',
     initial.build?.slots?.map(s => s.cost),
     [4, 3, 3, 1, 1],
   );
-  assert.equal(initial.build?.panel.stats.暴击伤害, 275);
-  assert.equal(initial.build?.panel.stats.共鸣效率, 177);
-  assert.equal(initial.build?.panel.stats.共鸣解放伤害加成, 17.2);
+  assert.equal(initial.build?.panel.stats.暴击伤害, 231);
+  assert.equal(initial.build?.panel.stats.共鸣效率, 255);
+  assert.equal(initial.build?.panel.stats.防御, 3129);
   assert.deepEqual(initial.build?.panel.leadBonuses, [{ stat: '共鸣效率', value: 10 }]);
   assert.equal(initial.build?.panel.excluded.length, 0);
   assert.ok(initial.catalog?.some(x => x.resource === mass));
@@ -354,12 +354,12 @@ test('wuwa_combat 默认模板、词条、伤害回放及拒绝和估测目录',
   });
   assert.ok(r.ok);
   assert.equal(r.damage?.unresolved.length, 0);
-  close(r.damage?.totalExpected ?? undefined, 58348.61986542085);
+  close(r.damage?.totalExpected ?? undefined, 29596.434024906837);
   const ultimate = r.damage?.hits.find(h => h.event.action === '临界协议');
   assert.ok(ultimate);
-  close(ultimate.input.critRate, 0.94);
-  close(ultimate.input.critDamage, 3.92);
-  close(ultimate.damage.expected, 24298.330548273207);
+  close(ultimate.input.critRate, 1.012);
+  close(ultimate.input.critDamage, 4.11);
+  close(ultimate.damage.expected, 15013.06477148811);
   assert.ok(r.damage?.hits.some(e => e.event.damageId === 120900502));
   assert.ok(r.trace.some(s => s.action === '重击·反演'));
   const blocked = await tool.execute({ character: 1209, steps: [execute('重击·反演')] });

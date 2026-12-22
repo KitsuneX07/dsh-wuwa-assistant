@@ -400,7 +400,7 @@ test('配装档位、首位去重及公开工具倍率伤害、触发、估测�
   assert.ok(initial.build);
   const panel = initial.build.panel;
   assert.equal(panel.sets[38], 5);
-  assert.equal(panel.stats.共鸣效率, 254.6);
+  assert.equal(panel.stats.共鸣效率, 268.6);
   assert.deepEqual(panel.leadBonuses, [{ stat: '共鸣效率', value: 10 }]);
   assert.deepEqual(
     panel.contributions.filter(c => c.source === 'weapon_passive').map(c => [c.stat, c.value]),
@@ -416,7 +416,6 @@ test('配装档位、首位去重及公开工具倍率伤害、触发、估测�
     ['攻击', 100],
     ['暴击', 8.1],
     ['暴击伤害', 16.2],
-    ['共鸣效率', 6.8],
   ]);
   assert.deepEqual(slots[1], slots[0]);
   for (const slot of slots.slice(2))
@@ -426,6 +425,7 @@ test('配装档位、首位去重及公开工具倍率伤害、触发、估测�
       ['暴击', 8.1],
       ['暴击伤害', 16.2],
       ['生命', 8.6],
+      ['共鸣效率', 9.2],
     ]);
   assert.ok(initial.catalog?.some(e => e.resource === '梦铃的祷声'));
   const result = await tool.execute({
@@ -438,7 +438,8 @@ test('配装档位、首位去重及公开工具倍率伤害、触发、估测�
   assert.equal(result.damage?.hits.length, 22);
   const firstEnergy = result.trace.flatMap(step => step.ledger).find(e => e.kind === 'hit');
   // The raw hit ledger, not the capped critical conversion, proves the lead ER is included exactly once.
-  assert.equal(firstEnergy?.efficiency, 2.646);
+  assert.ok(typeof firstEnergy?.efficiency === 'number');
+  almost(firstEnergy.efficiency, 2.786);
 
   assert.ok(result.damage);
   const end = result.damage.hits[20];

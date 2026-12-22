@@ -45,7 +45,7 @@ const run = (battle: ReturnType<typeof build>, steps: Command[]) => {
 };
 const gauge = (battle: ReturnType<typeof build>) => battle.observe().resources.挑灯问剑.value;
 
-test('公开工具默认模板34311，词条及逐击声骸/重击分类、回能、拒绝', async () => {
+test('公开工具默认模板43311，词条及逐击声骸/重击分类、回能、拒绝', async () => {
   const tool = combatTool(toolText('zh'));
   const opening = await tool.execute({ character });
   assert.ok(opening.ok && opening.build);
@@ -55,7 +55,7 @@ test('公开工具默认模板34311，词条及逐击声骸/重击分类、回�
   const r = await tool.execute({
     character,
     active: false,
-    steps: [intro, echo, basic, basic, burst, heavy, basic, basic, execute('出其不趋')],
+    steps: [intro, execute('共鸣回响·芙露德莉斯'), basic, basic, burst, heavy, basic, basic, execute('出其不趋')],
   });
   assert.ok(r.ok && r.build && r.damage);
   assert.equal(r.build.source, 'template');
@@ -66,9 +66,9 @@ test('公开工具默认模板34311，词条及逐击声骸/重击分类、回�
   assert.deepEqual(
     r.build.slots?.map(s => [s.cost, s.sonata?.id, ...s.mainStats.map(m => m.value)]),
     [
+      [4, 16, '44%', '150'],
+      [3, 16, '30%', '100'],
       [3, 21, '30%', '100'],
-      [4, 4, '44%', '150'],
-      [3, 4, '30%', '100'],
       [1, 21, '18%', '2280'],
       [1, 21, '18%', '2280'],
     ],
@@ -79,11 +79,11 @@ test('公开工具默认模板34311，词条及逐击声骸/重击分类、回�
       [
         ['暴击', '8.1%'],
         ['暴击伤害', '16.2%'],
-        ['重击伤害加成', '8.6%'],
       ],
       [
         ['暴击', '8.1%'],
         ['暴击伤害', '16.2%'],
+        ['重击伤害加成', '8.6%'],
       ],
       [
         ['暴击', '8.1%'],
@@ -107,14 +107,18 @@ test('公开工具默认模板34311，词条及逐击声骸/重击分类、回�
   assert.equal(r.build.panel.stats.暴击伤害, 275);
   assert.equal(r.build.panel.stats.气动伤害加成, 70);
   assert.equal(r.build.panel.stats.重击伤害加成, 17.2);
-  assert.equal(r.build.equipment.echo?.id, 6000116);
+  assert.equal(r.build.equipment.echo?.id, 6000106);
   assert.equal(r.build.equipment.sonata?.id, 21);
   assert.deepEqual(r.build.panel.excluded, []);
   assert.deepEqual(r.damage.unresolved, []);
   assert.ok(r.damage.hits.every(h => h.damage.expected > 0));
   const first = r.damage.hits[0].event;
-  near(modifier(first, '共鸣回响·芬莱克', 'aeroBonus'), 0.12);
-  near(modifier(first, '共鸣回响·芬莱克', 'heavyBonus'), 0.12);
+  near(modifier(first, '共鸣回响·芙露德莉斯', 'aeroBonus'), 0.1);
+  assert.equal(modifier(first, '共鸣回响·芙露德莉斯', 'heavyBonus'), undefined);
+  assert.deepEqual(
+    r.damage.hits.filter(h => h.event.type === 'echoHit').map(h => h.event.damageId),
+    [...Array(8).fill(28002601), 28002602],
+  );
   const last = r.damage.hits.at(-1);
   assert.ok(last);
   assert.equal(last.event.type, 'hit');

@@ -415,7 +415,7 @@ test('公开工具默认模板逐槽、首位去重和完整伤害、触发/拒�
   );
   assert.deepEqual(
     slots?.map(s => s.subStats.length),
-    [2, 2, 2, 3, 3],
+    [2, 3, 3, 3, 3],
   );
   const contributions = (slot: number) =>
     initial.build?.panel.contributions.filter(c => c.source === `echo:${slot}`).map(c => [c.stat, c.value]);
@@ -427,10 +427,11 @@ test('公开工具默认模板逐槽、首位去重和完整伤害、触发/拒�
   ]);
   for (const slot of [2, 3])
     assert.deepEqual(contributions(slot), [
-      ['气动伤害加成', 30],
+      slot === 2 ? ['气动伤害加成', 30] : ['共鸣效率', 32],
       ['攻击', 100],
       ['暴击', 8.1],
       ['暴击伤害', 16.2],
+      ['共鸣效率', 9.2],
     ]);
   for (const slot of [4, 5])
     assert.deepEqual(contributions(slot), [
@@ -440,8 +441,8 @@ test('公开工具默认模板逐槽、首位去重和完整伤害、触发/拒�
       ['暴击伤害', 16.2],
       ['攻击', 8.6],
     ]);
-  assert.equal(initial.build?.panel.stats.气动伤害加成, 70);
-  assert.equal(initial.build?.panel.stats.共鸣效率, 100);
+  assert.equal(initial.build?.panel.stats.气动伤害加成, 40);
+  assert.equal(initial.build?.panel.stats.共鸣效率, 150.4);
   assert.equal(initial.build?.panel.stats.攻击, 2164);
   assert.equal(initial.build?.panel.stats.暴击, 75.5);
   assert.equal(initial.build?.panel.stats.暴击伤害, 279.6);
@@ -452,7 +453,7 @@ test('公开工具默认模板逐槽、首位去重和完整伤害、触发/拒�
   });
   assert.equal(r.ok, true);
   assert.equal(r.damage?.unresolved.length, 0);
-  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 405535.7033096847) < 1e-6);
+  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 421862.1957782298) < 1e-6);
   assert.equal(r.damage?.hits.length, 46);
   assert.deepEqual(r.estimates, []);
   assert.equal(r.state.resources.凝语.value, 2);

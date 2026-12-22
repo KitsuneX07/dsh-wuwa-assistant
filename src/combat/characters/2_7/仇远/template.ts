@@ -14,7 +14,7 @@ export const qiuyuanTemplate: BuildTemplate = {
   element: { id: 4, name: '气动' },
   sequence: 0,
   weapon: { id: 21020066, name: '裁竹', rank: 1, starLevel: 5, type: { id: 2, name: '迅刀' } },
-  sonata: [support, aero, aero, support, support],
+  sonata: [aero, aero, support, support, support],
   lead: { id: 6000106, name: '共鸣回响·芙露德莉斯' },
   slots: [[4, ['暴击伤害', '44%'], ['攻击', '150'], crit, cd], wind, wind, attack, attack],
 };

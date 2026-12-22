@@ -271,17 +271,19 @@ test('公开工具默认面板、声骸伤害、电磁周期、估测和失败�
   const build = prepareTemplate(character);
   assert.ok(build);
   assert.deepEqual(build.panel.sets, { 7: 5 });
-  assert.equal(build.equipment.weapon?.id, 21050015);
-  assert.equal(build.equipment.echo?.id, 390080005);
+  assert.equal(build.weapon?.id, 21050024);
+  // 奇幻变奏仅回复协奏，面板仍明确列出未模拟的武器被动。
+  assert.deepEqual(build.panel.excluded, ['weapon_conditional']);
+  assert.equal(build.equipment.echo?.id, 6000060);
   assert.deepEqual(build.panel.leadBonuses, []);
   assert.equal(build.panel.contributions.filter(c => c.source.startsWith('echo:')).length, 24);
   const slots = templateCharacter(character)?.echoes.items;
   assert.deepEqual(
     slots?.map(item => [item.cost, ...item.mainStats.map(stat => stat.value)]),
     [
-      [4, '22%', '150'],
-      [3, '30%', '100'],
-      [3, '30%', '100'],
+      [4, '26%', '150'],
+      [3, '32%', '100'],
+      [3, '32%', '100'],
       [1, '18%', '2280'],
       [1, '18%', '2280'],
     ],
@@ -290,14 +292,14 @@ test('公开工具默认面板、声骸伤害、电磁周期、估测和失败�
     slots?.map(item => item.subStats.map(stat => stat.value)),
     [
       ['8.1%', '16.2%'],
-      ['8.1%', '16.2%', '8.6%'],
-      ['8.1%', '16.2%', '8.6%'],
+      ['8.1%', '16.2%', '9.2%'],
+      ['8.1%', '16.2%', '9.2%'],
       ['8.1%', '16.2%', '8.6%'],
       ['8.1%', '16.2%', '8.6%'],
     ],
   );
-  assert.equal(build.panel.stats.导电伤害加成, 60);
-  assert.equal(build.panel.stats.共鸣解放伤害加成, 17.2);
+  assert.equal(build.panel.stats.治疗效果加成, 48);
+  assert.equal(build.panel.stats.共鸣效率, 234.2);
   const r = await tool.execute({
     character,
     active: false,
@@ -309,13 +311,16 @@ test('公开工具默认面板、声骸伤害、电磁周期、估测和失败�
       heavy,
       liberation,
       tick(field),
-      execute('鸣钟之龟'),
+      execute('无归的谬误'),
     ],
   });
   assert.ok(r.ok);
-  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 29254.16701116894) < 1e-6);
+  assert.ok(Math.abs((r.damage?.totalExpected ?? 0) - 12672.687752872136) < 1e-6);
   assert.ok(r.damage?.hits.some(h => h.event.action === field));
-  assert.ok(r.damage?.hits.some(h => h.event.action === '鸣钟之龟'));
+  const echoHit = r.damage?.hits.find(h => h.event.action === '无归的谬误');
+  assert.equal(echoHit?.input.attribute, build.panel.stats.生命);
+  assert.equal(echoHit?.input.multiplier, 0.1585);
+  assert.equal(echoHit?.input.resistance, 0.1);
   assert.ok(r.trace.some(s => s.effects.some(h => h.type === 'electroFlareDamage')));
   assert.equal(Math.round(r.damage?.additional.find(h => h.event.type === 'electroFlareDamage')?.expected ?? 0), 2778);
   assert.ok(

@@ -224,7 +224,7 @@ test('公开工具模板、逐槽、武器、声骸、伤害、估测和拒绝',
   const tool = combatTool(toolText('zh'));
   const opening = await tool.execute({ character: 1110 });
   assert.equal(opening.build?.source, 'template');
-  assert.equal(opening.build?.panel.stats.共鸣效率, 251);
+  assert.equal(opening.build?.panel.stats.共鸣效率, 287.8);
   assert.deepEqual(opening.build?.panel.leadBonuses, [{ stat: '治疗效果加成', value: 10 }]);
   assert.ok(opening.build);
   const panel = opening.build.panel;
@@ -236,7 +236,7 @@ test('公开工具模板、逐槽、武器、声骸、伤害、估测和拒绝',
       ['攻击', 100],
       ['暴击', 8.1],
       ['暴击伤害', 16.2],
-      ['普攻伤害加成', 8.6],
+      ['共鸣效率', 9.2],
     ]);
   assert.deepEqual(statsOf(slots[1]), [
     ['治疗效果加成', 26],
@@ -251,6 +251,7 @@ test('公开工具模板、逐槽、武器、声骸、伤害、估测和拒绝',
       ['暴击', 8.1],
       ['暴击伤害', 16.2],
       ['生命', 8.6],
+      ['共鸣效率', 9.2],
     ]);
   assert.deepEqual(
     panel.contributions.filter(c => c.source === 'weapon_passive').map(c => [c.stat, c.value]),
@@ -263,7 +264,7 @@ test('公开工具模板、逐槽、武器、声骸、伤害、估测和拒绝',
   });
   assert.ok(result.ok);
   assert.ok(result.damage && result.damage.totalExpected !== null);
-  assert.ok(Math.abs(result.damage.totalExpected - 40832.80334357285) < 1e-6);
+  assert.ok(Math.abs(result.damage.totalExpected - 40422.03378233264) < 1e-6);
   assert.equal(result.damage.unresolved.length, 0);
   assert.ok(result.state.buffs.some(b => b.source === '栖霞饮露' && b.value === 0.2));
   assert.ok(result.state.buffs.some(b => b.source === '重明之羽' && b.value === 0.25));
@@ -336,7 +337,7 @@ test('专武双窗交集与套装实队伤害；失效、延奏恢复、后台�
   assert.ok(swap.ok);
   assert.equal(mod(swap.events, '栖霞饮露', 'attackPercent'), 0.2);
   assert.equal(mod(swap.events, '重明之羽', 'attackPercent'), 0.25);
-  assert.ok(Math.abs((mod(swap.events, '重明照影', 'damageBonus') ?? 0) - 0.102) < 1e-10);
+  assert.ok(Math.abs((mod(swap.events, '重明照影', 'damageBonus') ?? 0) - 0.12) < 1e-10);
   assert.ok(t.expire(1110, '染雪色').ok);
   assert.ok(!t.observe(1110).buffs.some(b => b.source === '栖霞饮露'));
   assert.ok(t.tick(1110, '翾舞').ok);
